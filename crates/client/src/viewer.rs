@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use n3dsr_assets::entitymodel::{EntityModels, Part};
+use n3dsr_assets::entitymodel::{EntityModels, PartPose};
 use n3dsr_assets::model::{Condition, Direction};
 use n3dsr_assets::modeldata::{
     BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
@@ -27,11 +27,14 @@ pub enum Mode {
     Entities,
 }
 
-/// What a batch draws from: an atlas, or a standalone texture (an index into `Shown::textures`).
+/// What a batch draws from: the blocks or items atlas, another atlas (an index into
+/// `Shown::atlases`; the batch's `page` is its page), or a standalone texture (an index into
+/// `Shown::textures`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Sheet {
     Blocks,
     Items,
+    Atlas(u16),
     Texture(u16),
 }
 
@@ -51,6 +54,8 @@ pub struct Shown {
     pub first: Option<String>,
     /// The standalone textures `Sheet::Texture` batches draw from, as the game names them.
     pub textures: Vec<String>,
+    /// The atlases `Sheet::Atlas` batches draw from, by name.
+    pub atlases: Vec<String>,
 }
 
 /// A fixed plains-like green for tinted faces, until biomes give real tints.
@@ -182,6 +187,7 @@ fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec
                 quads: 0,
                 first: None,
                 textures: Vec::new(),
+                atlases: Vec::new(),
             };
             return (
                 shown,
@@ -261,6 +267,7 @@ fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec
         quads: 0,
         first: None,
         textures: Vec::new(),
+        atlases: Vec::new(),
     };
     (shown, models)
 }
@@ -377,6 +384,7 @@ pub fn page((sheet, page): (Sheet, usize)) -> (Shown, Vec<Batch>) {
         quads: 1,
         first: None,
         textures: Vec::new(),
+        atlases: Vec::new(),
     };
     (
         shown,
@@ -464,7 +472,7 @@ impl Pose {
 }
 
 /// A part's pose as `ModelPart.translateAndRotate` applies it: position (in pixels), rotation, scale.
-fn part_pose(part: &Part) -> Pose {
+fn part_pose(part: &PartPose) -> Pose {
     let [x, y, z] = part.position;
     let [rx, ry, rz] = part.rotation;
     let [sx, sy, sz] = part.scale;
@@ -488,10 +496,20 @@ fn normal_shade([x, y, z]: [f32; 3]) -> f32 {
 /// An entity state's draws, each model's parts posed down the tree and the whole fitted to the
 /// view: a living entity's renderer turns it to face us and flips it upright (`scale(-1, -1, 1)`,
 /// then `translate(0, -1.501, 0)`), models being made upside down.
+/// The animations an entity state's layers have, by index in `models.animations`.
+pub fn animations_for(models: &EntityModels, index: usize) -> Vec<usize> {
+    let layers: Vec<u32> = models.states[index].draws.iter().map(|d| d.layer).collect();
+    (0..models.animations.len())
+        .filter(|&a| layers.contains(&models.animations[a].layer))
+        .collect()
+}
+
 pub fn build_entity(
     models: &EntityModels,
     sizes: &HashMap<String, TextureSize>,
+    atlases: &HashMap<String, Atlas>,
     index: usize,
+    playing: Option<(usize, i64)>,
 ) -> (Shown, Vec<Batch>) {
     let state = &models.states[index];
     let mut shown = Shown {
@@ -500,11 +518,15 @@ pub fn build_entity(
         quads: 0,
         first: None,
         textures: Vec::new(),
+        atlases: Vec::new(),
     };
     let entity = Pose::rotate_zyx(0.0, std::f32::consts::PI, 0.0)
         .mul(&Pose::scale(-1.0, -1.0, 1.0))
         .mul(&Pose::translate(0.0, -1.501, 0.0));
     let mut detail = vec![state.state.clone()];
+    if let Some((animation, _)) = playing {
+        detail.push(format!("playing {}", models.animations[animation].label));
+    }
     let mut batches: Vec<Batch> = Vec::new();
     for draw in &state.draws {
         let layer = &models.layers[draw.layer as usize];
@@ -516,27 +538,63 @@ pub fn build_entity(
         let Some(texture) = &draw.texture else {
             continue;
         };
-        let size = data::texture_key(texture).and_then(|(key, _)| sizes.get(&key).copied());
-        let Some(size) = size else {
+        // Where the texture is, and how its 0–1 UVs land on the page: an offset and a scale.
+        let slot_of = |list: &mut Vec<String>, name: &str| match list.iter().position(|t| t == name)
+        {
+            Some(slot) => slot as u16,
+            None => {
+                list.push(name.to_owned());
+                (list.len() - 1) as u16
+            }
+        };
+        let target = match &draw.atlas {
+            Some(sprite) => atlases.get(&sprite.atlas).and_then(|atlas| {
+                let placement = atlas.sprites.get(sprite.sprite as usize)?;
+                let (w, h) = atlas.sizes[placement.page];
+                let [x, y] = placement.frame_at(0);
+                let sheet = Sheet::Atlas(slot_of(&mut shown.atlases, &sprite.atlas));
+                Some((
+                    sheet,
+                    placement.page,
+                    [x as f32 / w as f32, y as f32 / h as f32],
+                    [
+                        placement.width as f32 / w as f32,
+                        placement.height as f32 / h as f32,
+                    ],
+                ))
+            }),
+            None => data::texture_key(texture)
+                .and_then(|(key, _)| sizes.get(&key).copied())
+                .map(|size| {
+                    // Pages are padded to powers of two (from 8) around the texture.
+                    let page = |n: u32| n.max(8).next_power_of_two() as f32;
+                    let sheet = Sheet::Texture(slot_of(&mut shown.textures, texture));
+                    (
+                        sheet,
+                        0,
+                        [0.0, 0.0],
+                        [
+                            size.width as f32 / page(size.width),
+                            size.height as f32 / page(size.height),
+                        ],
+                    )
+                }),
+        };
+        let Some((sheet, page, [off_u, off_v], [scale_u, scale_v])) = target else {
             detail.push(format!("  no texture {texture}"));
             continue;
         };
-        let slot = match shown.textures.iter().position(|t| t == texture) {
-            Some(slot) => slot,
-            None => {
-                shown.textures.push(texture.clone());
-                shown.textures.len() - 1
-            }
-        };
-        // Pages are padded to powers of two (from 8) around the texture.
-        let page = |n: u32| n.max(8).next_power_of_two() as f32;
-        let (scale_u, scale_v) = (
-            size.width as f32 / page(size.width),
-            size.height as f32 / page(size.height),
-        );
         let [a, r, g, b] = draw.colour.to_be_bytes().map(|c| c as f32 / 255.0);
         let _ = a;
 
+        // The parts' poses: as baked, plus the animation playing on this layer, if any.
+        let mut rest = layer.rest_poses();
+        if let Some((animation, millis)) = playing {
+            let animation = &models.animations[animation];
+            if animation.layer == draw.layer {
+                animation.apply(layer, millis, 1.0, &mut rest);
+            }
+        }
         // The drawn part and everything under it, each posed by its ancestors' poses.
         let mut poses: Vec<Option<Pose>> = vec![None; layer.parts.len()];
         let start = draw.part as usize;
@@ -552,14 +610,14 @@ pub fn build_entity(
             if i < start {
                 continue;
             }
-            let pose = parent.mul(&part_pose(part));
+            let pose = parent.mul(&part_pose(&rest[i]));
             poses[i] = Some(pose);
             let batch = match batches.last_mut() {
-                Some(last) if last.sheet == Sheet::Texture(slot as u16) => last,
+                Some(last) if last.sheet == sheet && last.page == page => last,
                 _ => {
                     batches.push(Batch {
-                        sheet: Sheet::Texture(slot as u16),
-                        page: 0,
+                        sheet,
+                        page,
                         vertices: Vec::new(),
                     });
                     batches.last_mut().unwrap()
@@ -571,7 +629,7 @@ pub fn build_entity(
                 let colour = [r * shade, g * shade, b * shade];
                 let corner = |v: &[f32; 5]| Vertex {
                     position: pose.point([v[0] / 16.0, v[1] / 16.0, v[2] / 16.0]),
-                    uv: [v[3] * scale_u, 1.0 - v[4] * scale_v],
+                    uv: [off_u + v[3] * scale_u, 1.0 - (off_v + v[4] * scale_v)],
                     colour,
                 };
                 for i in [0, 1, 2, 0, 2, 3] {
@@ -579,6 +637,12 @@ pub fn build_entity(
                 }
             }
         }
+    }
+    if state.draws.is_empty() {
+        detail.push("no entity model".to_owned());
+    }
+    for other in &state.others {
+        detail.push(format!("also draws {other}"));
     }
     fit(&mut batches);
     shown.detail = detail.join("\n");

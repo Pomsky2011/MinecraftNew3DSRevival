@@ -13,7 +13,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 
 use n3dsr_assets::bake::{ModelState, Models, Octahedral, Sprites};
-use n3dsr_assets::entitymodel::EntityModels;
+use n3dsr_assets::entitymodel::{AtlasSprite, EntityModels};
 use n3dsr_assets::modeldata::{
     self, BakedModel, BlockStateData, Choice, ItemData, ModelData, SpriteRef,
 };
@@ -120,6 +120,12 @@ fn atlases(stack: &Stack, out: &Path) -> Result<(BTreeSet<(String, String)>, Mod
             romfs.join(format!("{name}.json")),
             serde_json::to_vec(&index)?,
         )?;
+        for (index, sprite) in atlas.sprites.iter().enumerate() {
+            sprites
+                .everywhere
+                .entry(sprite.id.clone())
+                .or_insert((name.to_owned(), index as u32));
+        }
         match name {
             "blocks" => sprites.blocks = atlas.sprites,
             "items" => sprites.items = atlas.sprites,
@@ -137,6 +143,8 @@ struct ModelSprites {
     items: Vec<Sprite>,
     block_index: HashMap<String, usize>,
     item_index: HashMap<String, usize>,
+    /// Every atlas's sprites by id: the first atlas holding it, and its index there.
+    everywhere: HashMap<String, (String, u32)>,
 }
 
 impl ModelSprites {
@@ -421,7 +429,7 @@ const ENTITY_GEOMETRY: &str = "io.github.pomsky2011.n3dsr.EntityGeometry";
 
 /// Every entity model layer, from the game's own code run on the game's own Java against Fabric's
 /// intermediary copy of the game (DESIGN.md §3.8).
-fn entity_models(proof: &Proof, out: &Path) -> Result<()> {
+fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()> {
     // The original client jar stays off: its classes and resources would shadow the remapped ones.
     let classpath = std::env::join_paths(
         std::iter::once(&proof.mod_jar)
@@ -436,6 +444,7 @@ fn entity_models(proof: &Proof, out: &Path) -> Result<()> {
     )?;
     let text = out.join("entity_geometry.txt");
     let renders = out.join("entity_renders.txt");
+    let animations = out.join("entity_animations.txt");
     // Run in the output folder: the game's logging writes logs/latest.log where it starts.
     let run = std::process::Command::new(proof.java())
         .current_dir(out)
@@ -444,6 +453,7 @@ fn entity_models(proof: &Proof, out: &Path) -> Result<()> {
         .arg(ENTITY_GEOMETRY)
         .arg(&text)
         .arg(&renders)
+        .arg(&animations)
         .output()
         .with_context(|| format!("running {}", proof.java().display()))?;
     if !run.status.success() {
@@ -458,6 +468,33 @@ fn entity_models(proof: &Proof, out: &Path) -> Result<()> {
     let notes = models
         .add_states(&fs::read_to_string(&renders)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", renders.display()))?;
+    models
+        .add_animations(&fs::read_to_string(&animations)?)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", animations.display()))?;
+    // A texture with no file of its own is a sprite in an atlas (the shulker's): draw it from there.
+    for draw in models.states.iter_mut().flat_map(|s| &mut s.draws) {
+        let Some((namespace, stem)) = draw.texture.as_deref().and_then(|t| {
+            let (namespace, path) = t.split_once(':')?;
+            Some((
+                namespace,
+                path.strip_prefix("textures/")?.strip_suffix(".png")?,
+            ))
+        }) else {
+            continue;
+        };
+        let file = out
+            .join("romfs/textures")
+            .join(namespace)
+            .join(format!("{stem}.bin"));
+        if !file.exists()
+            && let Some((atlas, sprite)) = sprites.everywhere.get(&format!("{namespace}:{stem}"))
+        {
+            draw.atlas = Some(AtlasSprite {
+                atlas: atlas.clone(),
+                sprite: *sprite,
+            });
+        }
+    }
     let (parts, faces) = models.layers.iter().fold((0, 0), |(p, f), layer| {
         (
             p + layer.parts.len(),
@@ -467,10 +504,11 @@ fn entity_models(proof: &Proof, out: &Path) -> Result<()> {
     let bytes = models.to_bytes();
     fs::write(out.join("romfs/entity_models.bin"), &bytes)?;
     println!(
-        "Entity models: {} layers ({parts} parts, {faces} faces), {} entity states, {:.1} MB, on \
-         Java {}",
+        "Entity models: {} layers ({parts} parts, {faces} faces), {} entity states, {} animations, \
+         {:.1} MB, on Java {}",
         models.layers.len(),
         models.states.len(),
+        models.animations.len(),
         bytes.len() as f64 / 1e6,
         proof.java.version
     );
@@ -514,6 +552,6 @@ fn main() -> Result<()> {
     let (in_atlases, sprites) = atlases(&stack, &out)?;
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
-    entity_models(&proof, &out)?;
+    entity_models(&proof, &out, &sprites)?;
     Ok(())
 }

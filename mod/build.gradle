@@ -71,8 +71,8 @@ java {
 sourceSets {
 	vectors {
 		java.srcDir 'src/vectors/java'
-		compileClasspath += sourceSets.main.compileClasspath
-		runtimeClasspath += sourceSets.main.runtimeClasspath
+		compileClasspath += sourceSets.main.compileClasspath + sourceSets.main.output
+		runtimeClasspath += sourceSets.main.runtimeClasspath + sourceSets.main.output
 	}
 }
 
@@ -105,6 +105,16 @@ tasks.register('modelSelectVectors', JavaExec) {
 	def out = file("../assets/${project.minecraft_version}/vectors/model_select.txt")
 	doFirst { out.parentFile.mkdirs() }
 	args proof, out.path
+}
+
+tasks.register('animationVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's keyframe animations played on its models for crates/assets/tests/animation_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.n3dsr.vectors.AnimationVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors/animations")
+	doFirst { out.mkdirs() }
+	args out.path
 }
 
 tasks.register('itemModelVectors', JavaExec) {

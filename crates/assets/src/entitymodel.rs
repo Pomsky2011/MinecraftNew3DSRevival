@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bumped when the shape changes.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 4;
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct EntityModels {
@@ -15,6 +15,160 @@ pub struct EntityModels {
     pub layers: Vec<Layer>,
     /// How each entity draws, by state.
     pub states: Vec<EntityState>,
+    /// The keyframe animations, each for one layer.
+    pub animations: Vec<Animation>,
+}
+
+/// A keyframe animation (`AnimationDefinition`): channels of keyframes on named parts (bones),
+/// added to their poses as the game's `KeyframeAnimation` adds them.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct Animation {
+    /// Ours (`warden.emerge`): the game's names don't survive remapping.
+    pub label: String,
+    /// The layer's index in `layers`.
+    pub layer: u32,
+    pub length: f32,
+    pub looping: bool,
+    pub channels: Vec<Channel>,
+}
+
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct Channel {
+    /// A part's name, found as `ModelPart.createPartLookup` finds it.
+    pub bone: String,
+    pub target: Target,
+    pub keyframes: Vec<Keyframe>,
+}
+
+/// What a channel adds to: position (pixels, y already flipped), rotation (radians) or scale (less
+/// one).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Target {
+    Position,
+    Rotation,
+    Scale,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum Interpolation {
+    Linear,
+    CatmullRom,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct Keyframe {
+    /// Seconds.
+    pub time: f32,
+    /// The value arriving at this keyframe, and the one leaving it.
+    pub pre: [f32; 3],
+    pub post: [f32; 3],
+    /// How the stretch ending at this keyframe is interpolated.
+    pub interpolation: Interpolation,
+}
+
+/// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PartPose {
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+impl Layer {
+    /// Every part's baked pose, in `parts` order.
+    pub fn rest_poses(&self) -> Vec<PartPose> {
+        self.parts
+            .iter()
+            .map(|p| PartPose {
+                position: p.position,
+                rotation: p.rotation,
+                scale: p.scale,
+            })
+            .collect()
+    }
+
+    /// A part by name as `ModelPart.createPartLookup` finds it: `root` the root; otherwise the
+    /// first match taking each part's children in order, all of them before any grandchildren.
+    pub fn lookup(&self, name: &str) -> Option<usize> {
+        if name == "root" {
+            return Some(0);
+        }
+        fn search(layer: &Layer, part: usize, name: &str) -> Option<usize> {
+            let children: Vec<usize> = (0..layer.parts.len())
+                .filter(|&c| layer.parts[c].parent == Some(part as u16))
+                .collect();
+            children
+                .iter()
+                .copied()
+                .find(|&c| layer.parts[c].path.rsplit('/').next() == Some(name))
+                .or_else(|| children.iter().find_map(|&c| search(layer, c, name)))
+        }
+        search(self, 0, name)
+    }
+}
+
+impl Animation {
+    /// Adds the animation at `millis` milliseconds in, `scale` strong, to `poses` (the layer's
+    /// parts', in order), as `KeyframeAnimation.apply(long, float)` does. Parts it names that the
+    /// layer lacks are skipped (the game refuses such an animation when it bakes it).
+    pub fn apply(&self, layer: &Layer, millis: i64, scale: f32, poses: &mut [PartPose]) {
+        let mut seconds = millis as f32 / 1000.0;
+        if self.looping {
+            seconds %= self.length;
+        }
+        for channel in &self.channels {
+            let Some(part) = layer.lookup(&channel.bone) else {
+                continue;
+            };
+            let value = channel.sample(seconds, scale);
+            let pose = &mut poses[part];
+            let target = match channel.target {
+                Target::Position => &mut pose.position,
+                Target::Rotation => &mut pose.rotation,
+                Target::Scale => &mut pose.scale,
+            };
+            for k in 0..3 {
+                target[k] += value[k];
+            }
+        }
+    }
+}
+
+impl Channel {
+    /// The channel's value `seconds` in, times `scale` (`KeyframeAnimation.Entry.apply`).
+    pub fn sample(&self, seconds: f32, scale: f32) -> [f32; 3] {
+        let frames = &self.keyframes;
+        // The first keyframe at or after this time (`Mth.binarySearch`), then the one before it.
+        let after = frames.partition_point(|k| seconds > k.time);
+        let i = after.saturating_sub(1);
+        let j = (i + 1).min(frames.len() - 1);
+        let progress = if j != i {
+            ((seconds - frames[i].time) / (frames[j].time - frames[i].time)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        match frames[j].interpolation {
+            Interpolation::Linear => {
+                let (from, to) = (frames[i].post, frames[j].pre);
+                // JOML's lerp: fma(to - from, t, from), unfused as the game runs it.
+                [0, 1, 2].map(|k| ((to[k] - from[k]) * progress + from[k]) * scale)
+            }
+            Interpolation::CatmullRom => {
+                let p0 = frames[i.saturating_sub(1)].post;
+                let (p1, p2) = (frames[i].post, frames[j].post);
+                let p3 = frames[(j + 1).min(frames.len() - 1)].post;
+                [0, 1, 2].map(|k| catmull_rom(progress, p0[k], p1[k], p2[k], p3[k]) * scale)
+            }
+        }
+    }
+}
+
+/// `Mth.catmullrom`, in its order of operations.
+fn catmull_rom(t: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
+    0.5 * (2.0 * p1
+        + (p2 - p0) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
+        + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
 }
 
 /// An entity as its renderer draws it in one state (`adult`, `baby`): what it submitted, in order.
@@ -24,6 +178,8 @@ pub struct EntityState {
     pub entity: String,
     pub state: String,
     pub draws: Vec<Draw>,
+    /// What else it draws that isn't a model: `block …`, `item`, `custom <render type> …`, `text`.
+    pub others: Vec<String>,
 }
 
 /// A model, or one part of it, drawn with a render type, texture and colour.
@@ -41,6 +197,16 @@ pub struct Draw {
     pub texture: Option<String>,
     /// ARGB, `0xFFFFFFFF` untinted.
     pub colour: u32,
+    /// Where the texture is when it isn't a standalone texture: a sprite in one of the atlases (the
+    /// shulker's, in `shulker_boxes`). Set by the build, which knows both.
+    pub atlas: Option<AtlasSprite>,
+}
+
+/// A sprite in an atlas: the atlas's name (`shulker_boxes`) and the sprite's index in its index.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AtlasSprite {
+    pub atlas: String,
+    pub sprite: u32,
 }
 
 /// A model layer (`minecraft:cow#main`): its parts, the root first, each after its parent.
@@ -81,6 +247,7 @@ impl EntityModels {
             format: FORMAT,
             layers: Vec::new(),
             states: Vec::new(),
+            animations: Vec::new(),
         };
         let mut vertices: Vec<[f32; 5]> = Vec::new();
         let mut normal: Option<[f32; 3]> = None;
@@ -172,6 +339,7 @@ impl EntityModels {
                         entity: entity.to_owned(),
                         state: state.to_owned(),
                         draws: Vec::new(),
+                        others: Vec::new(),
                     });
                 }
                 "model" | "other" => {
@@ -181,7 +349,7 @@ impl EntityModels {
                         .ok_or_else(|| fail("a draw before any state"))?;
                     let what = format!("{} {}", state.entity, state.state);
                     if fields[0] == "other" {
-                        notes.push(format!("{what} also draws {}", fields[1..].join(" ")));
+                        state.others.push(fields[1..].join(" "));
                         continue;
                     }
                     let [_, layer, part, render_type, texture, colour] = fields[..] else {
@@ -206,12 +374,87 @@ impl EntityModels {
                         texture: (texture != "-").then(|| texture.to_owned()),
                         colour: u32::from_str_radix(colour, 16)
                             .map_err(|e| fail(&e.to_string()))?,
+                        atlas: None,
                     });
                 }
                 _ => return Err(fail("an unknown record")),
             }
         }
         Ok(notes)
+    }
+
+    /// What `EntityAnimations` writes: `animation`, `channel` and `keyframe` lines, floats as raw
+    /// bits in hex.
+    pub fn add_animations(&mut self, text: &str) -> Result<(), String> {
+        for (number, line) in text.lines().enumerate() {
+            let fail = |what: &str| format!("line {}: {what}: {line}", number + 1);
+            let fields: Vec<&str> = line.split(' ').collect();
+            match fields[..] {
+                ["animation", label, layer, length, looping] => {
+                    let layer = self
+                        .layers
+                        .iter()
+                        .position(|l| l.id == layer)
+                        .ok_or_else(|| fail("an animation of no known layer"))?;
+                    self.animations.push(Animation {
+                        label: label.to_owned(),
+                        layer: layer as u32,
+                        length: floats::<1>(&[length]).map_err(|e| fail(&e))?[0],
+                        looping: looping == "true",
+                        channels: Vec::new(),
+                    });
+                }
+                ["channel", bone, target] => {
+                    let target = match target {
+                        "position" => Target::Position,
+                        "rotation" => Target::Rotation,
+                        "scale" => Target::Scale,
+                        _ => return Err(fail("an unknown target")),
+                    };
+                    self.animations
+                        .last_mut()
+                        .ok_or_else(|| fail("a channel outside an animation"))?
+                        .channels
+                        .push(Channel {
+                            bone: bone.to_owned(),
+                            target,
+                            keyframes: Vec::new(),
+                        });
+                }
+                ["keyframe", ref numbers @ .., interpolation] if numbers.len() == 7 => {
+                    let n = floats::<7>(numbers).map_err(|e| fail(&e))?;
+                    let interpolation = match interpolation {
+                        "linear" => Interpolation::Linear,
+                        "catmullrom" => Interpolation::CatmullRom,
+                        _ => return Err(fail("an unknown interpolation")),
+                    };
+                    self.animations
+                        .last_mut()
+                        .and_then(|a| a.channels.last_mut())
+                        .ok_or_else(|| fail("a keyframe outside a channel"))?
+                        .keyframes
+                        .push(Keyframe {
+                            time: n[0],
+                            pre: [n[1], n[2], n[3]],
+                            post: [n[4], n[5], n[6]],
+                            interpolation,
+                        });
+                }
+                _ => return Err(fail("an unknown record")),
+            }
+        }
+        if let Some(empty) = self
+            .animations
+            .iter()
+            .flat_map(|a| a.channels.iter().map(move |c| (a, c)))
+            .find(|(_, c)| c.keyframes.is_empty())
+        {
+            return Err(format!(
+                "{} {}: a channel with no keyframes",
+                empty.0.label, empty.1.bone
+            ));
+        }
+        Ok(())
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -331,7 +574,38 @@ mod tests {
             ),
             (1, None, 0xFFE6E6E6)
         );
-        assert_eq!(notes.len(), 3, "{notes:?}");
+        assert_eq!(state.others, ["item"]);
+        assert_eq!(notes.len(), 2, "{notes:?}");
+    }
+
+    #[test]
+    fn plays_keyframes_as_the_game_does() {
+        let mut models = EntityModels::parse(
+            "layer a:frog#main\npart - 0 0 0 0 0 0 3f800000 3f800000 3f800000 true\n\
+             part /body 0 0 0 0 0 0 3f800000 3f800000 3f800000 true\n\
+             part /body/head 0 0 0 0 0 0 3f800000 3f800000 3f800000 true\n",
+        )
+        .unwrap();
+        // 1 s long, looping: head rotation x from 0 to 2 (linear) by 0.5 s, then held.
+        models
+            .add_animations(
+                "animation a.nod a:frog#main 3f800000 true\nchannel head rotation\n\
+                 keyframe 0 0 0 0 0 0 0 linear\nkeyframe 3f000000 40000000 0 0 40000000 0 0 linear\n",
+            )
+            .unwrap();
+        let layer = &models.layers[0];
+        assert_eq!(layer.lookup("head"), Some(2));
+        let at = |millis| {
+            let mut poses = layer.rest_poses();
+            models.animations[0].apply(layer, millis, 1.0, &mut poses);
+            poses[2].rotation[0]
+        };
+        assert_eq!(at(0), 0.0);
+        assert_eq!(at(250), 1.0);
+        assert_eq!(at(500), 2.0);
+        assert_eq!(at(900), 2.0);
+        // Looping: 1.25 s is 0.25 s.
+        assert_eq!(at(1250), 1.0);
     }
 
     #[test]

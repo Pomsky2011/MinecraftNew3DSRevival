@@ -30,7 +30,7 @@ import net.minecraft.server.Bootstrap;
  */
 public final class EntityGeometry {
 	/** ModelPart's children and cubes are private; found by type, since remapping renames them. */
-	static final Field CHILDREN = only(Map.class);
+	public static final Field CHILDREN = only(Map.class);
 	static final Field CUBES = only(List.class);
 
 	private EntityGeometry() {}
@@ -48,10 +48,13 @@ public final class EntityGeometry {
 		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[1])))) {
 			EntityRenders.write(out, roots);
 		}
+		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[2])))) {
+			EntityAnimations.write(out);
+		}
 	}
 
 	@SuppressWarnings("unchecked")
-	static void write(PrintWriter out, String path, ModelPart part) throws ReflectiveOperationException {
+	public static void write(PrintWriter out, String path, ModelPart part) throws ReflectiveOperationException {
 		out.println("part " + (path.isEmpty() ? "-" : path) + ' '
 			+ bits(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot, part.xScale, part.yScale, part.zScale)
 			+ ' ' + part.visible);
@@ -68,7 +71,7 @@ public final class EntityGeometry {
 		}
 	}
 
-	static String bits(float... values) {
+	public static String bits(float... values) {
 		StringBuilder line = new StringBuilder();
 		for (float value : values) {
 			if (!line.isEmpty()) {

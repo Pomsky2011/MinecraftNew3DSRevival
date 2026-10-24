@@ -113,6 +113,8 @@ fn main() {
     let (mut yaw, mut pitch) = (0.6f32, 0.45f32);
     let mut spinning = true;
     let mut frame_count = 0u32;
+    // When the shown animation started, in frames.
+    let mut animation_start = 0u32;
     let mut shown_ticks = u32::MAX;
     let mut selection_changed = true;
     // Debugging: X cycles through drawing each atlas page whole, flat, instead of the model.
@@ -131,6 +133,9 @@ fn main() {
     // Standalone textures, loaded when first drawn; and the ones the shown batches name.
     let mut textures: HashMap<String, Texture> = HashMap::new();
     let mut shown_textures: Vec<String> = Vec::new();
+    // Atlases other than blocks and items, loaded when an entity first needs one.
+    let mut atlases: HashMap<String, data::Atlas> = HashMap::new();
+    let mut shown_atlases: Vec<String> = Vec::new();
     let mut batches: Vec<(Sheet, usize, buffer::Info, usize)> = Vec::new();
 
     while apt.main_loop() {
@@ -177,7 +182,9 @@ fn main() {
             selection_changed = true;
         }
         if down.contains(KeyPad::B) {
+            // Blocks: the next weighted choice; entities: the next animation (or none).
             pick.choice = pick.choice.wrapping_add(1);
+            animation_start = frame_count;
             selection_changed = true;
         }
         if down.contains(KeyPad::SELECT) {
@@ -243,13 +250,42 @@ fn main() {
         // Rebuild the batches when the selection or an animation frame changes.
         frame_count = frame_count.wrapping_add(1);
         let ticks = frame_count / FRAMES_PER_TICK;
-        // Entities don't animate yet, so only a new selection rebuilds them.
-        let animating = mode != Mode::Entities || page_view.is_some();
-        if selection_changed || (animating && ticks != shown_ticks) {
+        // An entity's keyframe animation, chosen with B: none, then each its layers have.
+        let playing = match (&entities, mode) {
+            (Some((models, _)), Mode::Entities) => {
+                let choices = viewer::animations_for(models, index);
+                let pick_one = pick.choice % (choices.len() + 1);
+                (pick_one > 0).then(|| {
+                    // Frames at 60 a second, as milliseconds.
+                    let millis = i64::from(frame_count.wrapping_sub(animation_start)) * 1000 / 60;
+                    (choices[pick_one - 1], millis)
+                })
+            }
+            _ => None,
+        };
+        // A still entity only needs a new selection to rebuild; an animated one, every frame.
+        let animating = mode != Mode::Entities || page_view.is_some() || playing.is_some();
+        if selection_changed || playing.is_some() || (animating && ticks != shown_ticks) {
+            if let (Mode::Entities, Some((models, _))) = (mode, &entities) {
+                for sprite in models.states[index]
+                    .draws
+                    .iter()
+                    .filter_map(|d| d.atlas.as_ref())
+                {
+                    if !atlases.contains_key(&sprite.atlas) {
+                        match data::load_atlas(&sprite.atlas) {
+                            Ok(atlas) => {
+                                atlases.insert(sprite.atlas.clone(), atlas);
+                            }
+                            Err(e) => println!("{e}"),
+                        }
+                    }
+                }
+            }
             let (shown, built) = match (page_view, mode, &entities) {
                 (Some(p), ..) => viewer::page(pages[p]),
                 (None, Mode::Entities, Some((models, sizes))) => {
-                    viewer::build_entity(models, sizes, index)
+                    viewer::build_entity(models, sizes, &atlases, index, playing)
                 }
                 _ => viewer::build(&models, &blocks, &items, mode, index, pick, ticks),
             };
@@ -264,6 +300,7 @@ fn main() {
                 }
             }
             shown_textures = shown.textures.clone();
+            shown_atlases = shown.atlases.clone();
             batches = built
                 .into_iter()
                 .filter(|b| !b.vertices.is_empty())
@@ -294,7 +331,8 @@ fn main() {
                 if let Some(first) = &shown.first {
                     println!("first: {first}");
                 }
-                println!("\n◀▶ block  L/R ±50  ▲▼ state  B choice");
+                println!("\n◀▶ block  L/R ±50  ▲▼ state");
+                println!("B choice (entities: animation)");
                 println!("SELECT Java's pick  ZL/ZR its x");
                 println!("Y blocks/items/entities  X page view");
                 println!("A spin");
@@ -339,6 +377,13 @@ fn main() {
                     let texture = match sheet {
                         Sheet::Blocks => &blocks.pages[*page],
                         Sheet::Items => &items.pages[*page],
+                        Sheet::Atlas(slot) => match shown_atlases
+                            .get(*slot as usize)
+                            .and_then(|name| atlases.get(name))
+                        {
+                            Some(atlas) => &atlas.pages[*page],
+                            None => continue,
+                        },
                         Sheet::Texture(slot) => match shown_textures
                             .get(*slot as usize)
                             .and_then(|id| textures.get(id))
