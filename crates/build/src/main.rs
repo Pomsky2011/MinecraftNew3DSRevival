@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use clap::Parser;
 
 use n3dsr_assets::bake::{ModelState, Models, Octahedral, Sprites};
+use n3dsr_assets::entitymodel::EntityModels;
 use n3dsr_assets::modeldata::{
     self, BakedModel, BlockStateData, Choice, ItemData, ModelData, SpriteRef,
 };
@@ -415,6 +416,70 @@ fn item_models(json: &serde_json::Value, out: &mut BTreeSet<String>) {
 /// the 3DS can use fewer of.
 const MIP_LEVELS: u32 = 4;
 
+/// The helper in the mod's jar that writes the game's entity model geometry (DESIGN.md §3.8).
+const ENTITY_GEOMETRY: &str = "io.github.pomsky2011.n3dsr.EntityGeometry";
+
+/// Every entity model layer, from the game's own code run on the game's own Java against Fabric's
+/// intermediary copy of the game (DESIGN.md §3.8).
+fn entity_models(proof: &Proof, out: &Path) -> Result<()> {
+    // The original client jar stays off: its classes and resources would shadow the remapped ones.
+    let classpath = std::env::join_paths(
+        std::iter::once(&proof.mod_jar)
+            .chain(&proof.game_intermediary)
+            .chain(
+                proof
+                    .classpath
+                    .iter()
+                    .filter(|f| f.path != proof.client_jar.path),
+            )
+            .map(|f| &f.path),
+    )?;
+    let text = out.join("entity_geometry.txt");
+    let renders = out.join("entity_renders.txt");
+    // Run in the output folder: the game's logging writes logs/latest.log where it starts.
+    let run = std::process::Command::new(proof.java())
+        .current_dir(out)
+        .arg("-cp")
+        .arg(&classpath)
+        .arg(ENTITY_GEOMETRY)
+        .arg(&text)
+        .arg(&renders)
+        .output()
+        .with_context(|| format!("running {}", proof.java().display()))?;
+    if !run.status.success() {
+        anyhow::bail!(
+            "the entity model helper failed ({}):\n{}",
+            run.status,
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+    let mut models = EntityModels::parse(&fs::read_to_string(&text)?)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
+    let notes = models
+        .add_states(&fs::read_to_string(&renders)?)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", renders.display()))?;
+    let (parts, faces) = models.layers.iter().fold((0, 0), |(p, f), layer| {
+        (
+            p + layer.parts.len(),
+            f + layer.parts.iter().map(|x| x.faces.len()).sum::<usize>(),
+        )
+    });
+    let bytes = models.to_bytes();
+    fs::write(out.join("romfs/entity_models.bin"), &bytes)?;
+    println!(
+        "Entity models: {} layers ({parts} parts, {faces} faces), {} entity states, {:.1} MB, on \
+         Java {}",
+        models.layers.len(),
+        models.states.len(),
+        bytes.len() as f64 / 1e6,
+        proof.java.version
+    );
+    for note in notes {
+        println!("  note: {note}");
+    }
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let proof = Proof::read(&cli.proof)?;
@@ -449,5 +514,6 @@ fn main() -> Result<()> {
     let (in_atlases, sprites) = atlases(&stack, &out)?;
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
+    entity_models(&proof, &out)?;
     Ok(())
 }

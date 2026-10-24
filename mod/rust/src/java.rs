@@ -88,6 +88,58 @@ impl JFile {
     pub fn get_path(&self) -> *mut JString {}
 }
 
+#[jvm::class("java.util.Optional", rename_all = "camelCase")]
+impl Optional {
+    #[jvm::method]
+    pub fn or_else(&self, other: *mut JObject) -> *mut JObject {}
+}
+
+#[jvm::interface("java.util.List", rename_all = "camelCase")]
+impl JList {
+    #[jvm::method]
+    pub fn size(&self) -> i32 {}
+    #[jvm::method]
+    pub fn get(&self, index: i32) -> *mut JObject {}
+}
+
+// SLF4J, the game's logging.
+
+#[jvm::class("org.slf4j.LoggerFactory", rename_all = "camelCase")]
+impl LoggerFactory {
+    #[jvm::static_method]
+    pub fn get_logger(name: *mut JString) -> *mut Logger {}
+}
+
+#[jvm::interface("org.slf4j.Logger", rename_all = "camelCase")]
+impl Logger {
+    #[jvm::method]
+    pub fn info(&self, message: *mut JString) {}
+}
+
+// Fabric Loader.
+
+#[jvm::interface("net.fabricmc.loader.api.FabricLoader", rename_all = "camelCase")]
+impl FabricLoader {
+    #[jvm::static_method]
+    pub fn get_instance() -> *mut Self {}
+    /// An `Optional<ModContainer>`.
+    #[jvm::method]
+    pub fn get_mod_container(&self, id: *mut JString) -> *mut Optional {}
+}
+
+#[jvm::interface("net.fabricmc.loader.api.ModContainer", rename_all = "camelCase")]
+impl ModContainer {
+    #[jvm::method]
+    pub fn get_origin(&self) -> *mut ModOrigin {}
+}
+
+#[jvm::interface("net.fabricmc.loader.api.metadata.ModOrigin", rename_all = "camelCase")]
+impl ModOrigin {
+    /// A `List<Path>`.
+    #[jvm::method]
+    pub fn get_paths(&self) -> *mut JList {}
+}
+
 // The mod's own Java.
 
 /// Where `MinecraftMixin` keeps the folders the game was started with.
@@ -206,6 +258,11 @@ pub fn display(object: *mut JObject) -> String {
 /// A system property, or `None` if it isn't set.
 pub fn property(key: &str) -> Option<String> {
     rstr(System::get_property(jstr(key)))
+}
+
+/// Logs to the game's log, as the mod's Java does (`n3dsr-export`).
+pub fn log(message: &str) {
+    unsafe { (*LoggerFactory::get_logger(jstr("n3dsr-export"))).info(jstr(message)) }
 }
 
 /// An environment variable, or `None` if it isn't set.

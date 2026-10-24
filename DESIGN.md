@@ -77,7 +77,7 @@ them). It does only what proving ownership needs (decided §13):
 - it checks ownership (§2.2);
 - it writes a proof file, `<config dir>/n3dsr/proofs/<release>.json` (decided §13; the config
   dir is the one Rust's `dirs` crate gives, `~/.config` on Linux, so `n3dsr-build` finds it): the
-  account's name and UUID, the release, the time, and the paths and SHA-1s of the client jar and
+  account's name and UUID, the release, the time, and the paths and SHA-256s of the client jar and
   asset index the game is running from, and where the asset objects are. Then it tells the
   player the `n3dsr-build` command to run next. The client jar is the one on the classpath with
   `net/minecraft/client/main/Main.class` (never obfuscated; Fabric's remapped copy isn't on the
@@ -103,7 +103,7 @@ standard library (a 17 MB jar of some 14,000 classes, most unused); and its runt
 `org.rustlang.*`, which would clash with another mod built the same way unless relocated (§12).
 
 3.2. **The converter (`n3dsr-build`, Rust, on the PC)** takes a proof file, checks the jar and
-asset index against the SHA-1s in it, and reads the game's files from where the player's launcher
+asset index against the SHA-256s in it, and reads the game's files from where the player's launcher
 installed them: the client jar, and the asset objects (sounds, and all language files but
 `en_us`, which aren't in the jar). It downloads nothing. Since it parses the jar itself, it parses
 each release's formats itself.
@@ -210,11 +210,21 @@ constructor before), so it's taken by running that code, never written into ours
 - A helper program, built in `mod/` beside the mod (Mojang's names in its source, remapped to
   intermediary by Loom as the mod is), which `n3dsr-build` runs on a JVM against Fabric's own
   intermediary copy of the game (`.fabric/remappedJars/…/client-intermediary.jar`) and the
-  launcher's libraries. The mod adds that jar's path and SHA-1 to the proof, and the build checks
+  launcher's libraries. The mod adds that jar's path and SHA-256 to the proof, and the build checks
   it as it checks the client jar. Legacy Fabric and Ornithe (1.13.x) remap to their own
   intermediaries the same way.
-- It writes every layer's part tree: each part's pose and cubes (texture offset, origin, size,
-  inflation, mirror) and the texture size, for the build to bake into the app's format.
+- It writes every layer's part tree: each part's pose and each cube face as the game draws it
+  (positions in model pixels, UVs over the texture's size), floats as raw bits.
+- And how each entity draws, asked of its own renderer: every renderer is built (no GPU: the real
+  model set, stand-ins for what only a running game has), each entity made in a stub level holding
+  the vanilla data pack's registries, its render state taken as the game takes it (adult, and baby
+  where it has one), and the renderer's `submit` run into a collector that notes each model or
+  part it would draw, with the render type, texture and colour. Entities that draw items, blocks
+  or text (thrown items, frames, displays, paintings, mooshrooms, snow golems) aren't covered yet;
+  nor are variants beyond a new entity's default, nor resource packs' metadata (villager hats).
+- In Java, not Rust: the geometry is in `Polygon[]`/`Vertex[]`, arrays of objects, which the Rust
+  bindings can't take yet (§3.1.1). The proof (format 3) records the game's Java, its classpath
+  and Fabric's intermediary jar, each with its SHA-256, so the build runs only what the game ran.
 
 ## 4. Architecture
 
@@ -440,8 +450,13 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
 - 2026-10-24 (user): cutout sprites to RGBA5551 pages, partial transparency only to RGBA4: tinted
   greyscale cutouts (the grass side overlay, leaves) lost their detail at RGBA4's 4 bits (§3.6).
 - 2026-10-24 (user): entity model geometry from running the game's own code at build time, in a
-  helper JVM on Fabric's intermediary copy of the game, its path and SHA-1 in the proof (§3.8);
+  helper JVM on Fabric's intermediary copy of the game, its path and SHA-256 in the proof (§3.8);
   not exported by the mod, nor read from bytecode, nor through a remapper of ours.
+- 2026-10-24 (user): the proof hashes with SHA-256, not SHA-1: SHA-1 collisions can be made
+  (SHAttered; chosen-prefix since 2020), and the build runs code from the jars it names (§3.1).
+- 2026-10-24 (user): that helper is Java, in the mod's jar (the bindings can't take arrays of
+  objects), run on the game's own Java with the classpath the mod recorded; each entity's layers,
+  textures and render types asked of the game's own renderers (§3.8).
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged
   down from the large (§3.4.1).
 - 2026-10-23 (user): the mod's proofs go in our config directory; its config screen waits for a

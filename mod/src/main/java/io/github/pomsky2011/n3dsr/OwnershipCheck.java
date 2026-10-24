@@ -1,6 +1,7 @@
 package io.github.pomsky2011.n3dsr;
 
 import com.mojang.authlib.exceptions.AuthenticationException;
+import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import n3dsr_export.Outcome;
@@ -47,6 +48,12 @@ public final class OwnershipCheck {
 			return new Result(null, ((Outcome.Refused) outcome).value);
 		} catch (Throwable e) {
 			// Rust declares no checked exceptions, so javac won't let authlib's be caught by type.
+			if (e instanceof AuthenticationUnavailableException) {
+				// Mojang's session server down or overloaded (a 503), not a problem with the session.
+				LOGGER.warn("Mojang's session server is unavailable", e);
+				return new Result(null, "Mojang's session server is unavailable right now (" + e.getMessage()
+					+ "). Try again in a few minutes.");
+			}
 			if (e instanceof AuthenticationException) {
 				// An offline or expired session, or Mojang unreachable.
 				LOGGER.warn("Mojang refused the session", e);

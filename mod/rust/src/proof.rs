@@ -11,10 +11,19 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use sha1_smol::Sha1;
 
-use crate::java::{self, GameFolders, Instant, JObject, Minecraft, SharedConstants, Uuid, ZipFile};
+use std::io::Read;
 
-/// Bumped when the proof's shape changes, so `n3dsr-build` can tell. 2 added `game_directory`.
-const FORMAT: u32 = 2;
+use crate::java::{
+    self, FabricLoader, GameFolders, Instant, JObject, Minecraft, ModContainer, SharedConstants, Uuid, ZipFile,
+};
+
+/// Bumped when the proof's shape changes, so `n3dsr-build` can tell. 2 added `game_directory`; 3
+/// `java`, `classpath`, `game_intermediary` and `mod_jar`, for the entity model helper (§3.8); 4
+/// hashes with SHA-256, not SHA-1, whose collisions can be made (the build runs these jars).
+const FORMAT: u32 = 4;
+
+/// The mod's id in `fabric.mod.json`.
+const MOD_ID: &str = "n3dsr-export";
 
 /// The client jar's one class Mojang never obfuscates: the game's entrypoint.
 const CLIENT_MAIN: &str = "net/minecraft/client/main/Main.class";
@@ -29,6 +38,20 @@ struct Proof {
     game_directory: String,
     client_jar: File,
     assets: Assets,
+    /// The Java the game runs on, which `n3dsr-build` runs the entity model helper on.
+    java: JavaRuntime,
+    /// This mod's jar, which holds the helper.
+    mod_jar: File,
+    // Then, added as JSON text (see `hashed_array`): `classpath`, every jar the game was started
+    // with (the launcher's libraries and the client jar), and `game_intermediary`, Fabric's copy of
+    // the game in intermediary names, which the helper runs against.
+}
+
+#[derive(Serialize)]
+struct JavaRuntime {
+    /// `java.home`: `bin/java` (`bin\java.exe` on Windows) is the JVM.
+    home: String,
+    version: String,
 }
 
 #[derive(Serialize)]
@@ -40,7 +63,7 @@ struct Account {
 #[derive(Serialize)]
 struct File {
     path: String,
-    sha1: String,
+    sha256: String,
 }
 
 #[derive(Serialize)]
@@ -48,7 +71,7 @@ struct Assets {
     /// The launcher's asset store: `indexes/<index>.json` and `objects/<hash prefix>/<hash>`.
     directory: String,
     index: String,
-    index_sha1: String,
+    index_sha256: String,
 }
 
 /// Runs the check and writes the proof, returning its path, or why there's no proof.
@@ -59,11 +82,36 @@ pub fn check_and_write() -> Result<String, String> {
         (minecraft, release)
     };
     let (name, uuid) = unsafe { verify_ownership(minecraft)? };
+    java::log("Ownership confirmed; hashing the game's files");
 
     let client_jar = find_client_jar().ok_or("couldn't find the client jar on the classpath")?;
     let folders = game_folders().ok_or("the game's folders weren't recorded")?;
     let (game_dir, assets_dir, index) = folders;
     let index_file = Path::new(&assets_dir).join("indexes").join(format!("{index}.json"));
+    java::log(&format!("Hashing {client_jar}"));
+    let client_jar = File {
+        sha256: sha256_of(Path::new(&client_jar))?,
+        path: client_jar,
+    };
+    // Every jar is hashed here, where the game has them open; some 130 MB, half a minute. Nothing
+    // here owns a list: in a library the backend has no drop for a Vec of anything but bytes, nor
+    // for a consuming iterator, so a list is walked as borrowed text and written out as JSON text.
+    let classpath = java::property("java.class.path").unwrap_or_default();
+    let separator = java::property("path.separator").unwrap_or_else(|| ":".into());
+    let classpath = hashed_array(
+        classpath
+            .split(separator.as_str())
+            .filter(|entry| entry.ends_with(".jar") && Path::new(entry).is_file()),
+        &client_jar,
+    )?;
+    java::log("Finding Fabric's copy of the game and this mod's jar");
+    let game_intermediary = hashed_array(mod_jars("minecraft")?.split('\0'), &client_jar)?;
+    let mod_jar = mod_jars(MOD_ID)?.split('\0').next().unwrap_or_default().to_owned();
+    java::log(&format!("Hashing {mod_jar}"));
+    let mod_jar = File {
+        sha256: sha256_of(Path::new(&mod_jar))?,
+        path: mod_jar,
+    };
 
     let proof = Proof {
         format: FORMAT,
@@ -71,19 +119,28 @@ pub fn check_and_write() -> Result<String, String> {
         account: Account { name, uuid },
         checked_at: java::display(Instant::now() as *mut JObject),
         game_directory: game_dir,
-        client_jar: File {
-            sha1: sha1_of(Path::new(&client_jar))?,
-            path: client_jar,
-        },
+        client_jar,
         assets: Assets {
-            index_sha1: sha1_of(&index_file)?,
+            index_sha256: sha256_of(&index_file)?,
             directory: assets_dir,
             index,
         },
+        java: JavaRuntime {
+            home: java::property("java.home").ok_or("java.home isn't set")?,
+            version: java::property("java.version").unwrap_or_default(),
+        },
+        mod_jar,
     };
 
     let path = proofs_dir()?.join(format!("{release}.json"));
-    write_atomically(&path, &serde_json::to_vec_pretty(&proof).unwrap())?;
+    java::log(&format!("Writing {}", path.display()));
+    let mut text = serde_json::to_string_pretty(&proof).map_err(|e| e.to_string())?;
+    // The lists go in before the closing brace.
+    let end = text.rfind('}').ok_or("the proof didn't serialise as an object")?;
+    text.truncate(end);
+    let fields = format!(",\n  \"classpath\": {classpath},\n  \"game_intermediary\": {game_intermediary}\n}}\n");
+    text = text.trim_end().to_owned() + &fields;
+    write_atomically(&path, text.as_bytes())?;
     Ok(path.display().to_string())
 }
 
@@ -112,6 +169,58 @@ unsafe fn verify_ownership(minecraft: &Minecraft) -> Result<(String, String), St
             return Err("Mojang confirmed a different account than the one signed in".into());
         }
         Ok((java::rstr(user.get_name()).unwrap_or_default(), java::display(profile_id as *mut JObject)))
+    }
+}
+
+/// `[{"path": …, "sha256": …}, …]`, each jar hashed (the client jar's hash reused), as JSON text.
+fn hashed_array<'a>(paths: impl Iterator<Item = &'a str>, client_jar: &File) -> Result<String, String> {
+    let mut out = String::from("[");
+    for path in paths {
+        let sha256 = if path == client_jar.path {
+            client_jar.sha256.clone()
+        } else {
+            java::log(&format!("Hashing {path}"));
+            sha256_of(Path::new(path))?
+        };
+        if out.len() > 1 {
+            out.push_str(", ");
+        }
+        out.push_str(&format!("{{\"path\": {}, \"sha256\": {}}}", json(path), json(&sha256)));
+    }
+    out.push(']');
+    Ok(out)
+}
+
+/// A string as JSON, quoted and escaped.
+fn json(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
+}
+
+/// The jars Fabric loaded a mod from, NUL-separated (a path can't hold NUL): for `minecraft`, its
+/// own remapped copy of the game.
+fn mod_jars(id: &str) -> Result<String, String> {
+    unsafe {
+        let loader = &*FabricLoader::get_instance();
+        let container = (*loader.get_mod_container(java::jstr(id))).or_else(java::java_null());
+        if java::null(container) {
+            return Err(format!("Fabric has no mod {id}"));
+        }
+        let origin = &*(*(container as *mut ModContainer)).get_origin();
+        let paths = &*origin.get_paths();
+        let mut jars = String::new();
+        for i in 0..paths.size() {
+            let path = java::display(paths.get(i));
+            if path.ends_with(".jar") && Path::new(&path).is_file() {
+                if !jars.is_empty() {
+                    jars.push('\0');
+                }
+                jars.push_str(&path);
+            }
+        }
+        if jars.is_empty() {
+            return Err(format!("Fabric loaded {id} from no jar"));
+        }
+        Ok(jars)
     }
 }
 
@@ -162,11 +271,20 @@ fn proofs_dir() -> Result<PathBuf, String> {
     Ok(config.join("n3dsr").join("proofs"))
 }
 
-/// Slow on the JVM backend (some 7 s for a 30 MB jar: every byte goes through its emulated
-/// memory), so only ever on a background thread.
-fn sha1_of(file: &Path) -> Result<String, String> {
-    let bytes = fs::read(file).map_err(|e| format!("couldn't read {}: {e}", file.display()))?;
-    Ok(Sha1::from(bytes).digest().to_string())
+/// SHA-256, streamed. Slow on the JVM backend (some 8 s for a 30 MB jar: every byte goes through
+/// its emulated memory), so only ever on a background thread.
+fn sha256_of(file: &Path) -> Result<String, String> {
+    let fail = |e: std::io::Error| format!("couldn't read {}: {e}", file.display());
+    let mut reader = fs::File::open(file).map_err(fail)?;
+    let mut hash = hmac_sha256::Hash::new();
+    let mut buffer = vec![0; 64 * 1024];
+    loop {
+        let n = reader.read(&mut buffer).map_err(fail)?;
+        if n == 0 {
+            return Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect());
+        }
+        hash.update(&buffer[..n]);
+    }
 }
 
 /// Writes beside the target, then renames, so a half-written proof never sits where one is read.

@@ -75,8 +75,13 @@ Backend gotchas, each found the hard way:
   exist); pass `java::java_null() as *mut T`.
 - `rename_all = "camelCase"` mangles acronyms (`random_uuid` → `randomUuid`); give `name =
   "randomUUID"`.
-- Avoid crates whose types have hand-written `Drop` impls in the mod (e.g. `sha1` →
-  `block_buffer`): in a library the backend calls a drop method it never emits. `sha1_smol` works.
+- In a library the backend emits no drop for most generic std types with hand-written `Drop`
+  impls: `Vec<String>`, `Vec<OurType>`, `vec::IntoIter<_>`, crates like `sha1` → `block_buffer`.
+  Calling one halts the JVM (exit 134) without a word unless the game runs with
+  `-Dorg.rustlang.debugUnwind=true`. Own only `String`s and byte buffers: walk lists as borrowed
+  `&str` (`split`), build them as text. `sha1_smol` and `hmac-sha256` work. Before installing a
+  build, `python3 -I tools/jvm/dropcheck.py mod/rust/target/jvm-unknown-jvm/release/n3dsr_export.jar
+  n3dsr_export` must print nothing.
 - Rust declares no checked exceptions, so Java must `catch (Throwable)` and test the type.
 - Bulk byte work is slow (emulated memory; ~7 s to SHA-1 30 MB): background threads only.
 - Test the success path (Mojang confirming) in a real launcher; the dev client's session is fake,
