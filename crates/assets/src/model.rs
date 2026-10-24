@@ -407,6 +407,20 @@ impl BlockState {
 }
 
 impl Condition {
+    /// Whether a state passes, `value` giving its value of a property: each property's value must
+    /// match one of its terms (`v` equal, `!v` not equal), as Java's `KeyValueCondition`. A property
+    /// the state lacks fails (Java refuses such a condition when it loads).
+    pub fn matches<'a>(&self, value: &impl Fn(&str) -> Option<&'a str>) -> bool {
+        match self {
+            Self::Properties(tests) => tests.iter().all(|(property, terms)| {
+                value(property)
+                    .is_some_and(|v| terms.iter().any(|(term, negated)| (v == term) != *negated))
+            }),
+            Self::And(terms) => terms.iter().all(|c| c.matches(value)),
+            Self::Or(terms) => terms.iter().any(|c| c.matches(value)),
+        }
+    }
+
     fn parse(json: &Value) -> Result<Self, String> {
         let map = json.as_object().ok_or("a condition isn't an object")?;
         // A combiner: exactly one key, AND or OR, holding a list.

@@ -96,6 +96,17 @@ tasks.register('blockModelVectors', JavaExec) {
 	args proof, out.path
 }
 
+tasks.register('modelSelectVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes vanilla's model selection per state for crates/assets/tests/select_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.n3dsr.vectors.ModelSelectVectors'
+	def proof = "${System.getProperty('user.home')}/.config/n3dsr/proofs/${project.minecraft_version}.json"
+	def out = file("../assets/${project.minecraft_version}/vectors/model_select.txt")
+	doFirst { out.parentFile.mkdirs() }
+	args proof, out.path
+}
+
 tasks.register('itemModelVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's baked item models for crates/assets/tests/bake_items_vanilla.rs."

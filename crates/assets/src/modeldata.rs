@@ -2,6 +2,7 @@
 //! the build writes and the app reads the same types). Each distinct model and orientation is
 //! baked once; blockstates and items point at them by index.
 
+use n3dsr_core::random::JavaRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::bake::{Baked, Quad};
@@ -118,6 +119,64 @@ impl BakedModel {
                 .map(|q| PackedQuad::pack(q, sprite(q.texture.as_deref())))
                 .collect(),
         }
+    }
+}
+
+/// Whether a state matches a variant key (`facing=north,half=top`; empty matches every state), as
+/// Java's `VariantSelector`.
+pub fn variant_matches<'a>(key: &str, value: &impl Fn(&str) -> Option<&'a str>) -> bool {
+    key.split(',')
+        .filter(|pair| !pair.is_empty())
+        .all(|pair| match pair.split_once('=') {
+            Some((property, wanted)) => value(property) == Some(wanted),
+            None => false,
+        })
+}
+
+/// One of `choices`, as Java's `WeightedList` picks it: `nextInt` of the total weight, then the
+/// choice whose running total passes it. Java draws even for a one-entry list (a bare object in the
+/// file draws nothing), which can't change the pick: nothing reads the random afterwards.
+pub fn pick<'c>(choices: &'c [Choice], random: &mut JavaRandom) -> &'c Choice {
+    let total: u32 = choices.iter().map(|c| c.weight).sum();
+    let mut left = random.next_int_bounded(total as i32) as u32;
+    for choice in choices {
+        if left < choice.weight {
+            return choice;
+        }
+        left -= choice.weight;
+    }
+    unreachable!("a draw under the total weight")
+}
+
+impl BlockStateData {
+    /// The models a state draws, with the random seeded by its position seed: its variant's pick,
+    /// or each matching multipart part's, every part drawing from the same reseeded random (Java's
+    /// `MultiPartModel`). Empty when nothing matches.
+    pub fn models<'a>(
+        &self,
+        value: &impl Fn(&str) -> Option<&'a str>,
+        random: &mut JavaRandom,
+    ) -> Vec<u32> {
+        // A variant first; multipart only for states no variant takes (Java's `putIfAbsent`).
+        if let Some((_, choices)) = self
+            .variants
+            .iter()
+            .find(|(key, _)| variant_matches(key, value))
+        {
+            return vec![pick(choices, random).model];
+        }
+        if self.multipart.is_empty() {
+            return Vec::new();
+        }
+        let seed = random.next_long();
+        self.multipart
+            .iter()
+            .filter(|(when, _)| when.as_ref().is_none_or(|c| c.matches(value)))
+            .map(|(_, choices)| {
+                random.set_seed(seed);
+                pick(choices, random).model
+            })
+            .collect()
     }
 }
 

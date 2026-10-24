@@ -9,6 +9,7 @@ publish.workspace = true
 
 # Everything here also runs on the 3DS (DESIGN.md §3.5): pure Rust only.
 [dependencies]
+n3dsr-core = { path = "../core", default-features = false }
 png = "0.18"
 postcard = { version = "1", default-features = false, features = ["use-std"] }
 regex = "1"
@@ -23,4 +24,4 @@ tempfile = "3"
 # One feature per build base, as n3dsr-core (DESIGN.md §5.6); build.rs checks exactly one is on.
 [features]
 default = ["mc1_21_11"]
-mc1_21_11 = []
+mc1_21_11 = ["n3dsr-core/mc1_21_11"]

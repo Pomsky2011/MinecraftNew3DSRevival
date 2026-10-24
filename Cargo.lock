@@ -594,6 +594,7 @@ dependencies = [
 name = "n3dsr-assets"
 version = "0.0.0"
 dependencies = [
+ "n3dsr-core",
  "png",
  "postcard",
  "regex",
@@ -626,6 +627,7 @@ dependencies = [
  "ctru-rs",
  "ctru-sys",
  "n3dsr-assets",
+ "n3dsr-core",
  "n3dsr-protocol",
  "n3dsr-server",
  "serde",

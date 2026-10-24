@@ -192,10 +192,29 @@ PC, pure Rust: `png`, `zip`), with `n3dsr-build` a front end to it.
 - Quads keep sprite-local UVs (0–1 in the sprite) and the sprite's index, not atlas UVs, since
   animated sprites move between frames. Stored in a compact binary: positions as 16-bit fixed
   point (1/4096 of a block), UVs 16-bit, the rest packed.
+- Selection as Java's: a state takes the variant whose key it matches (keys may not overlap), else
+  every multipart part whose condition it passes (a property passes if its value matches any of
+  its `|` terms, `!v` meaning not `v`). Weighted choices are drawn from `java.util.Random` seeded
+  with the position's seed (`Mth.getSeed`): `nextInt` of the total weight; multipart draws one
+  `nextLong` and reseeds with it before each part. Doors, beds and double plants seed from their
+  lower or head half, so both halves draw alike: that's per block, for `core`. Checked against
+  the game for every vanilla block's every state.
 - Fluids and block entities (chests, signs, beds, banners, skulls…) aren't in these files; they're
-  drawn by code, with the entity models.
+  drawn by code, with the entity models (§3.8).
 - Checked against the game: a dev harness bakes every model with vanilla's own code, and every
   quad is compared, floats as raw bits.
+
+3.8. **Entity models** (decided §13). Java has their geometry only as code (each model's
+`createBodyLayer`, gathered by `LayerDefinitions.createRoots`, from 1.17; built in the model's
+constructor before), so it's taken by running that code, never written into ours:
+- A helper program, built in `mod/` beside the mod (Mojang's names in its source, remapped to
+  intermediary by Loom as the mod is), which `n3dsr-build` runs on a JVM against Fabric's own
+  intermediary copy of the game (`.fabric/remappedJars/…/client-intermediary.jar`) and the
+  launcher's libraries. The mod adds that jar's path and SHA-1 to the proof, and the build checks
+  it as it checks the client jar. Legacy Fabric and Ornithe (1.13.x) remap to their own
+  intermediaries the same way.
+- It writes every layer's part tree: each part's pose and cubes (texture offset, origin, size,
+  inflation, mirror) and the texture size, for the build to bake into the app's format.
 
 ## 4. Architecture
 
@@ -420,6 +439,9 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   maps as textures and as data; Realms' textures left out; the title panorama downscaled (§3.6).
 - 2026-10-24 (user): cutout sprites to RGBA5551 pages, partial transparency only to RGBA4: tinted
   greyscale cutouts (the grass side overlay, leaves) lost their detail at RGBA4's 4 bits (§3.6).
+- 2026-10-24 (user): entity model geometry from running the game's own code at build time, in a
+  helper JVM on Fabric's intermediary copy of the game, its path and SHA-1 in the proof (§3.8);
+  not exported by the mod, nor read from bytecode, nor through a remapper of ours.
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged
   down from the large (§3.4.1).
 - 2026-10-23 (user): the mod's proofs go in our config directory; its config screen waits for a

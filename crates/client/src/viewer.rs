@@ -1,8 +1,11 @@
-//! The model viewer: picks a block or item from `models.bin` and turns its quads into vertices,
-//! one batch per atlas page.
+//! The model viewer: picks a block (one of its states, and a weighted choice or Java's own draw)
+//! or an item from `models.bin` and turns its quads into vertices, a batch per run on one page.
 
-use n3dsr_assets::model::Direction;
-use n3dsr_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
+use n3dsr_assets::model::{Condition, Direction};
+use n3dsr_assets::modeldata::{
+    BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
+};
+use n3dsr_core::random::{JavaRandom, position_seed};
 
 use crate::data::Atlas;
 
@@ -67,42 +70,99 @@ pub fn count(data: &ModelData, mode: Mode) -> usize {
     }
 }
 
-/// The models a selection shows: a block's first variant, or its multipart parts (each part's
-/// first choice); an item's first model.
-fn models(data: &ModelData, mode: Mode, index: usize) -> (Shown, Vec<u32>) {
-    match mode {
-        Mode::Blocks => {
-            let state = &data.blockstates[index];
-            if let Some((key, choices)) = state.variants.first() {
-                let shown = Shown {
-                    name: state.id.clone(),
-                    detail: if key.is_empty() {
-                        "(every state)".into()
-                    } else {
-                        key.clone()
-                    },
-                    quads: 0,
-                    first: None,
-                };
-                (
-                    shown,
-                    choices.first().map(|c| c.model).into_iter().collect(),
-                )
-            } else {
-                let parts = state
-                    .multipart
-                    .iter()
-                    .filter_map(|(_, choices)| choices.first().map(|c| c.model))
-                    .collect();
-                let shown = Shown {
-                    name: state.id.clone(),
-                    detail: format!("multipart, all {} parts", state.multipart.len()),
-                    quads: 0,
-                    first: None,
-                };
-                (shown, parts)
+/// Where the viewer stands in a block's states and weighted choices.
+#[derive(Clone, Copy, Default)]
+pub struct Pick {
+    pub state: usize,
+    /// Every matched variant or part shows its choice at this index (wrapping)…
+    pub choice: usize,
+    /// …unless this is set: then each is drawn as Java draws it for a block here.
+    pub at: Option<[i32; 3]>,
+}
+
+/// A value no multipart condition names, for "anything else".
+const OTHER: &str = "(other)";
+
+/// The values a multipart block's conditions name for each property, in order of mention, with
+/// one more first for the rest: the other boolean when only one is named, else `OTHER`. Until
+/// `core` lists real states, some combinations of these can't happen.
+fn domains(block: &BlockStateData) -> Vec<(String, Vec<String>)> {
+    fn gather(condition: &Condition, out: &mut Vec<(String, Vec<String>)>) {
+        match condition {
+            Condition::Properties(tests) => {
+                for (property, terms) in tests {
+                    let at = match out.iter().position(|(p, _)| p == property) {
+                        Some(at) => at,
+                        None => {
+                            out.push((property.clone(), Vec::new()));
+                            out.len() - 1
+                        }
+                    };
+                    for (value, _) in terms {
+                        if !out[at].1.contains(value) {
+                            out[at].1.push(value.clone());
+                        }
+                    }
+                }
+            }
+            Condition::And(terms) | Condition::Or(terms) => {
+                terms.iter().for_each(|c| gather(c, out));
             }
         }
+    }
+    let mut out = Vec::new();
+    for condition in block.multipart.iter().filter_map(|(when, _)| when.as_ref()) {
+        gather(condition, &mut out);
+    }
+    for (_, values) in &mut out {
+        let rest = match values.as_slice() {
+            [only] if only == "true" => Some("false"),
+            [only] if only == "false" => Some("true"),
+            [a, b] if (a == "true" && b == "false") || (a == "false" && b == "true") => None,
+            _ => Some(OTHER),
+        };
+        if let Some(rest) = rest {
+            values.insert(0, rest.to_owned());
+        }
+    }
+    out
+}
+
+/// How many states the viewer steps through: a variant block's keys, or every combination of a
+/// multipart block's values.
+fn state_count(block: &BlockStateData) -> usize {
+    if !block.variants.is_empty() {
+        block.variants.len()
+    } else {
+        domains(block)
+            .iter()
+            .fold(1usize, |n, (_, values)| n.saturating_mul(values.len()))
+    }
+}
+
+/// State `index`'s properties.
+fn state_at(block: &BlockStateData, index: usize) -> Vec<(String, String)> {
+    if let Some((key, _)) = block.variants.get(index) {
+        return key
+            .split(',')
+            .filter_map(|pair| pair.split_once('='))
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .collect();
+    }
+    let mut left = index;
+    let mut out = Vec::new();
+    for (property, values) in domains(block) {
+        out.push((property, values[left % values.len()].clone()));
+        left /= values.len();
+    }
+    out
+}
+
+/// The models a selection shows, and its description: a block's state (`pick`), each matched
+/// variant or part at its chosen or drawn choice; an item's first model.
+fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec<u32>) {
+    let block = match mode {
+        Mode::Blocks => &data.blockstates[index],
         Mode::Items => {
             let item = &data.items[index];
             let shown = Shown {
@@ -114,12 +174,85 @@ fn models(data: &ModelData, mode: Mode, index: usize) -> (Shown, Vec<u32>) {
                 quads: 0,
                 first: None,
             };
-            (
+            return (
                 shown,
                 item.models.first().map(|(_, i)| *i).into_iter().collect(),
-            )
+            );
         }
-    }
+    };
+    let states = state_count(block).max(1);
+    let properties = state_at(block, pick.state % states);
+    let value = |name: &str| {
+        properties
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
+
+    // What the state takes: its variant's choices, or each matching part's.
+    let taken: Vec<&[Choice]> = match block
+        .variants
+        .iter()
+        .find(|(key, _)| variant_matches(key, &value))
+    {
+        Some((_, choices)) => vec![choices.as_slice()],
+        None => block
+            .multipart
+            .iter()
+            .filter(|(when, _)| when.as_ref().is_none_or(|c| c.matches(&value)))
+            .map(|(_, choices)| choices.as_slice())
+            .collect(),
+    };
+    let models: Vec<u32> = match pick.at {
+        Some([x, y, z]) => {
+            let mut random = JavaRandom::new(0);
+            random.set_seed(position_seed(x, y, z));
+            block.models(&value, &mut random)
+        }
+        None => taken
+            .iter()
+            .map(|choices| choices[pick.choice % choices.len()].model)
+            .collect(),
+    };
+    // Each taken list's shown choice, as index/count.
+    let choices: Vec<String> = taken
+        .iter()
+        .zip(&models)
+        .map(|(choices, model)| {
+            let at = choices.iter().position(|c| c.model == *model).unwrap_or(0);
+            format!("{}/{}", at + 1, choices.len())
+        })
+        .collect();
+
+    let state = if properties.is_empty() {
+        "(no properties)".to_owned()
+    } else {
+        properties
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let how = match pick.at {
+        Some([x, y, z]) => format!("Java's pick at {x},{y},{z}"),
+        None => "choice (B)".to_owned(),
+    };
+    let shown = Shown {
+        name: block.id.clone(),
+        detail: format!(
+            "state {}/{states}: {state}\n{} part(s); {how}: {}",
+            pick.state % states + 1,
+            taken.len(),
+            if choices.is_empty() {
+                "-".to_owned()
+            } else {
+                choices.join(" ")
+            }
+        ),
+        quads: 0,
+        first: None,
+    };
+    (shown, models)
 }
 
 /// The selection's batches at `ticks` into its animations.
@@ -129,9 +262,10 @@ pub fn build(
     items: &Atlas,
     mode: Mode,
     index: usize,
+    pick: Pick,
     ticks: u32,
 ) -> (Shown, Vec<Batch>) {
-    let (mut shown, model_indices) = models(data, mode, index);
+    let (mut shown, model_indices) = models(data, mode, index, pick);
     let mut batches: Vec<Batch> = Vec::new();
     for model in model_indices {
         for quad in &data.models[model as usize].quads {

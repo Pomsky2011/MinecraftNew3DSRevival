@@ -21,12 +21,14 @@ use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
 
-use viewer::{Mode, Sheet};
+use viewer::{Mode, Pick, Sheet};
 
 static SHADER: &[u8] = include_shader!("../shaders/model.v.pica");
 const SKY: u32 = 0x78_A7_FF_FF;
 /// Radians the model turns each frame while spinning.
 const SPIN: f32 = 0.012;
+/// Radians the C-stick turns the model each frame it's held.
+const TURN: f32 = 0.04;
 /// Frames per game tick (60 frames, 20 ticks a second), for animations.
 const FRAMES_PER_TICK: u32 = 3;
 
@@ -104,6 +106,7 @@ fn main() {
 
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
+    let mut pick = Pick::default();
     let (mut yaw, mut pitch) = (0.6f32, 0.45f32);
     let mut spinning = true;
     let mut frame_count = 0u32;
@@ -124,21 +127,55 @@ fn main() {
         let step = |by: isize, index: usize| {
             (index as isize + by).rem_euclid(total.max(1) as isize) as usize
         };
+        let before = index;
         if down.contains(KeyPad::DPAD_RIGHT) {
             index = step(1, index);
-            selection_changed = true;
         }
         if down.contains(KeyPad::DPAD_LEFT) {
             index = step(-1, index);
-            selection_changed = true;
         }
         if down.contains(KeyPad::R) {
             index = step(50, index);
-            selection_changed = true;
         }
         if down.contains(KeyPad::L) {
             index = step(-50, index);
+        }
+        if index != before {
+            // A new block starts at its first state; Java's pick stays on if it was.
+            pick = Pick {
+                at: pick.at,
+                ..Pick::default()
+            };
             selection_changed = true;
+        }
+        if down.contains(KeyPad::DPAD_UP) {
+            pick.state = pick.state.wrapping_add(1);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::DPAD_DOWN) {
+            pick.state = pick.state.wrapping_sub(1);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::B) {
+            pick.choice = pick.choice.wrapping_add(1);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::SELECT) {
+            pick.at = match pick.at {
+                None => Some([0, 64, 0]),
+                Some(_) => None,
+            };
+            selection_changed = true;
+        }
+        if let Some(at) = &mut pick.at {
+            if down.contains(KeyPad::ZR) {
+                at[0] += 1;
+                selection_changed = true;
+            }
+            if down.contains(KeyPad::ZL) {
+                at[0] -= 1;
+                selection_changed = true;
+            }
         }
         if down.contains(KeyPad::Y) {
             mode = if mode == Mode::Blocks {
@@ -147,6 +184,10 @@ fn main() {
                 Mode::Blocks
             };
             index = 0;
+            pick = Pick {
+                at: pick.at,
+                ..Pick::default()
+            };
             selection_changed = true;
         }
         if down.contains(KeyPad::X) {
@@ -160,9 +201,21 @@ fn main() {
         if down.contains(KeyPad::A) {
             spinning = !spinning;
         }
-        let (cx, cy) = hid.circlepad_position();
-        yaw += cx as f32 / 156.0 * 0.05;
-        pitch = (pitch - cy as f32 / 156.0 * 0.05).clamp(-1.5, 1.5);
+        // The C-stick turns the model. Not the circle pad: on the user's 3DS the D-pad drives it
+        // too, so stepping would turn the model as well.
+        let held = hid.keys_held();
+        if held.contains(KeyPad::CSTICK_RIGHT) {
+            yaw += TURN;
+        }
+        if held.contains(KeyPad::CSTICK_LEFT) {
+            yaw -= TURN;
+        }
+        if held.contains(KeyPad::CSTICK_UP) {
+            pitch = (pitch - TURN).max(-1.5);
+        }
+        if held.contains(KeyPad::CSTICK_DOWN) {
+            pitch = (pitch + TURN).min(1.5);
+        }
         if spinning {
             yaw += SPIN;
         }
@@ -173,7 +226,7 @@ fn main() {
         if selection_changed || ticks != shown_ticks {
             let (shown, built) = match page_view {
                 Some(p) => viewer::page(pages[p]),
-                None => viewer::build(&models, &blocks, &items, mode, index, ticks),
+                None => viewer::build(&models, &blocks, &items, mode, index, pick, ticks),
             };
             batches = built
                 .into_iter()
@@ -205,8 +258,10 @@ fn main() {
                 if let Some(first) = &shown.first {
                     println!("first: {first}");
                 }
-                println!("\n◀▶ step  X page view  L/R ±50  Y blocks/items");
-                println!("circle pad turn  A spin  START quit");
+                println!("\n◀▶ block  L/R ±50  ▲▼ state  B choice");
+                println!("SELECT Java's pick  ZL/ZR its x");
+                println!("Y blocks/items  X page view  A spin");
+                println!("C-stick turn  START quit");
             }
             shown_ticks = ticks;
             selection_changed = false;
