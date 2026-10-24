@@ -2,9 +2,11 @@
 //! atlases (their GPU pages and index). For now from `sdmc:/3ds/n3dsr/<release>/`, the RomFS
 //! layout; step 2h puts it in the app itself.
 
+use std::collections::HashMap;
 use std::fs;
 
 use citro3d::texture::{ColorFormat, Face, Filter, Mode, Texture, TextureParameters, Wrap};
+use n3dsr_assets::entitymodel::EntityModels;
 use n3dsr_assets::modeldata::ModelData;
 use serde::Deserialize;
 
@@ -75,6 +77,42 @@ pub fn load_models() -> Result<ModelData, String> {
     let path = format!("{}models.bin", root());
     let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
     ModelData::from_bytes(&bytes)
+}
+
+pub fn load_entity_models() -> Result<EntityModels, String> {
+    let path = format!("{}entity_models.bin", root());
+    let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    EntityModels::from_bytes(&bytes)
+}
+
+/// A standalone texture's size as drawn (`textures.json`), by `namespace:path`.
+#[derive(Deserialize, Clone, Copy)]
+pub struct TextureSize {
+    pub width: u32,
+    pub height: u32,
+}
+
+pub fn load_texture_index() -> Result<HashMap<String, TextureSize>, String> {
+    let path = format!("{}textures.json", root());
+    let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("textures.json: {e}"))
+}
+
+/// The index key and file of a texture a renderer names (`minecraft:textures/entity/cow/x.png`).
+pub fn texture_key(id: &str) -> Option<(String, String)> {
+    let (namespace, path) = id.split_once(':')?;
+    let stem = path.strip_prefix("textures/")?.strip_suffix(".png")?;
+    Some((
+        format!("{namespace}:{stem}"),
+        format!("{}textures/{namespace}/{stem}.bin", root()),
+    ))
+}
+
+/// A standalone texture (one page; entity textures are never strips) as a GPU texture.
+pub fn load_texture(id: &str) -> Result<(Texture, (u32, u32)), String> {
+    let (_, file) = texture_key(id).ok_or_else(|| format!("{id}: not a texture path"))?;
+    let bytes = fs::read(&file).map_err(|e| format!("{file}: {e}"))?;
+    page_texture(&bytes).map_err(|e| format!("{file}: {e}"))
 }
 
 pub fn load_atlas(name: &str) -> Result<Atlas, String> {

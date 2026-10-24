@@ -1,13 +1,16 @@
 //! The model viewer: picks a block (one of its states, and a weighted choice or Java's own draw)
 //! or an item from `models.bin` and turns its quads into vertices, a batch per run on one page.
 
+use std::collections::HashMap;
+
+use n3dsr_assets::entitymodel::{EntityModels, Part};
 use n3dsr_assets::model::{Condition, Direction};
 use n3dsr_assets::modeldata::{
     BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
 };
 use n3dsr_core::random::{JavaRandom, position_seed};
 
-use crate::data::Atlas;
+use crate::data::{self, Atlas, TextureSize};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -21,13 +24,15 @@ pub struct Vertex {
 pub enum Mode {
     Blocks,
     Items,
+    Entities,
 }
 
-/// Which atlas a batch draws from.
+/// What a batch draws from: an atlas, or a standalone texture (an index into `Shown::textures`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Sheet {
     Blocks,
     Items,
+    Texture(u16),
 }
 
 /// A run of the selection's quads on one page of one atlas.
@@ -44,6 +49,8 @@ pub struct Shown {
     pub quads: usize,
     /// The first quad's atlas, page, sprite and where its frame sits on the page.
     pub first: Option<String>,
+    /// The standalone textures `Sheet::Texture` batches draw from, as the game names them.
+    pub textures: Vec<String>,
 }
 
 /// A fixed plains-like green for tinted faces, until biomes give real tints.
@@ -63,10 +70,11 @@ fn shading(facing: Direction) -> f32 {
     }
 }
 
-pub fn count(data: &ModelData, mode: Mode) -> usize {
+pub fn count(data: &ModelData, entities: &EntityModels, mode: Mode) -> usize {
     match mode {
         Mode::Blocks => data.blockstates.len(),
         Mode::Items => data.items.len(),
+        Mode::Entities => entities.states.len(),
     }
 }
 
@@ -162,7 +170,7 @@ fn state_at(block: &BlockStateData, index: usize) -> Vec<(String, String)> {
 /// variant or part at its chosen or drawn choice; an item's first model.
 fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec<u32>) {
     let block = match mode {
-        Mode::Blocks => &data.blockstates[index],
+        Mode::Blocks | Mode::Entities => &data.blockstates[index],
         Mode::Items => {
             let item = &data.items[index];
             let shown = Shown {
@@ -173,6 +181,7 @@ fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec
                     .map_or("(no model)".into(), |(m, _)| m.clone()),
                 quads: 0,
                 first: None,
+                textures: Vec::new(),
             };
             return (
                 shown,
@@ -251,6 +260,7 @@ fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec
         ),
         quads: 0,
         first: None,
+        textures: Vec::new(),
     };
     (shown, models)
 }
@@ -270,7 +280,7 @@ pub fn build(
     for model in model_indices {
         for quad in &data.models[model as usize].quads {
             shown.quads += 1;
-            let (sheet, atlas, sprite) = match quad.sprite {
+            let (sheet, atlas, sprite): (Sheet, &Atlas, usize) = match quad.sprite {
                 SpriteRef::Blocks(i) => (Sheet::Blocks, blocks, i as usize),
                 SpriteRef::Items(i) => (Sheet::Items, items, i as usize),
                 // The missing texture is each atlas's first sprite.
@@ -366,6 +376,7 @@ pub fn page((sheet, page): (Sheet, usize)) -> (Shown, Vec<Batch>) {
         detail: "red corner = geometry's top left".into(),
         quads: 1,
         first: None,
+        textures: Vec::new(),
     };
     (
         shown,
@@ -375,4 +386,224 @@ pub fn page((sheet, page): (Sheet, usize)) -> (Shown, Vec<Batch>) {
             vertices: vec![a, b, c, a, c, d],
         }],
     )
+}
+
+/// A 4×4 matrix, column vectors, as the game's PoseStack composes them.
+#[derive(Clone, Copy)]
+struct Pose([[f32; 4]; 4]);
+
+impl Pose {
+    const IDENTITY: Self = Self([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ]);
+
+    fn mul(&self, other: &Self) -> Self {
+        let mut out = [[0.0; 4]; 4];
+        for (r, row) in out.iter_mut().enumerate() {
+            for (c, cell) in row.iter_mut().enumerate() {
+                *cell = (0..4).map(|k| self.0[r][k] * other.0[k][c]).sum();
+            }
+        }
+        Self(out)
+    }
+
+    fn translate(x: f32, y: f32, z: f32) -> Self {
+        let mut m = Self::IDENTITY;
+        m.0[0][3] = x;
+        m.0[1][3] = y;
+        m.0[2][3] = z;
+        m
+    }
+
+    fn scale(x: f32, y: f32, z: f32) -> Self {
+        let mut m = Self::IDENTITY;
+        m.0[0][0] = x;
+        m.0[1][1] = y;
+        m.0[2][2] = z;
+        m
+    }
+
+    /// Rotation about Z, then Y, then X as the point sees it: Rz·Ry·Rx (JOML's `rotationZYX`).
+    fn rotate_zyx(z: f32, y: f32, x: f32) -> Self {
+        let (sz, cz) = z.sin_cos();
+        let (sy, cy) = y.sin_cos();
+        let (sx, cx) = x.sin_cos();
+        let rz = Self([
+            [cz, -sz, 0.0, 0.0],
+            [sz, cz, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let ry = Self([
+            [cy, 0.0, sy, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [-sy, 0.0, cy, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        let rx = Self([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, cx, -sx, 0.0],
+            [0.0, sx, cx, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ]);
+        rz.mul(&ry).mul(&rx)
+    }
+
+    fn point(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let m = &self.0;
+        [0, 1, 2].map(|r| m[r][0] * x + m[r][1] * y + m[r][2] * z + m[r][3])
+    }
+
+    fn direction(&self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        let m = &self.0;
+        [0, 1, 2].map(|r| m[r][0] * x + m[r][1] * y + m[r][2] * z)
+    }
+}
+
+/// A part's pose as `ModelPart.translateAndRotate` applies it: position (in pixels), rotation, scale.
+fn part_pose(part: &Part) -> Pose {
+    let [x, y, z] = part.position;
+    let [rx, ry, rz] = part.rotation;
+    let [sx, sy, sz] = part.scale;
+    Pose::translate(x / 16.0, y / 16.0, z / 16.0)
+        .mul(&Pose::rotate_zyx(rz, ry, rx))
+        .mul(&Pose::scale(sx, sy, sz))
+}
+
+/// Light from a face's turned normal, as blocks are shaded: top full, bottom half, sides between.
+fn normal_shade([x, y, z]: [f32; 3]) -> f32 {
+    let (ax, ay, az) = (x.abs(), y.abs(), z.abs());
+    if ay >= ax && ay >= az {
+        if y > 0.0 { 1.0 } else { 0.5 }
+    } else if az >= ax {
+        0.8
+    } else {
+        0.6
+    }
+}
+
+/// An entity state's draws, each model's parts posed down the tree and the whole fitted to the
+/// view: a living entity's renderer turns it to face us and flips it upright (`scale(-1, -1, 1)`,
+/// then `translate(0, -1.501, 0)`), models being made upside down.
+pub fn build_entity(
+    models: &EntityModels,
+    sizes: &HashMap<String, TextureSize>,
+    index: usize,
+) -> (Shown, Vec<Batch>) {
+    let state = &models.states[index];
+    let mut shown = Shown {
+        name: state.entity.clone(),
+        detail: String::new(),
+        quads: 0,
+        first: None,
+        textures: Vec::new(),
+    };
+    let entity = Pose::rotate_zyx(0.0, std::f32::consts::PI, 0.0)
+        .mul(&Pose::scale(-1.0, -1.0, 1.0))
+        .mul(&Pose::translate(0.0, -1.501, 0.0));
+    let mut detail = vec![state.state.clone()];
+    let mut batches: Vec<Batch> = Vec::new();
+    for draw in &state.draws {
+        let layer = &models.layers[draw.layer as usize];
+        detail.push(format!(
+            "{} {}",
+            layer.id.trim_start_matches("minecraft:"),
+            draw.render_type
+        ));
+        let Some(texture) = &draw.texture else {
+            continue;
+        };
+        let size = data::texture_key(texture).and_then(|(key, _)| sizes.get(&key).copied());
+        let Some(size) = size else {
+            detail.push(format!("  no texture {texture}"));
+            continue;
+        };
+        let slot = match shown.textures.iter().position(|t| t == texture) {
+            Some(slot) => slot,
+            None => {
+                shown.textures.push(texture.clone());
+                shown.textures.len() - 1
+            }
+        };
+        // Pages are padded to powers of two (from 8) around the texture.
+        let page = |n: u32| n.max(8).next_power_of_two() as f32;
+        let (scale_u, scale_v) = (
+            size.width as f32 / page(size.width),
+            size.height as f32 / page(size.height),
+        );
+        let [a, r, g, b] = draw.colour.to_be_bytes().map(|c| c as f32 / 255.0);
+        let _ = a;
+
+        // The drawn part and everything under it, each posed by its ancestors' poses.
+        let mut poses: Vec<Option<Pose>> = vec![None; layer.parts.len()];
+        let start = draw.part as usize;
+        for (i, part) in layer.parts.iter().enumerate() {
+            let parent = if i == start {
+                Some(entity)
+            } else {
+                part.parent.and_then(|p| poses[p as usize])
+            };
+            let (Some(parent), true) = (parent, part.visible) else {
+                continue;
+            };
+            if i < start {
+                continue;
+            }
+            let pose = parent.mul(&part_pose(part));
+            poses[i] = Some(pose);
+            let batch = match batches.last_mut() {
+                Some(last) if last.sheet == Sheet::Texture(slot as u16) => last,
+                _ => {
+                    batches.push(Batch {
+                        sheet: Sheet::Texture(slot as u16),
+                        page: 0,
+                        vertices: Vec::new(),
+                    });
+                    batches.last_mut().unwrap()
+                }
+            };
+            for face in &part.faces {
+                shown.quads += 1;
+                let shade = normal_shade(pose.direction(face.normal));
+                let colour = [r * shade, g * shade, b * shade];
+                let corner = |v: &[f32; 5]| Vertex {
+                    position: pose.point([v[0] / 16.0, v[1] / 16.0, v[2] / 16.0]),
+                    uv: [v[3] * scale_u, 1.0 - v[4] * scale_v],
+                    colour,
+                };
+                for i in [0, 1, 2, 0, 2, 3] {
+                    batch.vertices.push(corner(&face.vertices[i]));
+                }
+            }
+        }
+    }
+    fit(&mut batches);
+    shown.detail = detail.join("\n");
+    (shown, batches)
+}
+
+/// Centres the vertices on the origin and scales them so the largest side is 1.2 (a block is 1).
+fn fit(batches: &mut [Batch]) {
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for v in batches.iter().flat_map(|b| &b.vertices) {
+        for k in 0..3 {
+            lo[k] = lo[k].min(v.position[k]);
+            hi[k] = hi[k].max(v.position[k]);
+        }
+    }
+    if lo[0] > hi[0] {
+        return;
+    }
+    let centre = [0, 1, 2].map(|k| (lo[k] + hi[k]) / 2.0);
+    let side = (0..3)
+        .map(|k| hi[k] - lo[k])
+        .fold(0.0f32, f32::max)
+        .max(1e-3);
+    let scale = 1.2 / side;
+    for v in batches.iter_mut().flat_map(|b| &mut b.vertices) {
+        v.position = [0, 1, 2].map(|k| (v.position[k] - centre[k]) * scale);
+    }
 }

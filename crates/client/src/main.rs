@@ -15,7 +15,10 @@ use n3dsr_server as _;
 use citro3d::macros::include_shader;
 use citro3d::math::{AspectRatio, ClipPlanes, Matrix4, Projection, StereoDisplacement};
 use citro3d::render::{ClearFlags, DepthFormat, Target};
-use citro3d::texture::Index as TextureIndex;
+use std::collections::HashMap;
+
+use citro3d::render::effect::CullMode;
+use citro3d::texture::{Index as TextureIndex, Texture};
 use citro3d::{attrib, buffer, shader, texenv};
 use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
@@ -115,6 +118,19 @@ fn main() {
     // Debugging: X cycles through drawing each atlas page whole, flat, instead of the model.
     let mut page_view: Option<usize> = None;
     let pages = viewer::pages(&blocks, &items);
+    // Entity models and the standalone textures' sizes; entity mode is left out without them.
+    let entities = data::load_entity_models();
+    let texture_sizes = data::load_texture_index();
+    let entities = match (entities, texture_sizes) {
+        (Ok(models), Ok(sizes)) => Some((models, sizes)),
+        (Err(e), _) | (_, Err(e)) => {
+            println!("No entities: {e}");
+            None
+        }
+    };
+    // Standalone textures, loaded when first drawn; and the ones the shown batches name.
+    let mut textures: HashMap<String, Texture> = HashMap::new();
+    let mut shown_textures: Vec<String> = Vec::new();
     let mut batches: Vec<(Sheet, usize, buffer::Info, usize)> = Vec::new();
 
     while apt.main_loop() {
@@ -123,7 +139,11 @@ fn main() {
         if down.contains(KeyPad::START) {
             break;
         }
-        let total = viewer::count(&models, mode);
+        let total = match (&entities, mode) {
+            (Some((e, _)), _) => viewer::count(&models, e, mode),
+            (None, Mode::Entities) => 0,
+            (None, _) => viewer::count(&models, &Default::default(), mode),
+        };
         let step = |by: isize, index: usize| {
             (index as isize + by).rem_euclid(total.max(1) as isize) as usize
         };
@@ -178,10 +198,10 @@ fn main() {
             }
         }
         if down.contains(KeyPad::Y) {
-            mode = if mode == Mode::Blocks {
-                Mode::Items
-            } else {
-                Mode::Blocks
+            mode = match mode {
+                Mode::Blocks => Mode::Items,
+                Mode::Items if entities.is_some() => Mode::Entities,
+                _ => Mode::Blocks,
             };
             index = 0;
             pick = Pick {
@@ -223,11 +243,27 @@ fn main() {
         // Rebuild the batches when the selection or an animation frame changes.
         frame_count = frame_count.wrapping_add(1);
         let ticks = frame_count / FRAMES_PER_TICK;
-        if selection_changed || ticks != shown_ticks {
-            let (shown, built) = match page_view {
-                Some(p) => viewer::page(pages[p]),
-                None => viewer::build(&models, &blocks, &items, mode, index, pick, ticks),
+        // Entities don't animate yet, so only a new selection rebuilds them.
+        let animating = mode != Mode::Entities || page_view.is_some();
+        if selection_changed || (animating && ticks != shown_ticks) {
+            let (shown, built) = match (page_view, mode, &entities) {
+                (Some(p), ..) => viewer::page(pages[p]),
+                (None, Mode::Entities, Some((models, sizes))) => {
+                    viewer::build_entity(models, sizes, index)
+                }
+                _ => viewer::build(&models, &blocks, &items, mode, index, pick, ticks),
             };
+            for id in &shown.textures {
+                if !textures.contains_key(id) {
+                    match data::load_texture(id) {
+                        Ok((texture, _)) => {
+                            textures.insert(id.clone(), texture);
+                        }
+                        Err(e) => println!("{e}"),
+                    }
+                }
+            }
+            shown_textures = shown.textures.clone();
             batches = built
                 .into_iter()
                 .filter(|b| !b.vertices.is_empty())
@@ -245,10 +281,10 @@ fn main() {
                 })
                 .collect();
             if selection_changed {
-                let kind = if mode == Mode::Blocks {
-                    "Block"
-                } else {
-                    "Item"
+                let kind = match mode {
+                    Mode::Blocks => "Block",
+                    Mode::Items => "Item",
+                    Mode::Entities => "Entity state",
                 };
                 print!("\x1b[2J");
                 println!("{kind} {}/{}", index + 1, total);
@@ -260,7 +296,8 @@ fn main() {
                 }
                 println!("\n◀▶ block  L/R ±50  ▲▼ state  B choice");
                 println!("SELECT Java's pick  ZL/ZR its x");
-                println!("Y blocks/items  X page view  A spin");
+                println!("Y blocks/items/entities  X page view");
+                println!("A spin");
                 println!("C-stick turn  START quit");
             }
             shown_ticks = ticks;
@@ -292,13 +329,25 @@ fn main() {
                 target.clear(ClearFlags::ALL, SKY, 0);
                 frame.select_render_target(target).unwrap();
                 frame.bind_vertex_uniform(transform, eye * model);
+                // Most entity render types draw both sides (`entity_cutout_no_cull`).
+                frame.set_cull_face(if mode == Mode::Entities && page_view.is_none() {
+                    CullMode::None
+                } else {
+                    CullMode::BackCounterClockwise
+                });
                 for (sheet, page, info, _) in &batches {
-                    let atlas = if *sheet == Sheet::Blocks {
-                        &blocks
-                    } else {
-                        &items
+                    let texture = match sheet {
+                        Sheet::Blocks => &blocks.pages[*page],
+                        Sheet::Items => &items.pages[*page],
+                        Sheet::Texture(slot) => match shown_textures
+                            .get(*slot as usize)
+                            .and_then(|id| textures.get(id))
+                        {
+                            Some(texture) => texture,
+                            None => continue,
+                        },
                     };
-                    frame.bind_texture(TextureIndex::Texture0, &atlas.pages[*page]);
+                    frame.bind_texture(TextureIndex::Texture0, texture);
                     frame
                         .draw_arrays(buffer::Primitive::Triangles, info, None)
                         .unwrap();
