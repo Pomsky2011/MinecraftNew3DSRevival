@@ -1,6 +1,7 @@
 //! Packing an atlas's sprites into GPU pages (DESIGN.md §3.6). The layout is ours, not Java's:
 //! only our renderer reads it. Each frame an animation uses is a tile; opaque tiles go to RGB565
-//! pages and the rest to RGBA4 ones, up to the PICA200's 1024×1024, each page cut to the smallest
+//! pages, cutout ones (alpha only 0 or 255) to RGBA5551 and the rest to RGBA4, up to the
+//! PICA200's 1024×1024, each page cut to the smallest
 //! power of two around what it holds; tiles sit on a grid of `2^levels`, so each sprite's mip
 //! levels are exactly its own pixels.
 
@@ -15,10 +16,12 @@ use crate::sprite::Sprite;
 pub const MAX_SIDE: u32 = 1024;
 /// Its smallest: one 8×8 tile.
 const MIN_SIDE: u32 = 8;
-/// Opaque sprites get pages of their own only with over 1/16 of the others' area…
+/// The formats, narrowest first; a sprite fits any from its own on.
+const FORMATS: [Format; 3] = [Format::Rgb565, Format::Rgba5551, Format::Rgba4];
+/// A format gets pages of its own only with over 1/16 of the wider formats' area…
 const SPLIT_RATIO: u64 = 16;
 /// …and at least a 64×64 page's worth.
-const MIN_OPAQUE_AREA: u64 = 64 * 64;
+const MIN_SPLIT_AREA: u64 = 64 * 64;
 
 /// A page: one GPU texture.
 pub struct Page {
@@ -28,13 +31,14 @@ pub struct Page {
 }
 
 impl Page {
-    /// The page as the 3DS app loads it: `N3TX`, the format (0 RGB565, 1 RGBA4), the level
+    /// The page as the 3DS app loads it: `N3TX`, the format (0 RGB565, 1 RGBA4, 2 RGBA5551), the level
     /// count, width and height (u16, little-endian), then every level in the GPU's layout.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = b"N3TX".to_vec();
         out.push(match self.format {
             Format::Rgb565 => 0,
             Format::Rgba4 => 1,
+            Format::Rgba5551 => 2,
         });
         out.push(self.levels.len() as u8);
         out.extend_from_slice(&(self.width() as u16).to_le_bytes());
@@ -98,32 +102,25 @@ pub fn stitch(sprites: &[Sprite], levels: u32) -> Stitched {
     let levels = allowed_levels(sprites, levels);
     let align = 1 << levels;
 
-    // Opaque sprites get RGB565 pages, unless they're so few (the missing texture alone, say) that
-    // a page of their own would waste a texture: then they share the RGBA4 one.
-    let opaque: Vec<bool> = sprites
-        .iter()
-        .map(|s| s.sheet.rgba.chunks(4).all(|p| p[3] == 255))
-        .collect();
-    let area = |want: bool| -> u64 {
-        sprites
-            .iter()
-            .zip(&opaque)
-            .filter(|(_, o)| **o == want)
-            .map(|(s, _)| u64::from(s.sheet.width) * u64::from(s.sheet.height))
-            .sum()
-    };
-    let (opaque_area, other_area) = (area(true), area(false));
-    let split = other_area == 0
-        || (opaque_area >= MIN_OPAQUE_AREA && opaque_area * SPLIT_RATIO > other_area);
+    let formats = page_formats(sprites);
 
     let mut tiles = Vec::new();
     for (index, sprite) in sprites.iter().enumerate() {
-        let sheet_levels = mipmap::levels(sprite, levels);
-        let format = if opaque[index] && split {
-            Format::Rgb565
-        } else {
-            Format::Rgba4
-        };
+        let mut sheet_levels = mipmap::levels(sprite, levels);
+        let format = formats[index];
+        if format == Format::Rgba5551 {
+            // Mip levels blend alpha; one bit keeps what an alpha test at the cutoff would pass.
+            let cutoff = mipmap::alpha_cutoff(sprite);
+            for level in &mut sheet_levels[1..] {
+                for pixel in level.rgba.chunks_mut(4) {
+                    pixel[3] = if f32::from(pixel[3]) / 255.0 > cutoff {
+                        255
+                    } else {
+                        0
+                    };
+                }
+            }
+        }
         let mut frames: Vec<u32> = match &sprite.animation {
             Some(animation) => animation.frames.iter().map(|f| f.index).collect(),
             None => vec![0],
@@ -235,6 +232,38 @@ pub fn stitch(sprites: &[Sprite], levels: u32) -> Stitched {
     }
 }
 
+/// Each sprite's page format: the narrowest that keeps its alpha, unless its format's sprites are
+/// so few (the missing texture alone, say) that pages of their own would waste a texture; then
+/// they move up to the next wider format there is.
+fn page_formats(sprites: &[Sprite]) -> Vec<Format> {
+    let mut formats: Vec<Format> = sprites
+        .iter()
+        .map(|s| Format::for_texels(&s.sheet.rgba))
+        .collect();
+    let area = |formats: &[Format], want: &dyn Fn(Format) -> bool| -> u64 {
+        sprites
+            .iter()
+            .zip(formats)
+            .filter(|(_, f)| want(**f))
+            .map(|(s, _)| u64::from(s.sheet.width) * u64::from(s.sheet.height))
+            .sum()
+    };
+    for (i, &format) in FORMATS.iter().enumerate() {
+        let wider = &FORMATS[i + 1..];
+        let Some(&next) = wider.iter().find(|w| formats.contains(w)) else {
+            break;
+        };
+        let own = area(&formats, &|f| f == format);
+        let rest = area(&formats, &|f| wider.contains(&f));
+        if own > 0 && !(own >= MIN_SPLIT_AREA && own * SPLIT_RATIO > rest) {
+            for f in formats.iter_mut().filter(|f| **f == format) {
+                *f = next;
+            }
+        }
+    }
+    formats
+}
+
 /// The sprites that hold an atlas below `wanted` mip levels, with the levels each allows, as
 /// Java warns of them ("Texture … limits mip level from 4 to 3").
 pub fn limiting_sprites(sprites: &[Sprite], wanted: u32) -> Vec<(&str, u32)> {
@@ -339,6 +368,46 @@ mod tests {
         let stitched = stitch(&sprites, 0);
         assert_eq!(stitched.pages.len(), 1);
         assert_eq!(stitched.pages[0].format, Format::Rgba4);
+    }
+
+    #[test]
+    fn opaque_cutout_and_translucent_get_a_page_each() {
+        let sprites = [
+            solid("a:opaque", 64, 64, 255),
+            solid("a:leaves", 64, 64, 0),
+            solid("a:glass", 64, 64, 128),
+        ];
+        let stitched = stitch(&sprites, 0);
+        let format = |i: usize| stitched.pages[stitched.sprites[i].page].format;
+        assert_eq!(
+            [format(0), format(1), format(2)],
+            [Format::Rgb565, Format::Rgba5551, Format::Rgba4]
+        );
+    }
+
+    #[test]
+    fn a_few_cutout_sprites_move_up_to_the_translucent_page() {
+        let sprites = [solid("a:leaves", 16, 16, 0), solid("a:glass", 64, 64, 128)];
+        let stitched = stitch(&sprites, 0);
+        assert_eq!(stitched.pages.len(), 1);
+        assert_eq!(stitched.pages[0].format, Format::Rgba4);
+    }
+
+    #[test]
+    fn cutout_mip_levels_keep_one_bit_of_alpha() {
+        // Half the texels clear: plain averaging gives alpha 127 or so, coverage scaling moves it.
+        let mut sprite = solid("a:leaves", 16, 16, 255);
+        for y in 0..16 {
+            for x in (0..16).step_by(2) {
+                sprite.sheet.set(x, y, [0, 0, 0, 0]);
+            }
+        }
+        let stitched = stitch(&[sprite], 2);
+        let page = &stitched.pages[0];
+        assert_eq!(page.format, Format::Rgba5551);
+        for level in &page.levels {
+            assert!(level.rgba.chunks(4).all(|p| p[3] == 0 || p[3] == 255));
+        }
     }
 
     #[test]

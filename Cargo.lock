@@ -622,10 +622,14 @@ name = "n3dsr-client"
 version = "0.0.0"
 dependencies = [
  "citro3d",
+ "citro3d-sys",
  "ctru-rs",
  "ctru-sys",
+ "n3dsr-assets",
  "n3dsr-protocol",
  "n3dsr-server",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

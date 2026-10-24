@@ -10,7 +10,7 @@ ownership mod (`mod/`, 1.21.11) checks ownership and writes a proof, verified in
 instance. (c) is under way: `n3dsr-build` reads a proof, verifies the jar and asset index, builds the
 game's own resource pack stack (`n3dsr-assets`: Java's lookup, filter, overlay and format rules,
 from `options.txt`), makes the end stone icons, and builds all 15 atlases (sprites and sources as
-Java gathers them, Java's mipmaps verified identical, packed into RGB565/RGBA4 GPU pages) and
+Java gathers them, Java's mipmaps verified identical, packed into RGB565/RGBA5551/RGBA4 GPU pages, top row first) and
 the textures outside them (one GPU texture each, padded; tall font sheets in strips; Realms left
 out; the panorama halved). 2d is done: block and item models baked bit-for-bit as vanilla bakes
 them (checked against vanilla's own baker on every model), written with blockstate selectors and

@@ -1,0 +1,146 @@
+//! What `n3dsr-build` converted, loaded from the SD card: `models.bin`, and the blocks and items
+//! atlases (their GPU pages and index). For now from `sdmc:/3ds/n3dsr/<release>/`, the RomFS
+//! layout; step 2h puts it in the app itself.
+
+use std::fs;
+
+use citro3d::texture::{ColorFormat, Face, Filter, Mode, Texture, TextureParameters, Wrap};
+use n3dsr_assets::modeldata::ModelData;
+use serde::Deserialize;
+
+#[cfg(feature = "mc1_21_11")]
+pub const RELEASE: &str = "1.21.11";
+
+pub fn root() -> String {
+    format!("sdmc:/3ds/n3dsr/{RELEASE}/")
+}
+
+/// An atlas: its pages on the GPU, and where each sprite's frames are.
+pub struct Atlas {
+    pub pages: Vec<Texture>,
+    pub sizes: Vec<(u32, u32)>,
+    pub sprites: Vec<Placement>,
+}
+
+/// The atlas index's per-sprite entry (`n3dsr_assets::stitch::Placement`).
+#[derive(Deserialize)]
+pub struct Placement {
+    pub id: String,
+    pub page: usize,
+    pub width: u32,
+    pub height: u32,
+    /// (frame index, top-left on the page), by frame index.
+    pub frames: Vec<(u32, [u32; 2])>,
+    pub animation: Option<Animation>,
+}
+
+#[derive(Deserialize)]
+pub struct Animation {
+    /// (frame index, ticks), in order.
+    pub steps: Vec<(u32, u32)>,
+}
+
+#[derive(Deserialize)]
+struct Index {
+    sprites: Vec<Placement>,
+}
+
+impl Placement {
+    /// The frame shown `ticks` game ticks into the animation (the first frame when still).
+    pub fn frame_at(&self, ticks: u32) -> [u32; 2] {
+        let index = match &self.animation {
+            Some(animation) if !animation.steps.is_empty() => {
+                let total: u32 = animation.steps.iter().map(|(_, t)| t).sum();
+                let mut left = ticks % total.max(1);
+                let mut index = animation.steps[0].0;
+                for (frame, t) in &animation.steps {
+                    if left < *t {
+                        index = *frame;
+                        break;
+                    }
+                    left -= t;
+                }
+                index
+            }
+            _ => self.frames[0].0,
+        };
+        self.frames
+            .iter()
+            .find(|(f, _)| *f == index)
+            .map_or(self.frames[0].1, |(_, at)| *at)
+    }
+}
+
+pub fn load_models() -> Result<ModelData, String> {
+    let path = format!("{}models.bin", root());
+    let bytes = fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    ModelData::from_bytes(&bytes)
+}
+
+pub fn load_atlas(name: &str) -> Result<Atlas, String> {
+    let dir = format!("{}atlases/", root());
+    let index =
+        fs::read(format!("{dir}{name}.json")).map_err(|e| format!("{dir}{name}.json: {e}"))?;
+    let index: Index = serde_json::from_slice(&index).map_err(|e| format!("{name}.json: {e}"))?;
+    let mut pages = Vec::new();
+    let mut sizes = Vec::new();
+    for page in 0.. {
+        let Ok(bytes) = fs::read(format!("{dir}{name}-{page}.bin")) else {
+            break;
+        };
+        let (texture, size) =
+            page_texture(&bytes).map_err(|e| format!("{name}-{page}.bin: {e}"))?;
+        pages.push(texture);
+        sizes.push(size);
+    }
+    if pages.is_empty() {
+        return Err(format!("{dir}{name}-0.bin: missing"));
+    }
+    Ok(Atlas {
+        pages,
+        sizes,
+        sprites: index.sprites,
+    })
+}
+
+/// An `N3TX` page (`n3dsr_assets::stitch::Page::to_bytes`) as a GPU texture, its levels as built.
+fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
+    if bytes.len() < 10 || &bytes[..4] != b"N3TX" {
+        return Err("not an N3TX page".into());
+    }
+    let format = match bytes[4] {
+        0 => ColorFormat::Rgb565,
+        1 => ColorFormat::Rgba4,
+        2 => ColorFormat::Rgba5551,
+        f => return Err(format!("unknown format {f}")),
+    };
+    let levels = bytes[5];
+    let width = u16::from_le_bytes([bytes[6], bytes[7]]);
+    let height = u16::from_le_bytes([bytes[8], bytes[9]]);
+    let mut texture = Texture::new(TextureParameters {
+        width,
+        height,
+        max_level: levels - 1,
+        format,
+        mode: Mode::Tex2D,
+        on_vram: false,
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    let data = &bytes[10..];
+    // Level 0 takes the whole chain (citro3d checks for it); then each smaller level from its offset.
+    texture
+        .load_image_at_mipmap_level(data, Face::default(), 0)
+        .map_err(|e| format!("{e:?}"))?;
+    let mut offset = width as usize * height as usize * 2;
+    for level in 1..levels {
+        texture
+            .load_image_at_mipmap_level(&data[offset..], Face::default(), level)
+            .map_err(|e| format!("level {level}: {e:?}"))?;
+        offset += (width as usize >> level) * (height as usize >> level) * 2;
+    }
+    // Pixels stay square up close; mip levels blend at a distance.
+    texture.set_filter(Filter::Nearest, Filter::Nearest);
+    texture.set_filter_mipmap(Filter::Linear);
+    texture.set_wrap(Wrap::ClampToEdge, Wrap::ClampToEdge);
+    Ok((texture, (width as u32, height as u32)))
+}

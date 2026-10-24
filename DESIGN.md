@@ -149,8 +149,12 @@ PC, pure Rust: `png`, `zip`), with `n3dsr-build` a front end to it.
   16×16 with every animation frame, within one 1024×1024 page (the PICA200's largest texture).
   Textures outside atlases (entities, environment, fonts and the like) become textures of their
   own, padded to the GPU's power-of-two sizes.
-- Formats: sprites with any transparency go to RGBA4 pages, opaque ones to RGB565 pages, so an
-  atlas can be two pages.
+- Formats: the narrowest that keeps a sprite's alpha. Opaque sprites go to RGB565 pages, cutout
+  ones (every alpha 0 or 255) to RGBA5551, the rest to RGBA4, so an atlas can be three pages.
+  Cutout mip levels are thresholded to one bit at the sprite's alpha cutoff (0.5, `strict_cutout`
+  0.3), the test their coverage was kept for. A format with too few sprites for a page of its own
+  (under 64×64, or 1/16 of the wider formats' area) moves up to the next wider one. Textures
+  outside atlases take the same choice.
 - Mipmaps as the release's Java makes them. 1.21.11's: a strategy per texture (`texture`
   section's `mipmap_strategy`: `mean`, `cutout`, `strict_cutout`, `dark_cutout`; `auto` is cutout
   if any pixel is transparent), the 2×2 mean in linear light through Java's 10-bit tables, alpha
@@ -414,6 +418,8 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   against vanilla's baking (§3.7).
 - 2026-10-24 (user): textures outside atlases one GPU texture each; padded, not resampled; colour
   maps as textures and as data; Realms' textures left out; the title panorama downscaled (§3.6).
+- 2026-10-24 (user): cutout sprites to RGBA5551 pages, partial transparency only to RGBA4: tinted
+  greyscale cutouts (the grass side overlay, leaves) lost their detail at RGBA4's 4 bits (§3.6).
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged
   down from the large (§3.4.1).
 - 2026-10-23 (user): the mod's proofs go in our config directory; its config screen waits for a

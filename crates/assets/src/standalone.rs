@@ -77,11 +77,7 @@ pub fn load(
         .map_err(|e| format!("{id}: {e}"))?;
     let (blur, clamp) = texture_flags(meta.as_deref());
 
-    let format = if image.rgba.chunks(4).all(|p| p[3] == 255) {
-        Format::Rgb565
-    } else {
-        Format::Rgba4
-    };
+    let format = Format::for_texels(&image.rgba);
     let strip = match row_height {
         Some(row) if row > 0 && row <= MAX_SIDE => MAX_SIDE / row * row,
         _ => MAX_SIDE,
@@ -238,7 +234,8 @@ mod tests {
             (48, 32, true, false)
         );
         assert_eq!(fox.pages[0].levels[0].texel(47, 31), [1, 2, 3, 255]);
-        assert_eq!(fox.pages[0].format, Format::Rgba4);
+        // Clear but for one opaque texel: a cutout.
+        assert_eq!(fox.pages[0].format, Format::Rgba5551);
     }
 
     #[test]

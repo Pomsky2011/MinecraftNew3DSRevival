@@ -1,6 +1,8 @@
-//! The PICA200's texture formats and layout (DESIGN.md §3.6, §7.3): 16-bit RGB565 and RGBA4,
-//! stored in 8×8 tiles, Morton order inside each, rows from the bottom up; mip levels one after
-//! another. The layout is the one `n3dsr-client` drew its first cube with.
+//! The PICA200's texture formats and layout (DESIGN.md §3.6, §7.3): 16-bit RGB565, RGBA5551 and
+//! RGBA4,
+//! stored in 8×8 tiles, Morton order inside each, the top row first; mip levels one after
+//! another. The top row is where v = 1 samples, so v runs up the image as in OpenGL (Azahar's
+//! rasterizer reads row `height - 1 - v·height`; on hardware, a bottom-first page drew turned).
 
 use crate::image::Image;
 
@@ -9,16 +11,35 @@ use crate::image::Image;
 pub enum Format {
     /// Opaque: 5 bits red, 6 green, 5 blue.
     Rgb565,
-    /// With transparency: 4 bits each.
+    /// Cutout: 5 bits each colour, 1 bit of alpha.
+    Rgba5551,
+    /// With partial transparency: 4 bits each.
     Rgba4,
 }
 
 impl Format {
+    /// The narrowest format that keeps these RGBA texels' alpha: RGB565 when all are opaque,
+    /// RGBA5551 when each is fully opaque or fully clear, RGBA4 otherwise.
+    pub fn for_texels(rgba: &[u8]) -> Self {
+        let alphas = || rgba.chunks(4).map(|p| p[3]);
+        if alphas().all(|a| a == 255) {
+            Self::Rgb565
+        } else if alphas().all(|a| a == 0 || a == 255) {
+            Self::Rgba5551
+        } else {
+            Self::Rgba4
+        }
+    }
+
     /// A pixel in this format, rounded to nearest.
     pub fn encode(self, [r, g, b, a]: [u8; 4]) -> u16 {
         let scale = |value: u8, max: u16| (u16::from(value) * max + 127) / 255;
         match self {
             Self::Rgb565 => scale(r, 31) << 11 | scale(g, 63) << 5 | scale(b, 31),
+            // Alpha already 0 or 255 here: a mipmapped cutout is thresholded before (`stitch`).
+            Self::Rgba5551 => {
+                scale(r, 31) << 11 | scale(g, 31) << 6 | scale(b, 31) << 1 | u16::from(a >= 128)
+            }
             Self::Rgba4 => {
                 scale(r, 15) << 12 | scale(g, 15) << 8 | scale(b, 15) << 4 | scale(a, 15)
             }
@@ -37,6 +58,12 @@ impl Format {
                 expand(pixel >> 5 & 0x3F, 6),
                 expand(pixel & 0x1F, 5),
                 255,
+            ],
+            Self::Rgba5551 => [
+                expand(pixel >> 11, 5),
+                expand(pixel >> 6 & 0x1F, 5),
+                expand(pixel >> 1 & 0x1F, 5),
+                if pixel & 1 == 1 { 255 } else { 0 },
             ],
             Self::Rgba4 => [
                 expand(pixel >> 12, 4),
@@ -58,9 +85,8 @@ pub fn tile(image: &Image, format: Format) -> Vec<u8> {
     );
     let mut out = vec![0; (image.width * image.height * 2) as usize];
     for y in 0..image.height {
-        let row = image.height - 1 - y;
         for x in 0..image.width {
-            let at = ((row / 8) * (image.width / 8) + x / 8) * 64 + morton(x % 8, row % 8);
+            let at = ((y / 8) * (image.width / 8) + x / 8) * 64 + morton(x % 8, y % 8);
             let texel = format.encode(image.texel(x, y));
             out[at as usize * 2..at as usize * 2 + 2].copy_from_slice(&texel.to_le_bytes());
         }
@@ -72,9 +98,8 @@ pub fn tile(image: &Image, format: Format) -> Vec<u8> {
 pub fn untile(data: &[u8], width: u32, height: u32, format: Format) -> Image {
     let mut image = Image::new(width, height);
     for y in 0..height {
-        let row = height - 1 - y;
         for x in 0..width {
-            let at = (((row / 8) * (width / 8) + x / 8) * 64 + morton(x % 8, row % 8)) as usize * 2;
+            let at = (((y / 8) * (width / 8) + x / 8) * 64 + morton(x % 8, y % 8)) as usize * 2;
             image.set(
                 x,
                 y,
@@ -104,10 +129,36 @@ mod tests {
             Format::Rgba4.decode(Format::Rgba4.encode([255, 255, 255, 0])),
             [255, 255, 255, 0]
         );
+        assert_eq!(
+            Format::Rgba5551.decode(Format::Rgba5551.encode([255, 0, 255, 255])),
+            [255, 0, 255, 255]
+        );
+        assert_eq!(Format::Rgba5551.encode([0, 0, 0, 0]), 0);
+        // 5 bits: green 100 rounds to 12, shown as 0x63 = 99.
+        assert_eq!(
+            Format::Rgba5551.decode(Format::Rgba5551.encode([0, 100, 0, 255]))[1],
+            99
+        );
         // 4 bits: 100 rounds to 6, shown as 0x66 = 102.
         assert_eq!(
             Format::Rgba4.decode(Format::Rgba4.encode([100, 100, 100, 255]))[0],
             102
+        );
+    }
+
+    #[test]
+    fn the_narrowest_format_that_keeps_the_alpha() {
+        assert_eq!(
+            Format::for_texels(&[1, 2, 3, 255, 4, 5, 6, 255]),
+            Format::Rgb565
+        );
+        assert_eq!(
+            Format::for_texels(&[1, 2, 3, 255, 4, 5, 6, 0]),
+            Format::Rgba5551
+        );
+        assert_eq!(
+            Format::for_texels(&[1, 2, 3, 255, 4, 5, 6, 128]),
+            Format::Rgba4
         );
     }
 
@@ -126,8 +177,11 @@ mod tests {
                 assert_eq!(back.texel(x, y), want);
             }
         }
-        // The bottom row comes first: (0, 7) is texel 0.
-        let first = u16::from_le_bytes(tile(&image, Format::Rgb565)[0..2].try_into().unwrap());
-        assert_eq!(first, Format::Rgb565.encode(image.texel(0, 7)));
+        // The top row comes first: (0, 0) is texel 0, (1, 0) texel 1, (0, 1) texel 2.
+        let tiled = tile(&image, Format::Rgb565);
+        let texel = |i: usize| u16::from_le_bytes(tiled[i * 2..i * 2 + 2].try_into().unwrap());
+        assert_eq!(texel(0), Format::Rgb565.encode(image.texel(0, 0)));
+        assert_eq!(texel(1), Format::Rgb565.encode(image.texel(1, 0)));
+        assert_eq!(texel(2), Format::Rgb565.encode(image.texel(0, 1)));
     }
 }

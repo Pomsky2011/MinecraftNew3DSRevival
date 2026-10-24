@@ -1,36 +1,34 @@
 //! The 3DS app: rendering, input, sound and the interface (DESIGN.md §7, §8).
 //!
-//! For now, DESIGN.md §14 step 1: a textured cube in stereo 3D on the top screen, and on the
-//! bottom one what the hardware gives an app (`probe`) and the frame time.
+//! For now, a model viewer: every block and item model `n3dsr-build` baked, drawn in stereo with
+//! its atlas pages from the SD card, and on the bottom screen what's shown and what the hardware
+//! gives an app (`probe`).
 
+mod data;
 mod probe;
-mod texture;
+mod viewer;
 
 // Not used yet, but already linked so the release feature reaches them (DESIGN.md §5.6).
 use n3dsr_protocol as _;
 use n3dsr_server as _;
 
-use std::io::Write as _;
-
 use citro3d::macros::include_shader;
 use citro3d::math::{AspectRatio, ClipPlanes, Matrix4, Projection, StereoDisplacement};
 use citro3d::render::{ClearFlags, DepthFormat, Target};
+use citro3d::texture::Index as TextureIndex;
 use citro3d::{attrib, buffer, shader, texenv};
 use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
 
-static SHADER: &[u8] = include_shader!("../shaders/cube.v.pica");
-const SKY: u32 = 0x78_A7_FF_FF;
-/// Radians the cube turns each frame.
-const SPIN: f32 = 0.012;
+use viewer::{Mode, Sheet};
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Vertex {
-    position: [f32; 3],
-    uv: [f32; 2],
-}
+static SHADER: &[u8] = include_shader!("../shaders/model.v.pica");
+const SKY: u32 = 0x78_A7_FF_FF;
+/// Radians the model turns each frame while spinning.
+const SPIN: f32 = 0.012;
+/// Frames per game tick (60 frames, 20 ticks a second), for animations.
+const FRAMES_PER_TICK: u32 = 3;
 
 fn main() {
     // The New 3DS's full clock (804 MHz instead of 268) and its L2 cache are off until asked for.
@@ -43,9 +41,34 @@ fn main() {
     let console = Console::new(gfx.bottom_screen.borrow_mut());
 
     probe::report(&mut apt);
-    println!("\nSlide the 3D slider; START quits.");
-
+    println!("\nLoading from {}…", data::root());
     let mut gpu = citro3d::Instance::new().expect("citro3d didn't start");
+    let loaded = (|| {
+        Ok::<_, String>((
+            data::load_models()?,
+            data::load_atlas("blocks")?,
+            data::load_atlas("items")?,
+        ))
+    })();
+    let (models, blocks, items) = match loaded {
+        Ok(loaded) => loaded,
+        Err(e) => {
+            println!(
+                "\nCouldn't load the converted data:\n{e}\n\nRun n3dsr-build, then copy\nassets/{}/romfs/ to\n{}\n\nSTART quits.",
+                data::RELEASE,
+                data::root()
+            );
+            while apt.main_loop() {
+                hid.scan_input();
+                if hid.keys_down().contains(KeyPad::START) {
+                    break;
+                }
+                gfx.wait_for_vblank();
+            }
+            return;
+        }
+    };
+
     let top = TopScreen3D::from(&gfx.top_screen);
     let (mut left, right) = top.split_mut();
     let RawFrameBuffer { width, height, .. } = left.raw_framebuffer();
@@ -59,7 +82,6 @@ fn main() {
     let library = shader::Library::from_bytes(SHADER).expect("bad shader");
     let program = shader::Program::new(library.get(0).expect("no vertex shader")).unwrap();
     let transform = program.get_vertex_uniform("transform").unwrap();
-
     let mut attributes = attrib::Info::new();
     attributes
         .add_loader(attrib::Register::V0, attrib::Format::Float, 3)
@@ -67,73 +89,168 @@ fn main() {
     attributes
         .add_loader(attrib::Register::V1, attrib::Format::Float, 2)
         .unwrap();
-    let (vertices, indices) = cube();
-    let mut buffers = buffer::Info::new();
-    buffers
-        .add(
-            buffer::Buffer::new_in_linear(vertices),
-            attributes.permutation(),
-        )
+    attributes
+        .add_loader(attrib::Register::V2, attrib::Format::Float, 3)
         .unwrap();
-
-    let (w, h, texels) = texture::test_pattern();
-    let mut pattern = citro3d::texture::Texture::new(citro3d::texture::TextureParameters::new_2d(
-        w,
-        h,
-        citro3d::texture::ColorFormat::Rgba8,
-    ))
-    .expect("no texture");
-    pattern.load_image(&texels, Default::default()).unwrap();
-    // Nearest-neighbour both ways: Minecraft's pixels stay square.
-    pattern.set_filter(
-        citro3d::texture::Filter::Nearest,
-        citro3d::texture::Filter::Nearest,
-    );
+    // Texture × the vertex colour (face shading, tint), alpha from the texture.
     let textured = texenv::TexEnv::new()
-        .src(texenv::Mode::BOTH, texenv::Source::Texture0, None, None)
-        .func(texenv::Mode::BOTH, texenv::CombineFunc::Replace);
+        .src(
+            texenv::Mode::BOTH,
+            texenv::Source::Texture0,
+            Some(texenv::Source::PrimaryColor),
+            None,
+        )
+        .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
 
-    let mut angle = 0.0f32;
-    let mut frames = 0u32;
-    let mut last = unsafe { ctru_sys::svcGetSystemTick() };
+    let mut mode = Mode::Blocks;
+    let mut index = 0usize;
+    let (mut yaw, mut pitch) = (0.6f32, 0.45f32);
+    let mut spinning = true;
+    let mut frame_count = 0u32;
+    let mut shown_ticks = u32::MAX;
+    let mut selection_changed = true;
+    // Debugging: X cycles through drawing each atlas page whole, flat, instead of the model.
+    let mut page_view: Option<usize> = None;
+    let pages = viewer::pages(&blocks, &items);
+    let mut batches: Vec<(Sheet, usize, buffer::Info, usize)> = Vec::new();
+
     while apt.main_loop() {
         hid.scan_input();
-        if hid.keys_down().contains(KeyPad::START) {
+        let down = hid.keys_down();
+        if down.contains(KeyPad::START) {
             break;
         }
+        let total = viewer::count(&models, mode);
+        let step = |by: isize, index: usize| {
+            (index as isize + by).rem_euclid(total.max(1) as isize) as usize
+        };
+        if down.contains(KeyPad::DPAD_RIGHT) {
+            index = step(1, index);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::DPAD_LEFT) {
+            index = step(-1, index);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::R) {
+            index = step(50, index);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::L) {
+            index = step(-50, index);
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::Y) {
+            mode = if mode == Mode::Blocks {
+                Mode::Items
+            } else {
+                Mode::Blocks
+            };
+            index = 0;
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::X) {
+            page_view = match page_view {
+                None => Some(0),
+                Some(p) if p + 1 < pages.len() => Some(p + 1),
+                Some(_) => None,
+            };
+            selection_changed = true;
+        }
+        if down.contains(KeyPad::A) {
+            spinning = !spinning;
+        }
+        let (cx, cy) = hid.circlepad_position();
+        yaw += cx as f32 / 156.0 * 0.05;
+        pitch = (pitch - cy as f32 / 156.0 * 0.05).clamp(-1.5, 1.5);
+        if spinning {
+            yaw += SPIN;
+        }
 
-        angle += SPIN;
+        // Rebuild the batches when the selection or an animation frame changes.
+        frame_count = frame_count.wrapping_add(1);
+        let ticks = frame_count / FRAMES_PER_TICK;
+        if selection_changed || ticks != shown_ticks {
+            let (shown, built) = match page_view {
+                Some(p) => viewer::page(pages[p]),
+                None => viewer::build(&models, &blocks, &items, mode, index, ticks),
+            };
+            batches = built
+                .into_iter()
+                .filter(|b| !b.vertices.is_empty())
+                .map(|b| {
+                    let count = b.vertices.len();
+                    let mut linear = Vec::with_capacity_in(count, LinearAllocator);
+                    linear.extend_from_slice(&b.vertices);
+                    let mut info = buffer::Info::new();
+                    info.add(
+                        buffer::Buffer::new_in_linear(linear),
+                        attributes.permutation(),
+                    )
+                    .unwrap();
+                    (b.sheet, b.page, info, count)
+                })
+                .collect();
+            if selection_changed {
+                let kind = if mode == Mode::Blocks {
+                    "Block"
+                } else {
+                    "Item"
+                };
+                print!("\x1b[2J");
+                println!("{kind} {}/{}", index + 1, total);
+                println!("{}", shown.name);
+                println!("{}", shown.detail);
+                println!("{} quads", shown.quads);
+                if let Some(first) = &shown.first {
+                    println!("first: {first}");
+                }
+                println!("\n◀▶ step  X page view  L/R ±50  Y blocks/items");
+                println!("circle pad turn  A spin  START quit");
+            }
+            shown_ticks = ticks;
+            selection_changed = false;
+        }
+
         let mut model = Matrix4::identity();
-        model.rotate_x(angle * 0.7);
-        model.rotate_y(angle);
-        model.translate(0.0, 0.0, -2.5);
+        if page_view.is_none() {
+            model.rotate_y(yaw);
+            model.rotate_x(pitch);
+        }
+        model.translate(0.0, 0.0, -1.8);
         let (left_eye, right_eye) = eyes();
 
         gpu.render_frame_with(|mut frame| {
             frame.bind_program(&program);
             frame.set_attr_info(&attributes);
             frame.set_texenvs(&[textured]);
-            frame.bind_texture(citro3d::texture::Index::Texture0, &pattern);
+            // Cutout: drop fully transparent texels (translucent ones still blend).
+            // SAFETY: a plain state call within the frame.
+            unsafe { citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0) };
+            // Java's depth test passes equal depths (LEQUAL; GEQUAL in citro3d's reversed depth),
+            // so a coplanar overlay drawn after its face shows. citro3d's default is GREATER.
+            // SAFETY: as above.
+            unsafe {
+                citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
+            };
             for (target, eye) in [(&mut left, &left_eye), (&mut right, &right_eye)] {
                 target.clear(ClearFlags::ALL, SKY, 0);
                 frame.select_render_target(target).unwrap();
                 frame.bind_vertex_uniform(transform, eye * model);
-                frame.draw_elements(buffer::Primitive::Triangles, &buffers, &indices);
+                for (sheet, page, info, _) in &batches {
+                    let atlas = if *sheet == Sheet::Blocks {
+                        &blocks
+                    } else {
+                        &items
+                    };
+                    frame.bind_texture(TextureIndex::Texture0, &atlas.pages[*page]);
+                    frame
+                        .draw_arrays(buffer::Primitive::Triangles, info, None)
+                        .unwrap();
+                }
             }
             frame
         });
-
-        frames += 1;
-        if frames == 60 {
-            let now = unsafe { ctru_sys::svcGetSystemTick() };
-            let ms = (now - last) as f64 * 1000.0 / f64::from(ctru_sys::SYSCLOCK_ARM11) / 60.0;
-            // Row 28, column 1: under the probe's lines, rewritten in place.
-            print!("\x1b[28;1HFrame: {ms:5.2} ms   ");
-            // No newline, so nothing flushes it otherwise.
-            let _ = std::io::stdout().flush();
-            last = now;
-            frames = 0;
-        }
     }
     drop(console);
 }
@@ -151,34 +268,4 @@ fn eyes() -> (Matrix4, Matrix4) {
         },
     )
     .stereo_matrices(left, right)
-}
-
-/// A unit cube's 24 vertices (4 per face, so each face has its own texture corners) and 36
-/// indices, in linear memory, where the GPU can read them. Faces wind counter-clockwise seen from
-/// outside, which is front-facing for citro3d's default culling.
-fn cube() -> (Vec<Vertex, LinearAllocator>, Vec<u8, LinearAllocator>) {
-    // Per face: the corner bottom-left seen from outside, then the directions right and up;
-    // right × up points outward.
-    const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
-        ([-0.5, -0.5, 0.5], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), // +z
-        ([0.5, -0.5, -0.5], [-1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), // -z
-        ([0.5, -0.5, 0.5], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]), // +x
-        ([-0.5, -0.5, -0.5], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]), // -x
-        ([-0.5, 0.5, 0.5], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]), // +y
-        ([-0.5, -0.5, -0.5], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]), // -y
-    ];
-    let mut vertices = Vec::with_capacity_in(24, LinearAllocator);
-    let mut indices = Vec::with_capacity_in(36, LinearAllocator);
-    for (face, (origin, right, up)) in FACES.into_iter().enumerate() {
-        let at = |r: f32, u: f32| std::array::from_fn(|i| origin[i] + right[i] * r + up[i] * u);
-        for (r, u) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            vertices.push(Vertex {
-                position: at(r, u),
-                uv: [r, u],
-            });
-        }
-        let first = face as u8 * 4;
-        indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
-    }
-    (vertices, indices)
 }

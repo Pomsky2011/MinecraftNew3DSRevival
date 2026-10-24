@@ -13,6 +13,16 @@ use crate::srgb_tables::{LINEAR_TO_SRGB, SRGB_TO_LINEAR};
 const ALPHA_CUTOFF: f32 = 0.5;
 const STRICT_ALPHA_CUTOFF: f32 = 0.3;
 
+/// The alpha an alpha test at this sprite passes above: the cutoff its mip levels keep the
+/// coverage of.
+pub fn alpha_cutoff(sprite: &Sprite) -> f32 {
+    if sprite.mipmap_strategy == MipmapStrategy::StrictCutout {
+        STRICT_ALPHA_CUTOFF
+    } else {
+        ALPHA_CUTOFF
+    }
+}
+
 /// The sprite's sheet at levels 0 to `levels` (0 for an atlas without mipmaps, which still gets
 /// level 0's fill-in, as Java does).
 pub fn levels(sprite: &Sprite, levels: u32) -> Vec<Image> {
@@ -45,11 +55,7 @@ pub fn levels(sprite: &Sprite, levels: u32) -> Vec<Image> {
         strategy,
         MipmapStrategy::Cutout | MipmapStrategy::StrictCutout | MipmapStrategy::DarkCutout
     );
-    let cutoff = if strategy == MipmapStrategy::StrictCutout {
-        STRICT_ALPHA_CUTOFF
-    } else {
-        ALPHA_CUTOFF
-    };
+    let cutoff = alpha_cutoff(sprite);
     let target = if cutout {
         coverage(&out[0], cutoff, 1.0)
     } else {

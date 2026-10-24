@@ -1,5 +1,5 @@
-; The cube's vertex shader: each position through one matrix (projection × model), the texture
-; coordinate through unchanged.
+; The model viewer's vertex shader: each position through one matrix (projection × model), the
+; texture coordinate and the colour (face shading × tint) through unchanged.
 
 .fvec transform[4]
 
@@ -7,9 +7,11 @@
 
 .out outpos position
 .out outtc0 texcoord0
+.out outclr color
 
 .alias inpos v0
 .alias intc0 v1
+.alias inclr v2
 
 .proc main
 	; Positions arrive as xyz; w is 1.
@@ -22,5 +24,10 @@
 	dp4 outpos.w, transform[3], r0
 
 	mov outtc0, intc0
+
+	; Colours arrive as rgb; alpha is 1.
+	mov r1.xyz, inclr
+	mov r1.w, ones
+	mov outclr, r1
 	end
 .end
