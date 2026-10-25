@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Bumped when the shape changes.
-pub const FORMAT: u32 = 4;
+pub const FORMAT: u32 = 5;
 
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct EntityModels {
@@ -25,8 +25,9 @@ pub struct EntityModels {
 pub struct Animation {
     /// Ours (`warden.emerge`): the game's names don't survive remapping.
     pub label: String,
-    /// The layer's index in `layers`.
-    pub layer: u32,
+    /// The layers it plays on, by index in `layers`: every one whose model bakes it (the warden's
+    /// glowing layers move with its body).
+    pub layers: Vec<u32>,
     pub length: f32,
     pub looping: bool,
     pub channels: Vec<Channel>,
@@ -278,26 +279,35 @@ impl EntityModels {
         Ok(notes)
     }
 
-    /// What `EntityAnimations` writes: `animation`, `channel` and `keyframe` lines, floats as raw
-    /// bits in hex.
-    pub fn add_animations(&mut self, text: &str) -> Result<(), String> {
+    /// What `EntityAnimations` writes: `animation`, `on`, `channel` and `keyframe` lines, floats
+    /// as raw bits in hex; and `note`s, returned.
+    pub fn add_animations(&mut self, text: &str) -> Result<Vec<String>, String> {
+        let mut notes = Vec::new();
         for (number, line) in text.lines().enumerate() {
             let fail = |what: &str| format!("line {}: {what}: {line}", number + 1);
             let fields: Vec<&str> = line.split(' ').collect();
             match fields[..] {
-                ["animation", label, layer, length, looping] => {
-                    let layer = self
-                        .layers
-                        .iter()
-                        .position(|l| l.id == layer)
-                        .ok_or_else(|| fail("an animation of no known layer"))?;
+                ["note", ..] => notes.push(fields[1..].join(" ")),
+                ["animation", label, length, looping] => {
                     self.animations.push(Animation {
                         label: label.to_owned(),
-                        layer: layer as u32,
+                        layers: Vec::new(),
                         length: floats::<1>(&[length]).map_err(|e| fail(&e))?[0],
                         looping: looping == "true",
                         channels: Vec::new(),
                     });
+                }
+                ["on", layer] => {
+                    let layer = self
+                        .layers
+                        .iter()
+                        .position(|l| l.id == layer)
+                        .ok_or_else(|| fail("an animation on no known layer"))?;
+                    self.animations
+                        .last_mut()
+                        .ok_or_else(|| fail("a layer outside an animation"))?
+                        .layers
+                        .push(layer as u32);
                 }
                 ["channel", bone, target] => {
                     let target = match target {
@@ -349,7 +359,7 @@ impl EntityModels {
                 empty.0.label, empty.1.bone
             ));
         }
-        Ok(())
+        Ok(notes)
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {

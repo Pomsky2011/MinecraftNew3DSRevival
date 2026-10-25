@@ -1,5 +1,6 @@
 package io.github.pomsky2011.n3dsr;
 
+import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
@@ -35,22 +36,50 @@ public final class EntityGeometry {
 
 	private EntityGeometry() {}
 
+	private static final long STARTED = System.currentTimeMillis();
+	/** Stdout as the JVM gave it: the game's bootstrap swaps in one that goes through its logger. */
+	private static final PrintStream OUT = System.out;
+
+	/**
+	 * A step of the helper's, for n3dsr-build to show as it runs: on stdout, which the game's own
+	 * logging shares, marked {@code n3dsr: } to tell it apart.
+	 */
+	public static void progress(String message) {
+		OUT.println("n3dsr: [" + (System.currentTimeMillis() - STARTED) / 100 / 10.0 + " s] " + message);
+		OUT.flush();
+	}
+
 	public static void main(String[] args) throws Exception {
+		progress("Starting the game's code (registries, its built-in data) on Java " + System.getProperty("java.version"));
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+		progress("Building every entity model layer (LayerDefinitions.createRoots)");
 		Map<ModelLayerLocation, LayerDefinition> roots = LayerDefinitions.createRoots();
+		progress("Writing " + roots.size() + " layers' parts and faces to " + args[0]);
 		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[0])))) {
 			for (Map.Entry<ModelLayerLocation, LayerDefinition> layer : roots.entrySet()) {
 				out.println("layer " + layer.getKey());
 				write(out, "", layer.getValue().bakeRoot());
 			}
 		}
+		EntityRenders.Built built;
 		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[1])))) {
-			EntityRenders.write(out, roots);
+			progress("Building every entity type's renderer");
+			built = EntityRenders.build(roots, out);
+			progress("Built " + built.renderers().size() + " renderers; asking each how its entity draws, into " + args[1]);
+			EntityRenders.write(out, built);
 		}
 		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[2])))) {
-			EntityAnimations.write(out);
+			progress("Finding which layers each keyframe animation is baked on");
+			List<String> notes = new java.util.ArrayList<>();
+			Map<EntityAnimations.Named, List<String>> layers = EntityAnimations.layers(built, notes);
+			int on = layers.values().stream().mapToInt(List::size).sum();
+			progress(layers.size() + " animations on " + on + " layers" + (notes.isEmpty() ? "" : ", " + notes.size() + " notes")
+				+ "; writing them to " + args[2]);
+			notes.forEach(note -> progress("note: " + note));
+			EntityAnimations.write(out, layers, notes);
 		}
+		progress("Done");
 	}
 
 	@SuppressWarnings("unchecked")

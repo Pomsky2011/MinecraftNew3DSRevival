@@ -4,6 +4,8 @@ import java.io.PrintWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Set;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +17,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.EntityModelSet;
 import net.minecraft.client.model.geom.ModelLayerLocation;
@@ -45,6 +48,7 @@ import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.EntityRenderers;
+import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.AtlasManager;
 import net.minecraft.client.resources.model.EquipmentAssetManager;
@@ -237,13 +241,24 @@ public final class EntityRenders {
 		return (Map<EntityType<?>, EntityRendererProvider<?>>) staticField(EntityRenderers.class, Map.class).get(null);
 	}
 
-	static void write(PrintWriter out, Map<ModelLayerLocation, LayerDefinition> roots) throws ReflectiveOperationException {
+	/**
+	 * Every entity type's renderer, as built from the real model set; and every part of every root
+	 * they baked, named {@code <layer> <path or ->}, with the root it's under.
+	 */
+	public record Built(Map<EntityType<?>, EntityRenderer<?, ?>> renderers, Map<ModelPart, String> partOf, Map<ModelPart, ModelPart> rootOf) {
+		/** The layer a part was baked in. */
+		public String layer(ModelPart part) {
+			String name = partOf.get(part);
+			return name == null ? null : name.substring(0, name.indexOf(' '));
+		}
+	}
+
+	/** Builds every renderer, noting {@code renderer <entity> <layers>} (or why not) in `out`. */
+	public static Built build(Map<ModelLayerLocation, LayerDefinition> roots, PrintWriter out) throws ReflectiveOperationException {
 		RecordingModelSet models = new RecordingModelSet(roots);
 		EntityRendererProvider.Context context = context(models);
-		Map<EntityType<?>, EntityRendererProvider<?>> providers = providers();
-
 		Map<EntityType<?>, EntityRenderer<?, ?>> renderers = new java.util.LinkedHashMap<>();
-		for (Map.Entry<EntityType<?>, EntityRendererProvider<?>> entry : providers.entrySet()) {
+		for (Map.Entry<EntityType<?>, EntityRendererProvider<?>> entry : providers().entrySet()) {
 			String id = id(entry.getKey());
 			models.baked.clear();
 			try {
@@ -251,13 +266,70 @@ public final class EntityRenders {
 				out.println("renderer " + id + " " + String.join(" ", models.baked));
 			} catch (Throwable e) {
 				out.println("failed " + id + " renderer " + e);
+				EntityGeometry.progress("No renderer for " + id + ": " + e);
 			}
 		}
 		// Every part of every baked root, so a part a renderer draws alone can be named.
 		Map<ModelPart, String> partOf = new IdentityHashMap<>();
+		Map<ModelPart, ModelPart> rootOf = new IdentityHashMap<>();
 		for (Map.Entry<ModelPart, String> root : models.layerOf.entrySet()) {
 			name(partOf, root.getKey(), root.getValue() + " -");
 		}
+		for (ModelPart root : models.layerOf.keySet()) {
+			under(rootOf, root, root);
+		}
+		return new Built(renderers, partOf, rootOf);
+	}
+
+	@SuppressWarnings("unchecked")
+	static void under(Map<ModelPart, ModelPart> rootOf, ModelPart root, ModelPart part) throws IllegalAccessException {
+		rootOf.putIfAbsent(part, root);
+		for (ModelPart child : ((Map<String, ModelPart>) EntityGeometry.CHILDREN.get(part)).values()) {
+			under(rootOf, root, child);
+		}
+	}
+
+	/** The entity models a renderer holds: in its own fields, its render layers', and records'. */
+	public static List<EntityModel<?>> models(EntityRenderer<?, ?> renderer) throws IllegalAccessException {
+		Set<Object> found = Collections.newSetFromMap(new IdentityHashMap<>());
+		List<EntityModel<?>> models = new ArrayList<>();
+		collect(renderer, found, models, true);
+		return models;
+	}
+
+	static void collect(Object holder, Set<Object> found, List<EntityModel<?>> models, boolean layers) throws IllegalAccessException {
+		for (Class<?> c = holder.getClass(); c != Object.class; c = c.getSuperclass()) {
+			for (Field field : c.getDeclaredFields()) {
+				if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
+					continue;
+				}
+				field.setAccessible(true);
+				Object value = field.get(holder);
+				List<Object> values = new ArrayList<>();
+				if (value instanceof Iterable<?> items) {
+					items.forEach(values::add);
+				} else if (value instanceof Map<?, ?> map) {
+					values.addAll(map.values());
+				} else {
+					values.add(value);
+				}
+				for (Object item : values) {
+					if (item instanceof EntityModel<?> model && found.add(model)) {
+						models.add(model);
+					} else if (layers && item instanceof RenderLayer<?, ?> layer && found.add(layer)) {
+						collect(layer, found, models, false);
+					} else if (item instanceof Record pair && found.add(pair)) {
+						// Variants' models, kept in records (`AdultAndBabyModelPair`).
+						collect(pair, found, models, layers);
+					}
+				}
+			}
+		}
+	}
+
+	static void write(PrintWriter out, Built built) throws ReflectiveOperationException {
+		Map<EntityType<?>, EntityRenderer<?, ?>> renderers = built.renderers();
+		Map<ModelPart, String> partOf = built.partOf();
 
 		// Taking a render state asks the game a few things (its options, its player); a game that
 		// never ran, with default options and no player, answers them.
@@ -276,11 +348,14 @@ public final class EntityRenders {
 		// A window never opened, 0×0, for what's sized by it (the fishing line's width).
 		field(Minecraft.class, Window.class).set(game, allocate(Window.class));
 
+		EntityGeometry.progress("Loading the vanilla data pack's registries, for a stub level to make entities in");
 		RegistryAccess registries = registries();
 		StubLevel level = new StubLevel(registries,
 			registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD));
+		int asked = 0;
 		for (Map.Entry<EntityType<?>, EntityRenderer<?, ?>> entry : renderers.entrySet()) {
 			String id = id(entry.getKey());
+			EntityGeometry.progress("Entity " + ++asked + "/" + renderers.size() + ": " + id);
 			Entity entity;
 			try {
 				entity = entry.getKey().create(level, EntitySpawnReason.LOAD);
@@ -321,6 +396,7 @@ public final class EntityRenders {
 			renderer.submit(state, new PoseStack(), new Recorder(draws, partOf), new CameraRenderState());
 		} catch (Throwable e) {
 			out.println("failed " + id + " " + label + " " + e);
+			EntityGeometry.progress("  " + label + " failed: " + e);
 			return;
 		}
 		out.println("state " + id + " " + label);

@@ -228,8 +228,11 @@ constructor before), so it's taken by running that code, never written into ours
   name tags). A texture with no file of its own (the shulker's, the shulker bullet's) is drawn
   from the sprite in the atlas it lives in (`shulker_boxes`). Not covered yet: variants beyond a
   new entity's default, nor resource packs' metadata (villager hats).
-- Keyframe animations (`AnimationDefinition`, 51 in 1.21.11: the warden's, the sniffer's, the
-  camel's, …), listed by the helper with the layer each poses, keyframes as raw bits. Played in
+- Keyframe animations (`AnimationDefinition`, 50 played in 1.21.11: the warden's, the sniffer's,
+  the camel's, …), listed by the helper under labels of ours, keyframes as raw bits. The layers
+  each plays on are found in the game: every model the renderers build is searched for the
+  animations it baked (the warden's five layers, babies' own), and the helper notes any animation
+  it doesn't list, any listed that nothing bakes, and any baked below its layer's root. Played in
   Rust as the game plays them: parts looked up in `createPartLookup`'s order, the keyframe pair
   found by binary search, the next keyframe's interpolation, JOML's lerp and `Mth.catmullrom` in
   their own operation order, unfused. `animationVectors` runs the real player on sampled times;

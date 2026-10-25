@@ -33,11 +33,16 @@ fn plays_as_the_game_does() {
     let (mut plays, mut failures) = (0, Vec::new());
     let mut lines = poses.lines().peekable();
     while let Some(line) = lines.next() {
-        let [_, label, millis, scale] = line.split(' ').collect::<Vec<_>>()[..] else {
+        let [_, label, layer, millis, scale] = line.split(' ').collect::<Vec<_>>()[..] else {
             panic!("not a play: {line}");
         };
         let animation = models.animations.iter().find(|a| a.label == label).unwrap();
-        let layer = &models.layers[animation.layer as usize];
+        let index = models.layers.iter().position(|l| l.id == layer).unwrap();
+        assert!(
+            animation.layers.contains(&(index as u32)),
+            "{label} isn't on {layer}"
+        );
+        let layer = &models.layers[index];
         let mut ours = rest(layer);
         keyframe::apply(
             animation,
@@ -62,7 +67,8 @@ fn plays_as_the_game_does() {
             mine.push(pose.visible as u32);
             if mine != theirs {
                 failures.push(format!(
-                    "{label} at {millis} ms ×{}: part {} differs",
+                    "{label} on {} at {millis} ms ×{}: part {} differs",
+                    layer.id,
                     f32::from_bits(bits(scale)),
                     layer.parts[part].path
                 ));

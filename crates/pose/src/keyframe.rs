@@ -90,7 +90,7 @@ mod tests {
         // 1 s long, looping: head rotation x from 0 to 2 (linear) by 0.5 s, then held.
         models
             .add_animations(
-                "animation a.nod a:frog#main 3f800000 true\nchannel head rotation\n\
+                "animation a.nod 3f800000 true\non a:frog#main\nchannel head rotation\n\
                  keyframe 0 0 0 0 0 0 0 linear\nkeyframe 3f000000 40000000 0 0 40000000 0 0 linear\n",
             )
             .unwrap();

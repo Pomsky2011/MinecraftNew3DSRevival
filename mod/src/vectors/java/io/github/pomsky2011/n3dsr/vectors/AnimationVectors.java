@@ -2,7 +2,12 @@ package io.github.pomsky2011.n3dsr.vectors;
 
 import io.github.pomsky2011.n3dsr.EntityAnimations;
 import io.github.pomsky2011.n3dsr.EntityGeometry;
+import io.github.pomsky2011.n3dsr.EntityRenders;
 import java.io.PrintWriter;
+import java.io.Writer;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
@@ -15,10 +20,10 @@ import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.server.Bootstrap;
 
 /**
- * Parity vectors for the keyframe animation player in n3dsr-assets (DESIGN.md §3.8, §11.2): the
+ * Parity vectors for the keyframe animation player in n3dsr-pose (DESIGN.md §3.8, §11.2): the
  * animated models' geometry and the animations, written by the helper's own writers, then every
- * animation played by the game's KeyframeAnimation at a range of times and strengths, every part's
- * pose afterwards (floats as raw bits). Development only; the output is Mojang-derived, so it goes
+ * animation played by the game's KeyframeAnimation on each layer it's baked on, at a range of
+ * times and strengths, every part's pose afterwards (floats as raw bits). Development only; the output is Mojang-derived, so it goes
  * in the gitignored assets/ folder.
  *
  * Run from mod/: ./gradlew animationVectors
@@ -39,15 +44,23 @@ public final class AnimationVectors {
 				geometry.println("layer " + layer.getKey());
 				EntityGeometry.write(geometry, "", layer.getValue().bakeRoot());
 			}
-			EntityAnimations.write(animations);
-			for (EntityAnimations.Named named : EntityAnimations.all()) {
-				for (long millis : MILLIS) {
-					for (float scale : SCALES) {
-						ModelPart root = roots.get(named.layer()).bakeRoot();
-						KeyframeAnimation animation = named.definition().bake(root);
-						animation.apply(millis, scale);
-						poses.println("play " + named.label() + " " + millis + " " + EntityGeometry.bits(scale));
-						write(poses, root);
+			List<String> notes = new ArrayList<>();
+			EntityRenders.Built built = EntityRenders.build(roots, new PrintWriter(Writer.nullWriter()));
+			Map<EntityAnimations.Named, List<String>> layers = EntityAnimations.layers(built, notes);
+			EntityAnimations.write(animations, layers, notes);
+			Map<String, LayerDefinition> byName = new HashMap<>();
+			roots.forEach((location, definition) -> byName.put(location.toString(), definition));
+			for (Map.Entry<EntityAnimations.Named, List<String>> entry : layers.entrySet()) {
+				EntityAnimations.Named named = entry.getKey();
+				for (String layer : entry.getValue()) {
+					for (long millis : MILLIS) {
+						for (float scale : SCALES) {
+							ModelPart root = byName.get(layer).bakeRoot();
+							KeyframeAnimation animation = named.definition().bake(root);
+							animation.apply(millis, scale);
+							poses.println("play " + named.label() + " " + layer + " " + millis + " " + EntityGeometry.bits(scale));
+							write(poses, root);
+						}
 					}
 				}
 			}

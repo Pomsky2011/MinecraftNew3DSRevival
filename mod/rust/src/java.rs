@@ -51,6 +51,15 @@ impl System {
     pub fn get_property(key: *mut JString) -> *mut JString {}
     #[jvm::static_method]
     pub fn getenv(name: *mut JString) -> *mut JString {}
+    #[jvm::static_method]
+    pub fn current_time_millis() -> i64 {}
+}
+
+// The mod's own Java: where a step of the check is logged and shown on the config screen.
+#[jvm::class("io.github.pomsky2011.n3dsr.OwnershipCheck", rename_all = "camelCase")]
+impl OwnershipCheck {
+    #[jvm::static_method]
+    pub fn step(message: *mut JString) {}
 }
 
 #[jvm::class("java.util.UUID", rename_all = "camelCase")]
@@ -100,20 +109,6 @@ impl JList {
     pub fn size(&self) -> i32 {}
     #[jvm::method]
     pub fn get(&self, index: i32) -> *mut JObject {}
-}
-
-// SLF4J, the game's logging.
-
-#[jvm::class("org.slf4j.LoggerFactory", rename_all = "camelCase")]
-impl LoggerFactory {
-    #[jvm::static_method]
-    pub fn get_logger(name: *mut JString) -> *mut Logger {}
-}
-
-#[jvm::interface("org.slf4j.Logger", rename_all = "camelCase")]
-impl Logger {
-    #[jvm::method]
-    pub fn info(&self, message: *mut JString) {}
 }
 
 // Fabric Loader.
@@ -260,9 +255,15 @@ pub fn property(key: &str) -> Option<String> {
     rstr(System::get_property(jstr(key)))
 }
 
-/// Logs to the game's log, as the mod's Java does (`n3dsr-export`).
+/// A step of the check: logged to the game's log (`n3dsr-export`) and shown on the config screen,
+/// by the mod's Java.
 pub fn log(message: &str) {
-    unsafe { (*LoggerFactory::get_logger(jstr("n3dsr-export"))).info(jstr(message)) }
+    OwnershipCheck::step(jstr(message))
+}
+
+/// Milliseconds on the wall clock, for how long steps take.
+pub fn millis() -> i64 {
+    System::current_time_millis()
 }
 
 /// An environment variable, or `None` if it isn't set.

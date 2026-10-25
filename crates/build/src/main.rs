@@ -446,7 +446,11 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
     let renders = out.join("entity_renders.txt");
     let animations = out.join("entity_animations.txt");
     // Run in the output folder: the game's logging writes logs/latest.log where it starts.
-    let run = std::process::Command::new(proof.java())
+    println!(
+        "Running the entity model helper on Java {}",
+        proof.java.version
+    );
+    let mut helper = std::process::Command::new(proof.java())
         .current_dir(out)
         .arg("-cp")
         .arg(&classpath)
@@ -454,23 +458,39 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
         .arg(&text)
         .arg(&renders)
         .arg(&animations)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .with_context(|| format!("running {}", proof.java().display()))?;
-    if !run.status.success() {
+    // Its steps as they come (marked `n3dsr: `; the game's own logging shares stdout); the rest,
+    // and stderr, kept for if it fails.
+    let stderr = helper.stderr.take().unwrap();
+    let errors = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
+    let mut logged = String::new();
+    for line in std::io::BufRead::lines(std::io::BufReader::new(helper.stdout.take().unwrap())) {
+        let line = line?;
+        match line.strip_prefix("n3dsr: ") {
+            Some(step) => println!("  helper {step}"),
+            None => logged += &(line + "\n"),
+        }
+    }
+    let status = helper.wait()?;
+    if !status.success() {
         anyhow::bail!(
-            "the entity model helper failed ({}):\n{}",
-            run.status,
-            String::from_utf8_lossy(&run.stderr)
+            "the entity model helper failed ({status}):\n{logged}{}",
+            errors.join().unwrap_or_default()
         );
     }
     let mut models = EntityModels::parse(&fs::read_to_string(&text)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
-    let notes = models
+    let mut notes = models
         .add_states(&fs::read_to_string(&renders)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", renders.display()))?;
-    models
-        .add_animations(&fs::read_to_string(&animations)?)
-        .map_err(|e| anyhow::anyhow!("{}: {e}", animations.display()))?;
+    notes.extend(
+        models
+            .add_animations(&fs::read_to_string(&animations)?)
+            .map_err(|e| anyhow::anyhow!("{}: {e}", animations.display()))?,
+    );
     // A texture with no file of its own is a sprite in an atlas (the shulker's): draw it from there.
     for draw in models.states.iter_mut().flat_map(|s| &mut s.draws) {
         let Some((namespace, stem)) = draw.texture.as_deref().and_then(|t| {

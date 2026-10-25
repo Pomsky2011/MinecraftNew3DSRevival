@@ -81,14 +81,19 @@ pub fn check_and_write() -> Result<String, String> {
         let release = java::rstr((*SharedConstants::get_current_version()).id()).unwrap_or_default();
         (minecraft, release)
     };
+    let started = java::millis();
+    java::log(&format!("Checking ownership for Minecraft {release}"));
     let (name, uuid) = unsafe { verify_ownership(minecraft)? };
-    java::log("Ownership confirmed; hashing the game's files");
+    java::log(&format!("Mojang confirmed that {name} ({uuid}) owns the game"));
 
+    java::log("Finding the client jar on the classpath");
     let client_jar = find_client_jar().ok_or("couldn't find the client jar on the classpath")?;
     let folders = game_folders().ok_or("the game's folders weren't recorded")?;
     let (game_dir, assets_dir, index) = folders;
+    java::log(&format!("Game directory: {game_dir}"));
+    java::log(&format!("Assets: {assets_dir}, index {index}"));
     let index_file = Path::new(&assets_dir).join("indexes").join(format!("{index}.json"));
-    java::log(&format!("Hashing {client_jar}"));
+    java::log(&format!("Client jar: {client_jar}"));
     let client_jar = File {
         sha256: sha256_of(Path::new(&client_jar))?,
         path: client_jar,
@@ -98,20 +103,30 @@ pub fn check_and_write() -> Result<String, String> {
     // for a consuming iterator, so a list is walked as borrowed text and written out as JSON text.
     let classpath = java::property("java.class.path").unwrap_or_default();
     let separator = java::property("path.separator").unwrap_or_else(|| ":".into());
+    let jars = classpath
+        .split(separator.as_str())
+        .filter(|entry| entry.ends_with(".jar") && Path::new(entry).is_file())
+        .count();
+    java::log(&format!("Hashing the {jars} jars the game was started with"));
     let classpath = hashed_array(
         classpath
             .split(separator.as_str())
             .filter(|entry| entry.ends_with(".jar") && Path::new(entry).is_file()),
         &client_jar,
     )?;
-    java::log("Finding Fabric's copy of the game and this mod's jar");
+    java::log("Finding Fabric's copy of the game (intermediary names), for the entity model helper");
     let game_intermediary = hashed_array(mod_jars("minecraft")?.split('\0'), &client_jar)?;
     let mod_jar = mod_jars(MOD_ID)?.split('\0').next().unwrap_or_default().to_owned();
-    java::log(&format!("Hashing {mod_jar}"));
+    java::log(&format!("This mod's jar (it holds the helper): {mod_jar}"));
     let mod_jar = File {
         sha256: sha256_of(Path::new(&mod_jar))?,
         path: mod_jar,
     };
+    java::log(&format!("Asset index: {}", index_file.display()));
+    let index_sha256 = sha256_of(&index_file)?;
+    let java_home = java::property("java.home").ok_or("java.home isn't set")?;
+    let java_version = java::property("java.version").unwrap_or_default();
+    java::log(&format!("Java {java_version} at {java_home}"));
 
     let proof = Proof {
         format: FORMAT,
@@ -121,19 +136,19 @@ pub fn check_and_write() -> Result<String, String> {
         game_directory: game_dir,
         client_jar,
         assets: Assets {
-            index_sha256: sha256_of(&index_file)?,
+            index_sha256,
             directory: assets_dir,
             index,
         },
         java: JavaRuntime {
-            home: java::property("java.home").ok_or("java.home isn't set")?,
-            version: java::property("java.version").unwrap_or_default(),
+            home: java_home,
+            version: java_version,
         },
         mod_jar,
     };
 
     let path = proofs_dir()?.join(format!("{release}.json"));
-    java::log(&format!("Writing {}", path.display()));
+    java::log(&format!("Writing the proof to {}", path.display()));
     let mut text = serde_json::to_string_pretty(&proof).map_err(|e| e.to_string())?;
     // The lists go in before the closing brace.
     let end = text.rfind('}').ok_or("the proof didn't serialise as an object")?;
@@ -141,6 +156,11 @@ pub fn check_and_write() -> Result<String, String> {
     let fields = format!(",\n  \"classpath\": {classpath},\n  \"game_intermediary\": {game_intermediary}\n}}\n");
     text = text.trim_end().to_owned() + &fields;
     write_atomically(&path, text.as_bytes())?;
+    java::log(&format!(
+        "Done in {}: proof written ({} bytes)",
+        seconds(java::millis() - started),
+        text.len()
+    ));
     Ok(path.display().to_string())
 }
 
@@ -157,11 +177,15 @@ unsafe fn verify_ownership(minecraft: &Minecraft) -> Result<(String, String), St
         let server_id = Sha1::from(nonce).digest().to_string();
         let server_id = java::jstr(&server_id);
 
+        // The access token goes to Mojang here and nowhere else; it's never logged.
+        java::log("Telling Mojang's session server this account is joining a server only we know");
         sessions.join_server(profile_id, user.get_access_token(), server_id);
         // No address: like an online-mode server without prevent-proxy-connections.
         let no_address = java::java_null() as *mut java::InetAddress;
+        java::log("Asking Mojang, as that server would, whether the account joined it");
         let result = sessions.has_joined_server(user.get_name(), server_id, no_address);
         if java::null(result as *mut JObject) {
+            java::log("Mojang didn't confirm the session");
             return Err("Mojang didn't confirm this session; is the game signed in?".into());
         }
         let confirmed = (*result).profile();
@@ -177,9 +201,9 @@ fn hashed_array<'a>(paths: impl Iterator<Item = &'a str>, client_jar: &File) -> 
     let mut out = String::from("[");
     for path in paths {
         let sha256 = if path == client_jar.path {
+            java::log(&format!("{path}: the client jar, already hashed"));
             client_jar.sha256.clone()
         } else {
-            java::log(&format!("Hashing {path}"));
             sha256_of(Path::new(path))?
         };
         if out.len() > 1 {
@@ -271,20 +295,51 @@ fn proofs_dir() -> Result<PathBuf, String> {
     Ok(config.join("n3dsr").join("proofs"))
 }
 
-/// SHA-256, streamed. Slow on the JVM backend (some 8 s for a 30 MB jar: every byte goes through
-/// its emulated memory), so only ever on a background thread.
+/// SHA-256, streamed, logging the file, its progress every 8 MB, and the hash. Slow on the JVM
+/// backend (some 8 s for a 30 MB jar: every byte goes through its emulated memory), so only ever
+/// on a background thread.
 fn sha256_of(file: &Path) -> Result<String, String> {
+    const REPORT_EVERY: u64 = 8 << 20;
     let fail = |e: std::io::Error| format!("couldn't read {}: {e}", file.display());
+    let name = file.file_name().map_or_else(|| file.display().to_string(), |n| n.to_string_lossy().into_owned());
+    let size = fs::metadata(file).map(|m| m.len()).ok();
+    java::log(&match size {
+        Some(size) => format!("Hashing {} ({})", file.display(), megabytes(size)),
+        None => format!("Hashing {}", file.display()),
+    });
+    let started = java::millis();
     let mut reader = fs::File::open(file).map_err(fail)?;
     let mut hash = hmac_sha256::Hash::new();
     let mut buffer = vec![0; 64 * 1024];
+    let (mut read, mut reported) = (0u64, 0u64);
     loop {
         let n = reader.read(&mut buffer).map_err(fail)?;
         if n == 0 {
-            return Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect());
+            let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+            java::log(&format!("  {name}: {} in {}", &hex[..16], seconds(java::millis() - started)));
+            return Ok(hex);
         }
         hash.update(&buffer[..n]);
+        read += n as u64;
+        if read - reported >= REPORT_EVERY {
+            reported = read;
+            java::log(&match size {
+                Some(size) => format!("  {name}: {} of {}", megabytes(read), megabytes(size)),
+                None => format!("  {name}: {}", megabytes(read)),
+            });
+        }
     }
+}
+
+/// To a tenth, in integers: floats are best kept out of this backend's formatting.
+fn megabytes(bytes: u64) -> String {
+    let tenths = bytes * 10 >> 20;
+    format!("{}.{} MB", tenths / 10, tenths % 10)
+}
+
+fn seconds(millis: i64) -> String {
+    let tenths = millis.max(0) / 100;
+    format!("{}.{} s", tenths / 10, tenths % 10)
 }
 
 /// Writes beside the target, then renames, so a half-written proof never sits where one is read.

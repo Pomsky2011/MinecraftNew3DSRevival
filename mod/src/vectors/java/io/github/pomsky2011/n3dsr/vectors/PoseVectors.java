@@ -3,14 +3,13 @@ package io.github.pomsky2011.n3dsr.vectors;
 import io.github.pomsky2011.n3dsr.EntityGeometry;
 import io.github.pomsky2011.n3dsr.EntityRenders;
 import java.io.PrintWriter;
+import java.io.Writer;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,14 +19,10 @@ import net.minecraft.SharedConstants;
 import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.geom.LayerDefinitions;
 import net.minecraft.client.model.geom.ModelLayerLocation;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.entity.EntityRenderer;
-import net.minecraft.client.renderer.entity.EntityRendererProvider;
-import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.server.Bootstrap;
-import net.minecraft.world.entity.EntityType;
 
 /**
  * Parity vectors for procedural animation in n3dsr-pose (DESIGN.md §3.8, §11.2): every entity
@@ -52,33 +47,20 @@ public final class PoseVectors {
 		Bootstrap.bootStrap();
 		Path out = Path.of(args[0]);
 		Map<ModelLayerLocation, LayerDefinition> roots = LayerDefinitions.createRoots();
-		EntityRenders.RecordingModelSet models = new EntityRenders.RecordingModelSet(roots);
-		EntityRendererProvider.Context context = EntityRenders.context(models);
+		EntityRenders.Built built = EntityRenders.build(roots, new PrintWriter(Writer.nullWriter()));
 		try (PrintWriter geometry = new PrintWriter(Files.newBufferedWriter(out.resolve("geometry.txt")));
 			PrintWriter poses = new PrintWriter(Files.newBufferedWriter(out.resolve("poses.txt")))) {
 			for (Map.Entry<ModelLayerLocation, LayerDefinition> layer : roots.entrySet()) {
 				geometry.println("layer " + layer.getKey());
 				EntityGeometry.write(geometry, "", layer.getValue().bakeRoot());
 			}
-			// Every part of every baked layer, by name: some models are rooted below the layer's root.
-			Map<ModelPart, String> partOf = new IdentityHashMap<>();
 			// Each model once, with the first renderer found using it (whose state it's given).
 			Set<String> seen = new LinkedHashSet<>();
-			for (Map.Entry<EntityType<?>, EntityRendererProvider<?>> entry : EntityRenders.providers().entrySet()) {
-				EntityRenderer<?, ?> renderer;
-				try {
-					renderer = entry.getValue().create(context);
-				} catch (Throwable e) {
-					continue;
-				}
-				for (Map.Entry<ModelPart, String> root : models.layerOf.entrySet()) {
-					EntityRenders.name(partOf, root.getKey(), root.getValue() + " -");
-				}
-				for (EntityModel<?> model : models(renderer)) {
-					String layer = partOf.get(model.root());
-					String key = layer + " " + model.getClass().getName();
-					if (layer != null && seen.add(key)) {
-						pose(poses, layer, model, renderer);
+			for (EntityRenderer<?, ?> renderer : built.renderers().values()) {
+				for (EntityModel<?> model : EntityRenders.models(renderer)) {
+					String part = built.partOf().get(model.root());
+					if (part != null && seen.add(part + " " + model.getClass().getName())) {
+						pose(poses, part, model, renderer);
 					}
 				}
 			}
@@ -143,43 +125,5 @@ public final class PoseVectors {
 		}
 		fields.sort(Comparator.comparing(Field::getName));
 		return fields;
-	}
-
-	/** The entity models a renderer holds: in its own fields, and in its render layers'. */
-	static List<EntityModel<?>> models(EntityRenderer<?, ?> renderer) throws IllegalAccessException {
-		Set<Object> found = Collections.newSetFromMap(new IdentityHashMap<>());
-		List<EntityModel<?>> models = new ArrayList<>();
-		collect(renderer, found, models, true);
-		return models;
-	}
-
-	static void collect(Object holder, Set<Object> found, List<EntityModel<?>> models, boolean layers) throws IllegalAccessException {
-		for (Class<?> c = holder.getClass(); c != Object.class; c = c.getSuperclass()) {
-			for (Field field : c.getDeclaredFields()) {
-				if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
-					continue;
-				}
-				field.setAccessible(true);
-				Object value = field.get(holder);
-				List<Object> values = new ArrayList<>();
-				if (value instanceof Iterable<?> items) {
-					items.forEach(values::add);
-				} else if (value instanceof Map<?, ?> map) {
-					values.addAll(map.values());
-				} else {
-					values.add(value);
-				}
-				for (Object item : values) {
-					if (item instanceof EntityModel<?> model && found.add(model)) {
-						models.add(model);
-					} else if (layers && item instanceof RenderLayer<?, ?> layer && found.add(layer)) {
-						collect(layer, found, models, false);
-					} else if (item instanceof Record pair && found.add(pair)) {
-						// Variants' models, kept in records (`AdultAndBabyModelPair`).
-						collect(pair, found, models, layers);
-					}
-				}
-			}
-		}
 	}
 }

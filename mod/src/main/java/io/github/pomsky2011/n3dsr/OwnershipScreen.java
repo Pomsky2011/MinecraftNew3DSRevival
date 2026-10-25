@@ -17,6 +17,8 @@ public final class OwnershipScreen extends Screen {
 			+ " approved by or associated with Mojang or Microsoft.");
 	private boolean checking;
 	private OwnershipCheck.Result result;
+	/** The steps shown while checking, to see when there are new ones. */
+	private String shownSteps = "";
 
 	public OwnershipScreen(Screen parent) {
 		super(Component.literal("Minecraft New 3DS Revival"));
@@ -42,8 +44,22 @@ public final class OwnershipScreen extends Screen {
 			.bounds(width / 2 + 5, y, 150, 20).build());
 	}
 
+	@Override
+	public void tick() {
+		// The check runs on another thread; show its latest steps as they come.
+		if (checking) {
+			String steps = OwnershipCheck.steps();
+			if (!steps.equals(shownSteps)) {
+				shownSteps = steps;
+				status = Component.literal("Checking…\n\n" + steps);
+				rebuildWidgets();
+			}
+		}
+	}
+
 	private void start() {
 		checking = true;
+		shownSteps = "";
 		status = Component.literal("Asking Mojang…");
 		rebuildWidgets();
 		OwnershipCheck.run(done -> {

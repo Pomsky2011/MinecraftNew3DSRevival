@@ -2,6 +2,8 @@ package io.github.pomsky2011.n3dsr;
 
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import n3dsr_export.Outcome;
@@ -25,9 +27,35 @@ public final class OwnershipCheck {
 		}
 	}
 
+	/** The latest steps of a check, newest last, for the config screen. */
+	private static final Deque<String> STEPS = new ArrayDeque<>();
+	private static final int KEPT = 8;
+
 	private OwnershipCheck() {}
 
+	/** A step of the check (called from the Rust, on the check's thread): logged, and kept. */
+	public static void step(String message) {
+		LOGGER.info(message);
+		synchronized (STEPS) {
+			STEPS.addLast(message);
+			while (STEPS.size() > KEPT) {
+				STEPS.removeFirst();
+			}
+		}
+	}
+
+	/** The latest steps, one a line. */
+	public static String steps() {
+		synchronized (STEPS) {
+			return String.join("\n", STEPS);
+		}
+	}
+
 	public static void run(Consumer<Result> done) {
+		synchronized (STEPS) {
+			STEPS.clear();
+		}
+		step("Starting the ownership check");
 		CompletableFuture.supplyAsync(OwnershipCheck::check, Util.backgroundExecutor())
 			.thenAcceptAsync(result -> {
 				if (result.proven()) {

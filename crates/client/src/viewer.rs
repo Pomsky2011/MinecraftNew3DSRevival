@@ -503,7 +503,12 @@ fn normal_shade([x, y, z]: [f32; 3]) -> f32 {
 pub fn animations_for(models: &EntityModels, index: usize) -> Vec<usize> {
     let layers: Vec<u32> = models.states[index].draws.iter().map(|d| d.layer).collect();
     (0..models.animations.len())
-        .filter(|&a| layers.contains(&models.animations[a].layer))
+        .filter(|&a| {
+            models.animations[a]
+                .layers
+                .iter()
+                .any(|l| layers.contains(l))
+        })
         .collect()
 }
 
@@ -599,7 +604,7 @@ pub fn build_entity(
         };
         if let Some((animation, millis)) = playing {
             let animation = &models.animations[animation];
-            if animation.layer == draw.layer {
+            if animation.layers.contains(&draw.layer) {
                 keyframe::apply(animation, layer, millis, 1.0, &mut rest);
             }
         }
