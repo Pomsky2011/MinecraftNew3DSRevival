@@ -10,8 +10,9 @@ publish.workspace = true
 # Runs on the 3DS too, and is tested on the PC against the game's own poses: pure Rust only.
 [dependencies]
 n3dsr-assets = { path = "../assets", default-features = false }
+n3dsr-core = { path = "../core", default-features = false }
 
 # One feature per build base, as n3dsr-core (DESIGN.md §5.6); build.rs checks exactly one is on.
 [features]
 default = ["mc1_21_11"]
-mc1_21_11 = ["n3dsr-assets/mc1_21_11"]
+mc1_21_11 = ["n3dsr-assets/mc1_21_11", "n3dsr-core/mc1_21_11"]

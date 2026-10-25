@@ -6,6 +6,8 @@
 use n3dsr_assets::entitymodel::Layer;
 
 pub mod keyframe;
+pub mod model;
+pub mod state;
 
 /// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale.
 #[derive(Debug, Clone, Copy, PartialEq)]

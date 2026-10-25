@@ -483,6 +483,10 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   it lives in a new pure-Rust crate for PC and 3DS, `n3dsr-pose`, not in `client`; the keyframe
   player moves there too, `assets` keeping the data and its format (§3.8). The entities the helper
   can't yet export come first.
+- 2026-10-24 (user): `Mth`'s sine table in `core`, filled by `build.rs` on the PC and baked in as a
+  constant (the 3DS's libm never computes it), checked entry by entry against the JDK's
+  `Math.sin`. `pose` maps layers to model families by a table of its own, the parity test catching
+  any layer mapped wrong; the viewer previews walking and looking.
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged
   down from the large (§3.4.1).
 - 2026-10-23 (user): the mod's proofs go in our config directory; its config screen waits for a

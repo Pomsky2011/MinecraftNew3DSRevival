@@ -94,17 +94,17 @@ import sun.misc.Unsafe;
  * {@code custom <render type> <texture>}, text, …); {@code failed <entity> <what> <exception>} where the game couldn't be
  * asked.
  */
-final class EntityRenders {
+public final class EntityRenders {
 	static final Unsafe UNSAFE = unsafe();
 	static final Field DISPATCHER = field(EntityRenderer.class, EntityRenderDispatcher.class);
 	static final Camera CAMERA = new Camera();
 
 	/** The model set the renderers bake from, noting each layer they bake and the part it gave. */
-	static final class RecordingModelSet extends EntityModelSet {
+	public static final class RecordingModelSet extends EntityModelSet {
 		final List<String> baked = new ArrayList<>();
-		final Map<ModelPart, String> layerOf = new IdentityHashMap<>();
+		public final Map<ModelPart, String> layerOf = new IdentityHashMap<>();
 
-		RecordingModelSet(Map<ModelLayerLocation, LayerDefinition> roots) {
+		public RecordingModelSet(Map<ModelLayerLocation, LayerDefinition> roots) {
 			super(roots);
 		}
 
@@ -220,18 +220,27 @@ final class EntityRenders {
 
 	private EntityRenders() {}
 
-	static void write(PrintWriter out, Map<ModelLayerLocation, LayerDefinition> roots) throws ReflectiveOperationException {
-		RecordingModelSet models = new RecordingModelSet(roots);
-		EntityRendererProvider.Context context = new EntityRendererProvider.Context(
+	/** What renderers are built from: the real model set, and stand-ins for the rest. */
+	public static EntityRendererProvider.Context context(RecordingModelSet models) {
+		return new EntityRendererProvider.Context(
 			// A dispatcher with no GPU behind it (and no camera but for displays, below). Item and
 			// block models that are only their names (the 3DS has its own, baked from the same jar).
 			// The jar's own assets, for what renderers read from them (villager hats' metadata).
 			allocate(EntityRenderDispatcher.class), new ItemModelResolver(allocate(NoItemModels.class)), null, allocate(NoBlockModels.class),
 			new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(ServerPacksSource.createVanillaPackSource())), models, new EquipmentAssetManager(),
 			allocate(NoAtlases.class), null, null);
-		@SuppressWarnings("unchecked")
-		Map<EntityType<?>, EntityRendererProvider<?>> providers =
-			(Map<EntityType<?>, EntityRendererProvider<?>>) staticField(EntityRenderers.class, Map.class).get(null);
+	}
+
+	/** Every entity type's renderer provider, as `EntityRenderers` registers them. */
+	@SuppressWarnings("unchecked")
+	public static Map<EntityType<?>, EntityRendererProvider<?>> providers() throws IllegalAccessException {
+		return (Map<EntityType<?>, EntityRendererProvider<?>>) staticField(EntityRenderers.class, Map.class).get(null);
+	}
+
+	static void write(PrintWriter out, Map<ModelLayerLocation, LayerDefinition> roots) throws ReflectiveOperationException {
+		RecordingModelSet models = new RecordingModelSet(roots);
+		EntityRendererProvider.Context context = context(models);
+		Map<EntityType<?>, EntityRendererProvider<?>> providers = providers();
 
 		Map<EntityType<?>, EntityRenderer<?, ?>> renderers = new java.util.LinkedHashMap<>();
 		for (Map.Entry<EntityType<?>, EntityRendererProvider<?>> entry : providers.entrySet()) {
@@ -320,7 +329,7 @@ final class EntityRenders {
 
 	/** Names `part` and everything under it, `<layer> <path>`. */
 	@SuppressWarnings("unchecked")
-	static void name(Map<ModelPart, String> partOf, ModelPart part, String name) {
+	public static void name(Map<ModelPart, String> partOf, ModelPart part, String name) {
 		partOf.putIfAbsent(part, name);
 		try {
 			String prefix = name.endsWith(" -") ? name.substring(0, name.length() - 1) : name;

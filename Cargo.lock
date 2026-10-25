@@ -639,6 +639,7 @@ name = "n3dsr-pose"
 version = "0.0.0"
 dependencies = [
  "n3dsr-assets",
+ "n3dsr-core",
 ]
 
 [[package]]

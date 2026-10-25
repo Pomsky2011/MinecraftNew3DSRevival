@@ -34,6 +34,10 @@ const SPIN: f32 = 0.012;
 const TURN: f32 = 0.04;
 /// Frames per game tick (60 frames, 20 ticks a second), for animations.
 const FRAMES_PER_TICK: u32 = 3;
+/// The walk speeds ZR steps an entity through (`walkAnimationSpeed`; 1 swings the legs fullest).
+const WALK_SPEEDS: [f32; 4] = [0.0, 0.25, 0.5, 1.0];
+/// Degrees the C-stick turns an entity's head each frame, with ZL held.
+const LOOK: f32 = 2.0;
 
 fn main() {
     // The New 3DS's full clock (804 MHz instead of 268) and its L2 cache are off until asked for.
@@ -112,6 +116,10 @@ fn main() {
     let mut pick = Pick::default();
     let (mut yaw, mut pitch) = (0.6f32, 0.45f32);
     let mut spinning = true;
+    // Entities: the walk speed (in `WALK_SPEEDS`), how far they've walked, and where they look.
+    let mut walk = 0usize;
+    let mut walked = 0.0f32;
+    let (mut look_yaw, mut look_pitch) = (0.0f32, 0.0f32);
     let mut frame_count = 0u32;
     // When the shown animation started, in frames.
     let mut animation_start = 0u32;
@@ -194,7 +202,12 @@ fn main() {
             };
             selection_changed = true;
         }
-        if let Some(at) = &mut pick.at {
+        if mode == Mode::Entities {
+            if down.contains(KeyPad::ZR) {
+                walk = (walk + 1) % WALK_SPEEDS.len();
+                selection_changed = true;
+            }
+        } else if let Some(at) = &mut pick.at {
             if down.contains(KeyPad::ZR) {
                 at[0] += 1;
                 selection_changed = true;
@@ -228,10 +241,24 @@ fn main() {
         if down.contains(KeyPad::A) {
             spinning = !spinning;
         }
-        // The C-stick turns the model. Not the circle pad: on the user's 3DS the D-pad drives it
-        // too, so stepping would turn the model as well.
+        // The C-stick turns the model, or with ZL held an entity's head. Not the circle pad: on the
+        // user's 3DS the D-pad drives it too, so stepping would turn the model as well.
         let held = hid.keys_held();
-        if held.contains(KeyPad::CSTICK_RIGHT) {
+        let looking = mode == Mode::Entities && held.contains(KeyPad::ZL);
+        if looking {
+            if held.contains(KeyPad::CSTICK_RIGHT) {
+                look_yaw = (look_yaw - LOOK).max(-90.0);
+            }
+            if held.contains(KeyPad::CSTICK_LEFT) {
+                look_yaw = (look_yaw + LOOK).min(90.0);
+            }
+            if held.contains(KeyPad::CSTICK_UP) {
+                look_pitch = (look_pitch - LOOK).max(-90.0);
+            }
+            if held.contains(KeyPad::CSTICK_DOWN) {
+                look_pitch = (look_pitch + LOOK).min(90.0);
+            }
+        } else if held.contains(KeyPad::CSTICK_RIGHT) {
             yaw += TURN;
         }
         if held.contains(KeyPad::CSTICK_LEFT) {
@@ -249,6 +276,8 @@ fn main() {
 
         // Rebuild the batches when the selection or an animation frame changes.
         frame_count = frame_count.wrapping_add(1);
+        // Walked a tick's worth at this speed each tick, a third of it each frame.
+        walked += WALK_SPEEDS[walk] / FRAMES_PER_TICK as f32;
         let ticks = frame_count / FRAMES_PER_TICK;
         // An entity's keyframe animation, chosen with B: none, then each its layers have.
         let playing = match (&entities, mode) {
@@ -265,7 +294,8 @@ fn main() {
         };
         // A still entity only needs a new selection to rebuild; an animated one, every frame.
         let animating = mode != Mode::Entities || page_view.is_some() || playing.is_some();
-        if selection_changed || playing.is_some() || (animating && ticks != shown_ticks) {
+        let moving = mode == Mode::Entities && (walk > 0 || looking);
+        if selection_changed || playing.is_some() || moving || (animating && ticks != shown_ticks) {
             if let (Mode::Entities, Some((models, _))) = (mode, &entities) {
                 for sprite in models.states[index]
                     .draws
@@ -285,7 +315,12 @@ fn main() {
             let (shown, built) = match (page_view, mode, &entities) {
                 (Some(p), ..) => viewer::page(pages[p]),
                 (None, Mode::Entities, Some((models, sizes))) => {
-                    viewer::build_entity(models, sizes, &atlases, index, playing)
+                    let mut state = n3dsr_pose::state::State::default();
+                    state.living.walk_animation_pos = walked;
+                    state.living.walk_animation_speed = WALK_SPEEDS[walk];
+                    state.living.y_rot = look_yaw;
+                    state.living.x_rot = look_pitch;
+                    viewer::build_entity(models, sizes, &atlases, index, playing, &state)
                 }
                 _ => viewer::build(&models, &blocks, &items, mode, index, pick, ticks),
             };
@@ -334,6 +369,8 @@ fn main() {
                 println!("\n◀▶ block  L/R ±50  ▲▼ state");
                 println!("B choice (entities: animation)");
                 println!("SELECT Java's pick  ZL/ZR its x");
+                println!("Entities: ZR walk ({})", WALK_SPEEDS[walk]);
+                println!("  ZL + C-stick look");
                 println!("Y blocks/items/entities  X page view");
                 println!("A spin");
                 println!("C-stick turn  START quit");

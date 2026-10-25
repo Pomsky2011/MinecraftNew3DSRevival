@@ -9,6 +9,8 @@ use n3dsr_assets::modeldata::{
     BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
 };
 use n3dsr_core::random::{JavaRandom, position_seed};
+use n3dsr_pose::model::Model;
+use n3dsr_pose::state::State;
 use n3dsr_pose::{PartPose, keyframe};
 
 use crate::data::{self, Atlas, TextureSize};
@@ -511,6 +513,7 @@ pub fn build_entity(
     atlases: &HashMap<String, Atlas>,
     index: usize,
     playing: Option<(usize, i64)>,
+    looking: &State,
 ) -> (Shown, Vec<Batch>) {
     let state = &models.states[index];
     let mut shown = Shown {
@@ -588,8 +591,12 @@ pub fn build_entity(
         let [a, r, g, b] = draw.colour.to_be_bytes().map(|c| c as f32 / 255.0);
         let _ = a;
 
-        // The parts' poses: as baked, plus the animation playing on this layer, if any.
-        let mut rest = n3dsr_pose::rest(layer);
+        // The parts' poses: as the model's own code poses them for the walk and look (or as
+        // baked, for a family not done yet), plus the animation playing on this layer, if any.
+        let mut rest = match Model::for_layer(layer) {
+            Some(model) => model.pose(layer, looking),
+            None => n3dsr_pose::rest(layer),
+        };
         if let Some((animation, millis)) = playing {
             let animation = &models.animations[animation];
             if animation.layer == draw.layer {

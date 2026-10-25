@@ -29,9 +29,12 @@ cargo test --no-default-features --features mc1_X_Y   # another build base, once
 cargo run -p n3dsr-build -- ~/.config/n3dsr/proofs/1.21.11.json  # convert from the user's proof
 java tools/vectors/JavaRandomVectors.java > crates/core/tests/data/java_random.txt  # regenerate vectors
 java tools/vectors/SrgbTables.java > crates/assets/src/srgb_tables.rs  # Java's sRGB tables, bit-exact
+java tools/vectors/MthSin.java > crates/core/tests/data/mth_sin.txt  # digest of Mth's sine table (core builds its own)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew mipmapVectors  # vanilla's mip levels → assets/<release>/vectors/
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew blockModelVectors  # vanilla's baked quads (bake_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew itemModelVectors   # vanilla's item models (bake_items_vanilla.rs)
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew animationVectors   # keyframe animations played (pose/tests/animation_vanilla.rs)
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # every model's setupAnim on sampled states (pose_vanilla.rs)
 ```
 
 `n3dsr-build` writes what it converts into the gitignored `assets/<release>/`: `romfs/` for the

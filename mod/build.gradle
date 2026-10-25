@@ -117,6 +117,16 @@ tasks.register('animationVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('poseVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's entity models posed by their own setupAnim for crates/pose/tests/pose_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.n3dsr.vectors.PoseVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors/poses")
+	doFirst { out.mkdirs() }
+	args out.path
+}
+
 tasks.register('itemModelVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's baked item models for crates/assets/tests/bake_items_vanilla.rs."
