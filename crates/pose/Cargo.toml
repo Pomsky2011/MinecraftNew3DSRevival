@@ -1,0 +1,17 @@
+[package]
+name = "n3dsr-pose"
+description = "Entity models posed and animated as Java poses them: keyframe and procedural animation, on the PC and the 3DS"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# Runs on the 3DS too, and is tested on the PC against the game's own poses: pure Rust only.
+[dependencies]
+n3dsr-assets = { path = "../assets", default-features = false }
+
+# One feature per build base, as n3dsr-core (DESIGN.md §5.6); build.rs checks exactly one is on.
+[features]
+default = ["mc1_21_11"]
+mc1_21_11 = ["n3dsr-assets/mc1_21_11"]

@@ -11,6 +11,7 @@ publish.workspace = true
 n3dsr-server = { path = "../server", default-features = false }
 n3dsr-protocol = { path = "../protocol", default-features = false }
 n3dsr-assets = { path = "../assets", default-features = false }
+n3dsr-pose = { path = "../pose", default-features = false }
 n3dsr-core = { path = "../core", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -24,4 +25,4 @@ citro3d-sys = { git = "https://github.com/rust3ds/citro3d-rs.git" }
 
 [features]
 default = ["mc1_21_11"]
-mc1_21_11 = ["n3dsr-server/mc1_21_11", "n3dsr-protocol/mc1_21_11", "n3dsr-assets/mc1_21_11", "n3dsr-core/mc1_21_11"]
+mc1_21_11 = ["n3dsr-server/mc1_21_11", "n3dsr-protocol/mc1_21_11", "n3dsr-assets/mc1_21_11", "n3dsr-pose/mc1_21_11", "n3dsr-core/mc1_21_11"]

@@ -1,0 +1,48 @@
+//! Entity models posed as Java poses them (DESIGN.md §3.8): each part's pose starts at its baked
+//! rest pose, keyframe animations add to it (`keyframe`), and each model's own code moves it
+//! (procedural animation, reimplemented here per model family). Nothing here draws or knows the
+//! 3DS: the client draws the poses, and the PC tests them against the game's own, bit for bit.
+
+use n3dsr_assets::entitymodel::Layer;
+
+pub mod keyframe;
+
+/// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PartPose {
+    pub position: [f32; 3],
+    pub rotation: [f32; 3],
+    pub scale: [f32; 3],
+}
+
+/// Every part's baked pose, in the layer's `parts` order.
+pub fn rest(layer: &Layer) -> Vec<PartPose> {
+    layer
+        .parts
+        .iter()
+        .map(|p| PartPose {
+            position: p.position,
+            rotation: p.rotation,
+            scale: p.scale,
+        })
+        .collect()
+}
+
+/// A part by name as `ModelPart.createPartLookup` finds it: `root` the root; otherwise the first
+/// match taking each part's children in order, all of them before any grandchildren.
+pub fn find(layer: &Layer, name: &str) -> Option<usize> {
+    if name == "root" {
+        return Some(0);
+    }
+    fn search(layer: &Layer, part: usize, name: &str) -> Option<usize> {
+        let children: Vec<usize> = (0..layer.parts.len())
+            .filter(|&c| layer.parts[c].parent == Some(part as u16))
+            .collect();
+        children
+            .iter()
+            .copied()
+            .find(|&c| layer.parts[c].path.rsplit('/').next() == Some(name))
+            .or_else(|| children.iter().find_map(|&c| search(layer, c, name)))
+    }
+    search(layer, 0, name)
+}

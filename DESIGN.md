@@ -250,6 +250,7 @@ constructor before), so it's taken by running that code, never written into ours
 | Crate | Runs on | Holds |
 | --- | --- | --- |
 | `n3dsr-build` | PC | §3.2–3.4 |
+| `n3dsr-pose` | 3DS and PC | entity models posed as Java poses them: keyframe and procedural animation (§3.8). Draws nothing: the client draws the poses, the PC tests them. |
 | `n3dsr-core` | 3DS and PC | the game: registries, blocks, chunks, the world, entities, ticking, world generation, saves. No 3DS code: it builds and tests on a PC (§11). |
 | `n3dsr-protocol` | 3DS and PC | Java's packets, as types and codecs |
 | `n3dsr-server` | 3DS and PC | the integrated server: `core` driven at 20 ticks a second, speaking `protocol` |

@@ -6,6 +6,7 @@
 use std::fs;
 
 use n3dsr_assets::entitymodel::EntityModels;
+use n3dsr_pose::{keyframe, rest};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -37,8 +38,9 @@ fn plays_as_the_game_does() {
         };
         let animation = models.animations.iter().find(|a| a.label == label).unwrap();
         let layer = &models.layers[animation.layer as usize];
-        let mut ours = layer.rest_poses();
-        animation.apply(
+        let mut ours = rest(layer);
+        keyframe::apply(
+            animation,
             layer,
             millis.parse().unwrap(),
             f32::from_bits(bits(scale)),

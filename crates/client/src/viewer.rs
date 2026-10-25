@@ -3,12 +3,13 @@
 
 use std::collections::HashMap;
 
-use n3dsr_assets::entitymodel::{EntityModels, PartPose};
+use n3dsr_assets::entitymodel::EntityModels;
 use n3dsr_assets::model::{Condition, Direction};
 use n3dsr_assets::modeldata::{
     BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
 };
 use n3dsr_core::random::{JavaRandom, position_seed};
+use n3dsr_pose::{PartPose, keyframe};
 
 use crate::data::{self, Atlas, TextureSize};
 
@@ -588,11 +589,11 @@ pub fn build_entity(
         let _ = a;
 
         // The parts' poses: as baked, plus the animation playing on this layer, if any.
-        let mut rest = layer.rest_poses();
+        let mut rest = n3dsr_pose::rest(layer);
         if let Some((animation, millis)) = playing {
             let animation = &models.animations[animation];
             if animation.layer == draw.layer {
-                animation.apply(layer, millis, 1.0, &mut rest);
+                keyframe::apply(animation, layer, millis, 1.0, &mut rest);
             }
         }
         // The drawn part and everything under it, each posed by its ancestors' poses.

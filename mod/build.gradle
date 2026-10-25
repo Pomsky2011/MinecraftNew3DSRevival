@@ -109,7 +109,7 @@ tasks.register('modelSelectVectors', JavaExec) {
 
 tasks.register('animationVectors', JavaExec) {
 	group = 'verification'
-	description = "Writes the game's keyframe animations played on its models for crates/assets/tests/animation_vanilla.rs."
+	description = "Writes the game's keyframe animations played on its models for crates/pose/tests/animation_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
 	mainClass = 'io.github.pomsky2011.n3dsr.vectors.AnimationVectors'
 	def out = file("../assets/${project.minecraft_version}/vectors/animations")

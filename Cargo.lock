@@ -623,6 +623,7 @@ dependencies = [
  "ctru-sys",
  "n3dsr-assets",
  "n3dsr-core",
+ "n3dsr-pose",
  "n3dsr-protocol",
  "n3dsr-server",
  "serde",
@@ -632,6 +633,13 @@ dependencies = [
 [[package]]
 name = "n3dsr-core"
 version = "0.0.0"
+
+[[package]]
+name = "n3dsr-pose"
+version = "0.0.0"
+dependencies = [
+ "n3dsr-assets",
+]
 
 [[package]]
 name = "n3dsr-protocol"
