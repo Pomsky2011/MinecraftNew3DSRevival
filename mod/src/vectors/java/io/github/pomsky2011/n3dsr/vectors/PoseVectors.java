@@ -1,5 +1,6 @@
 package io.github.pomsky2011.n3dsr.vectors;
 
+import io.github.pomsky2011.n3dsr.EntityAnimations;
 import io.github.pomsky2011.n3dsr.EntityGeometry;
 import io.github.pomsky2011.n3dsr.EntityRenders;
 import java.io.PrintWriter;
@@ -30,6 +31,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.KineticWeapon;
 import net.minecraft.core.Rotations;
+import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import java.util.IdentityHashMap;
@@ -76,6 +78,11 @@ public final class PoseVectors {
 				geometry.println("layer " + layer.getKey());
 				EntityGeometry.write(geometry, "", layer.getValue().bakeRoot());
 			}
+			// The keyframe animations the models play, as the helper writes them.
+			try (PrintWriter animations = new PrintWriter(Files.newBufferedWriter(out.resolve("animations.txt")))) {
+				List<String> notes = new ArrayList<>();
+				EntityAnimations.write(animations, EntityAnimations.layers(built, notes), notes);
+			}
 			// Each model once, with the first renderer found using it (whose state it's given).
 			Set<String> seen = new LinkedHashSet<>();
 			for (EntityRenderer<?, ?> renderer : built.renderers().values()) {
@@ -119,6 +126,14 @@ public final class PoseVectors {
 				for (Field field : fields) {
 					if (field.getType() == AnimationState.class) {
 						animations.add(field);
+					} else if (field.getType() == ItemStackRenderState.class) {
+						// A hand's item as drawn: models only ask whether there is one.
+						ItemStackRenderState item = (ItemStackRenderState) field.get(state);
+						boolean held = random.nextBoolean();
+						if (held) {
+							item.newLayer();
+						}
+						sets.add("set " + name(field, fields) + " " + (held ? "held" : "empty"));
 					} else if (field.getType() == Rotations.class) {
 						// An armor stand's limb: three angles in degrees.
 						Rotations value = new Rotations(random.nextFloat() * 360.0F - 180.0F, random.nextFloat() * 360.0F - 180.0F,
@@ -135,7 +150,7 @@ public final class PoseVectors {
 						ItemStack stack = held.get(random.nextInt(held.size()));
 						field.set(state, stack);
 						KineticWeapon kinetic = stack.get(DataComponents.KINETIC_WEAPON);
-						sets.add("set " + name(field, fields) + " " + (kinetic == null ? "-" : kinetic.delayTicks() + " "
+						sets.add("set " + name(field, fields) + " " + (stack.isEmpty() ? "empty" : kinetic == null ? "-" : kinetic.delayTicks() + " "
 							+ ticks(kinetic.dismountConditions()) + " " + ticks(kinetic.knockbackConditions()) + " "
 							+ ticks(kinetic.damageConditions()) + " " + EntityGeometry.bits(kinetic.forwardMovement())));
 					} else if (field.getType().isEnum()) {
@@ -224,7 +239,7 @@ public final class PoseVectors {
 				}
 				boolean value = type == float.class || type == double.class || type == int.class || type == boolean.class || type.isEnum()
 					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class;
-				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class) {
+				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class || type == ItemStackRenderState.class) {
 					fields.add(field);
 				}
 			}

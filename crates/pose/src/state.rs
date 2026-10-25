@@ -348,6 +348,112 @@ impl Default for Avatar {
     }
 }
 
+// The keyframed families': each animation state as the tick it started on, `None` while it's
+// stopped (`AnimationState`).
+
+/// `WardenRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Warden {
+    /// How hard the tendrils quiver, 0 to 1 (as it hears something).
+    pub tendril_animation: f32,
+    pub attack: Option<i32>,
+    pub sonic_boom: Option<i32>,
+    pub digging: Option<i32>,
+    pub emerge: Option<i32>,
+    pub roar: Option<i32>,
+    pub sniff: Option<i32>,
+}
+
+/// `CamelRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Camel {
+    pub is_ridden: bool,
+    /// Ticks left recovering from a dash (its head raised).
+    pub jump_cooldown: f32,
+    pub sit: Option<i32>,
+    pub sit_pose: Option<i32>,
+    pub sit_up: Option<i32>,
+    pub idle: Option<i32>,
+    pub dash: Option<i32>,
+}
+
+/// `SnifferRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Sniffer {
+    pub is_searching: bool,
+    pub digging: Option<i32>,
+    pub sniffing: Option<i32>,
+    pub rising: Option<i32>,
+    pub feeling_happy: Option<i32>,
+    pub scenting: Option<i32>,
+}
+
+/// `FrogRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Frog {
+    pub is_swimming: bool,
+    pub jump: Option<i32>,
+    pub croak: Option<i32>,
+    pub tongue: Option<i32>,
+    pub swim_idle: Option<i32>,
+}
+
+/// `ArmadilloRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Armadillo {
+    pub is_hiding_in_shell: bool,
+    pub roll_out: Option<i32>,
+    pub roll_up: Option<i32>,
+    pub peek: Option<i32>,
+}
+
+/// `BreezeRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Breeze {
+    pub idle: Option<i32>,
+    pub shoot: Option<i32>,
+    pub slide: Option<i32>,
+    pub slide_back: Option<i32>,
+    pub inhale: Option<i32>,
+    pub long_jump: Option<i32>,
+}
+
+/// `CreakingRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Creaking {
+    /// Unwatched, so free to move.
+    pub can_move: bool,
+    pub attack: Option<i32>,
+    pub invulnerability: Option<i32>,
+    pub death: Option<i32>,
+}
+
+/// `BatRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Bat {
+    pub is_resting: bool,
+    pub fly: Option<i32>,
+    pub rest: Option<i32>,
+}
+
+/// `CopperGolemRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CopperGolem {
+    /// Carrying something in either hand.
+    pub holding: bool,
+    pub idle: Option<i32>,
+    pub get_item: Option<i32>,
+    pub get_no_item: Option<i32>,
+    pub drop_item: Option<i32>,
+    pub drop_no_item: Option<i32>,
+}
+
+/// `NautilusRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Nautilus {
+    pub has_body_armor: bool,
+}
+
 /// One entity's render state: what every living entity has, what humanoids have, and its own
 /// kind's.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -372,6 +478,16 @@ pub enum Kind {
     Piglin(Piglin),
     ArmorStand(ArmorStand),
     Avatar(Avatar),
+    Warden(Warden),
+    Camel(Camel),
+    Sniffer(Sniffer),
+    Frog(Frog),
+    Armadillo(Armadillo),
+    Breeze(Breeze),
+    Creaking(Creaking),
+    Bat(Bat),
+    CopperGolem(CopperGolem),
+    Nautilus(Nautilus),
 }
 
 /// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
@@ -401,4 +517,14 @@ kind_of! {
     piglin: Piglin => Piglin,
     armor_stand: ArmorStand => ArmorStand,
     avatar: Avatar => Avatar,
+    warden: Warden => Warden,
+    camel: Camel => Camel,
+    sniffer: Sniffer => Sniffer,
+    frog: Frog => Frog,
+    armadillo: Armadillo => Armadillo,
+    breeze: Breeze => Breeze,
+    creaking: Creaking => Creaking,
+    bat: Bat => Bat,
+    copper_golem: CopperGolem => CopperGolem,
+    nautilus: Nautilus => Nautilus,
 }

@@ -37,6 +37,55 @@ pub fn apply(
     }
 }
 
+/// As a model plays one from its entity's `AnimationState` (`apply(state, ageInTicks, speed)`):
+/// if it's started (`start`, the tick it started on), `(ageInTicks − start) × 50` ms in, sped up
+/// by `speed`, at full strength.
+pub fn play(
+    animation: &Animation,
+    layer: &Layer,
+    start: Option<i32>,
+    age_in_ticks: f32,
+    speed: f32,
+    poses: &mut [PartPose],
+) {
+    if let Some(start) = start {
+        let millis = ((age_in_ticks - start as f32) * 50.0) as i64;
+        apply(
+            animation,
+            layer,
+            ((millis as f32) * speed) as i64,
+            1.0,
+            poses,
+        );
+    }
+}
+
+/// As a model plays one along its walk (`applyWalk`): `walked × 50 × rate` ms in, as strong as
+/// `speed × strength` up to full.
+pub fn walk(
+    animation: &Animation,
+    layer: &Layer,
+    walked: f32,
+    speed: f32,
+    rate: f32,
+    strength: f32,
+    poses: &mut [PartPose],
+) {
+    let millis = (walked * 50.0 * rate) as i64;
+    apply(
+        animation,
+        layer,
+        millis,
+        n3dsr_core::mth::java_min(speed * strength, 1.0),
+        poses,
+    );
+}
+
+/// Its first frame, held (`applyStatic`).
+pub fn hold(animation: &Animation, layer: &Layer, poses: &mut [PartPose]) {
+    apply(animation, layer, 0, 1.0, poses);
+}
+
 /// The channel's value `seconds` in, times `scale` (`KeyframeAnimation.Entry.apply`).
 pub fn sample(channel: &Channel, seconds: f32, scale: f32) -> [f32; 3] {
     let frames = &channel.keyframes;

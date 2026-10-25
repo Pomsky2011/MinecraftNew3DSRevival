@@ -2,8 +2,9 @@
 //! `<class>.<field>` where a subclass's field hides one of the same name.
 
 use n3dsr_pose::state::{
-    Arm, ArmPose, ArmorStand, Avatar, Enderman, Goat, Hand, Kind, Kinetic, Panda, Piglin,
-    PiglinArmPose, PolarBear, Sheep, Skeleton, State, Swing, Turtle, Zombie,
+    Arm, ArmPose, Armadillo, ArmorStand, Avatar, Bat, Breeze, Camel, CopperGolem, Creaking,
+    Enderman, Frog, Goat, Hand, Kind, Kinetic, Nautilus, Panda, Piglin, PiglinArmPose, PolarBear,
+    Sheep, Skeleton, Sniffer, State, Swing, Turtle, Warden, Zombie,
 };
 
 pub fn flag(value: &str) -> bool {
@@ -17,6 +18,11 @@ pub fn bits(value: &str) -> f32 {
 fn three(value: &str) -> [f32; 3] {
     let v: Vec<f32> = value.split(' ').map(bits).collect();
     [v[0], v[1], v[2]]
+}
+
+/// An animation state: the tick it started, or `stopped`.
+fn started(value: &str) -> Option<i32> {
+    (value != "stopped").then(|| value.parse().unwrap())
 }
 
 fn arm(value: &str) -> Arm {
@@ -46,7 +52,7 @@ fn arm_pose(value: &str) -> ArmPose {
 
 /// `-`, or a spear's `<delay> <dismount|-> <knockback|-> <damage|-> <forward bits>`.
 fn kinetic(value: &str) -> Option<Kinetic> {
-    if value == "-" {
+    if value == "-" || value == "empty" {
         return None;
     }
     let f: Vec<&str> = value.split(' ').collect();
@@ -69,6 +75,13 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         (Zombie::default(), Skeleton::default(), Enderman::default());
     let (mut piglin, mut stand, mut avatar) =
         (Piglin::default(), ArmorStand::default(), Avatar::default());
+    let (mut warden, mut camel, mut sniffer) =
+        (Warden::default(), Camel::default(), Sniffer::default());
+    let (mut frog, mut armadillo, mut breeze) =
+        (Frog::default(), Armadillo::default(), Breeze::default());
+    let (mut creaking, mut bat, mut golem) =
+        (Creaking::default(), Bat::default(), CopperGolem::default());
+    let mut nautilus = Nautilus::default();
     for &(field, value) in sets {
         // The armor stand's own fields keep their class; the rest are the same field wherever.
         let name = match field.split_once('.') {
@@ -177,6 +190,62 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "capeFlap" => avatar.cape_flap = bits(value),
             "capeLean" => avatar.cape_lean = bits(value),
             "capeLean2" => avatar.cape_lean2 = bits(value),
+            "tendrilAnimation" => warden.tendril_animation = bits(value),
+            "isRidden" => camel.is_ridden = flag(value),
+            "jumpCooldown" => camel.jump_cooldown = bits(value),
+            "sitAnimationState" => camel.sit = started(value),
+            "sitPoseAnimationState" => camel.sit_pose = started(value),
+            "sitUpAnimationState" => camel.sit_up = started(value),
+            "dashAnimationState" => camel.dash = started(value),
+            "isSearching" => sniffer.is_searching = flag(value),
+            "sniffingAnimationState" => sniffer.sniffing = started(value),
+            "risingAnimationState" => sniffer.rising = started(value),
+            "feelingHappyAnimationState" => sniffer.feeling_happy = started(value),
+            "scentingAnimationState" => sniffer.scenting = started(value),
+            "isSwimming" => frog.is_swimming = flag(value),
+            "jumpAnimationState" => frog.jump = started(value),
+            "croakAnimationState" => frog.croak = started(value),
+            "tongueAnimationState" => frog.tongue = started(value),
+            "swimIdleAnimationState" => frog.swim_idle = started(value),
+            "isHidingInShell" => armadillo.is_hiding_in_shell = flag(value),
+            "rollOutAnimationState" => armadillo.roll_out = started(value),
+            "rollUpAnimationState" => armadillo.roll_up = started(value),
+            "peekAnimationState" => armadillo.peek = started(value),
+            "idle" => breeze.idle = started(value),
+            "shoot" => breeze.shoot = started(value),
+            "slide" => breeze.slide = started(value),
+            "slideBack" => breeze.slide_back = started(value),
+            "inhale" => breeze.inhale = started(value),
+            "longJump" => breeze.long_jump = started(value),
+            "canMove" => creaking.can_move = flag(value),
+            "invulnerabilityAnimationState" => creaking.invulnerability = started(value),
+            "deathAnimationState" => creaking.death = started(value),
+            "isResting" => bat.is_resting = flag(value),
+            "flyAnimationState" => bat.fly = started(value),
+            "restAnimationState" => bat.rest = started(value),
+            "rightHandItemState" | "leftHandItemState" => golem.holding |= value == "held",
+            "interactionGetItem" => golem.get_item = started(value),
+            "interactionGetNoItem" => golem.get_no_item = started(value),
+            "interactionDropItem" => golem.drop_item = started(value),
+            "interactionDropNoItem" => golem.drop_no_item = started(value),
+            "bodyArmorItem" => nautilus.has_body_armor = value != "empty",
+            // Shared names, each kind its own.
+            "attackAnimationState" => {
+                warden.attack = started(value);
+                creaking.attack = started(value);
+            }
+            "diggingAnimationState" => {
+                warden.digging = started(value);
+                sniffer.digging = started(value);
+            }
+            "idleAnimationState" => {
+                camel.idle = started(value);
+                golem.idle = started(value);
+            }
+            "sonicBoomAnimationState" => warden.sonic_boom = started(value),
+            "emergeAnimationState" => warden.emerge = started(value),
+            "roarAnimationState" => warden.roar = started(value),
+            "sniffAnimationState" => warden.sniff = started(value),
             // Not read by any family done yet; a family that reads one fails until it's here.
             _ => {}
         }
@@ -199,6 +268,16 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         "PiglinRenderState" => Kind::Piglin(piglin),
         "ArmorStandRenderState" => Kind::ArmorStand(stand),
         "AvatarRenderState" => Kind::Avatar(avatar),
+        "WardenRenderState" => Kind::Warden(warden),
+        "CamelRenderState" => Kind::Camel(camel),
+        "SnifferRenderState" => Kind::Sniffer(sniffer),
+        "FrogRenderState" => Kind::Frog(frog),
+        "ArmadilloRenderState" => Kind::Armadillo(armadillo),
+        "BreezeRenderState" => Kind::Breeze(breeze),
+        "CreakingRenderState" => Kind::Creaking(creaking),
+        "BatRenderState" => Kind::Bat(bat),
+        "CopperGolemRenderState" => Kind::CopperGolem(golem),
+        "NautilusRenderState" => Kind::Nautilus(nautilus),
         _ => Kind::Plain,
     };
     state

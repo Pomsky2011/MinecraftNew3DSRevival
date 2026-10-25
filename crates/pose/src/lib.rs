@@ -10,14 +10,16 @@ pub mod keyframe;
 pub mod model;
 pub mod state;
 
-/// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale; and
-/// whether it's shown (with the parts under it), which some models switch.
+/// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale; whether
+/// it's shown (with the parts under it), and whether its own cubes are skipped while the parts
+/// under it are still drawn (an armadillo's body, when it's rolled into its shell).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PartPose {
     pub position: [f32; 3],
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
     pub visible: bool,
+    pub skip_draw: bool,
 }
 
 /// Every part's baked pose, in the layer's `parts` order.
@@ -30,6 +32,7 @@ pub fn rest(layer: &Layer) -> Vec<PartPose> {
             rotation: p.rotation,
             scale: p.scale,
             visible: p.visible,
+            skip_draw: false,
         })
         .collect()
 }

@@ -54,9 +54,11 @@ fn plays_as_the_game_does() {
         plays += 1;
         for (part, pose) in ours.iter().enumerate() {
             let line = lines.next().unwrap().strip_prefix("pose ").unwrap();
-            let (floats, shown) = line.rsplit_once(' ').unwrap();
-            let mut theirs: Vec<u32> = floats.split(' ').map(bits).collect();
-            theirs.push((shown == "true") as u32);
+            let mut fields: Vec<&str> = line.split(' ').collect();
+            let skipped = fields.pop().unwrap() == "true";
+            let shown = fields.pop().unwrap() == "true";
+            let mut theirs: Vec<u32> = fields.into_iter().map(bits).collect();
+            theirs.extend([shown as u32, skipped as u32]);
             let mut mine: Vec<u32> = pose
                 .position
                 .iter()
@@ -64,7 +66,7 @@ fn plays_as_the_game_does() {
                 .chain(&pose.scale)
                 .map(|f| f.to_bits())
                 .collect();
-            mine.push(pose.visible as u32);
+            mine.extend([pose.visible as u32, pose.skip_draw as u32]);
             if mine != theirs {
                 failures.push(format!(
                     "{label} on {} at {millis} ms ×{}: part {} differs",

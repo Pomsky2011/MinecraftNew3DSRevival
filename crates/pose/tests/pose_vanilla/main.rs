@@ -44,6 +44,20 @@ const DONE: &[&str] = &[
     "PlayerModel",
     "PlayerCapeModel",
     "PlayerEarsModel",
+    "WardenModel",
+    "CamelModel",
+    "CamelSaddleModel",
+    "SnifferModel",
+    "FrogModel",
+    "ArmadilloModel",
+    "BreezeModel",
+    "CreakingModel",
+    "BatModel",
+    "CopperGolemModel",
+    "NautilusModel",
+    "NautilusArmorModel",
+    "NautilusSaddleModel",
+    "ZombieNautilusCoralModel",
 ];
 
 /// Where a sample hits a Java bug we fix (PARITY.md): the part and the pose field (0–2 position,
@@ -63,9 +77,12 @@ fn poses_as_the_game_does() {
         eprintln!("no vectors at {VECTORS}: run `./gradlew poseVectors` in mod/ to compare");
         return;
     };
-    let models =
+    let mut models =
         EntityModels::parse(&fs::read_to_string(format!("{VECTORS}/geometry.txt")).unwrap())
             .unwrap();
+    models
+        .add_animations(&fs::read_to_string(format!("{VECTORS}/animations.txt")).unwrap())
+        .unwrap();
 
     let (mut samples, mut failures) = (0, Vec::new());
     let mut unbound: BTreeMap<String, usize> = BTreeMap::new();
@@ -110,12 +127,14 @@ fn poses_as_the_game_does() {
             let theirs: Vec<Vec<u32>> = (0..count)
                 .map(|_| {
                     let pose = lines.next().unwrap().strip_prefix("pose ").unwrap();
-                    let (floats, shown) = pose.rsplit_once(' ').unwrap();
-                    let mut theirs: Vec<u32> = floats
-                        .split(' ')
+                    let mut fields: Vec<&str> = pose.split(' ').collect();
+                    let skipped = flag(fields.pop().unwrap());
+                    let shown = flag(fields.pop().unwrap());
+                    let mut theirs: Vec<u32> = fields
+                        .into_iter()
                         .map(|f| u32::from_str_radix(f, 16).unwrap())
                         .collect();
-                    theirs.push(flag(shown) as u32);
+                    theirs.extend([shown as u32, skipped as u32]);
                     theirs
                 })
                 .collect();
@@ -132,7 +151,7 @@ fn poses_as_the_game_does() {
                     .chain(&pose.scale)
                     .map(|f| f.to_bits())
                     .collect();
-                mine.push(pose.visible as u32);
+                mine.extend([pose.visible as u32, pose.skip_draw as u32]);
                 if let Some((path, field)) = fixed
                     && layer.parts[start + k].path == path
                 {

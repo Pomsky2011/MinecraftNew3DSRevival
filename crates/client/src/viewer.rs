@@ -625,6 +625,10 @@ pub fn build_entity(
             }
             let pose = parent.mul(&part_pose(&rest[i]));
             poses[i] = Some(pose);
+            // Its own cubes skipped, the parts under it still drawn (an armadillo in its shell).
+            if rest[i].skip_draw {
+                continue;
+            }
             let batch = match batches.last_mut() {
                 Some(last) if last.sheet == sheet && last.page == page => last,
                 _ => {

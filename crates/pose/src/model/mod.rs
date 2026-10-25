@@ -10,10 +10,14 @@ use crate::{PartPose, rest};
 
 mod humanoid;
 mod humanoids;
+mod keyframed;
 mod quadruped;
 
 pub use humanoid::Humanoid;
 pub use humanoids::{ArmorStand, Bogged, Cape, Piglin, Player};
+pub use keyframed::{
+    Armadillo, Bat, Breeze, Camel, CopperGolem, Creaking, Frog, Nautilus, Sniffer, Warden,
+};
 pub use quadruped::{Goat, Quadruped, Turtle};
 
 /// A layer's procedural animation: which layer, its family, and the parts it moves.
@@ -46,6 +50,16 @@ enum Family {
     ArmorStand(ArmorStand),
     Player(Player),
     Cape(Cape),
+    Warden(Warden),
+    Camel(Camel),
+    Sniffer(Sniffer),
+    Frog(Frog),
+    Armadillo(Armadillo),
+    Breeze(Breeze),
+    Creaking(Creaking),
+    Bat(Bat),
+    CopperGolem(CopperGolem),
+    Nautilus(Nautilus),
 }
 
 /// The entity a layer is for, without the variants that share its model: `zombie_villager` for
@@ -101,6 +115,22 @@ impl Model {
             ("player", _) if armor || matches!(part, "main" | "ears") => {
                 Family::Player(Player::find(l)?)
             }
+            ("warden", _) => Family::Warden(Warden::find(models, layer)?),
+            ("camel" | "camel_husk", "main") => Family::Camel(Camel::find(models, layer, false)?),
+            ("camel" | "camel_husk", "saddle") => Family::Camel(Camel::find(models, layer, true)?),
+            ("sniffer", "main") => Family::Sniffer(Sniffer::find(models, layer)?),
+            ("frog", "main") => Family::Frog(Frog::find(models, layer)?),
+            ("armadillo", "main") => Family::Armadillo(Armadillo::find(models, layer)?),
+            ("breeze", _) => Family::Breeze(Breeze::find(models, layer)?),
+            ("creaking", _) => Family::Creaking(Creaking::find(models, layer)?),
+            ("bat", "main") => Family::Bat(Bat::find(models, layer)?),
+            ("copper_golem", "main") => Family::CopperGolem(CopperGolem::find(models, layer)?),
+            ("nautilus" | "zombie_nautilus" | "nautilus_armor", _) => {
+                Family::Nautilus(Nautilus::find(models, layer, false)?)
+            }
+            ("zombie_nautilus_coral", "main") => {
+                Family::Nautilus(Nautilus::find(models, layer, true)?)
+            }
             _ => return None,
         };
         Some(Model { layer, family })
@@ -131,6 +161,16 @@ impl Model {
             Family::ArmorStand(a) => a.setup(state, &mut p),
             Family::Player(pl) => pl.setup(state, &mut p),
             Family::Cape(c) => c.setup(state, &mut p),
+            Family::Warden(f) => f.setup(models, state, &mut p),
+            Family::Camel(f) => f.setup(models, state, &mut p),
+            Family::Sniffer(f) => f.setup(models, state, &mut p),
+            Family::Frog(f) => f.setup(models, state, &mut p),
+            Family::Armadillo(f) => f.setup(models, state, &mut p),
+            Family::Breeze(f) => f.setup(models, state, &mut p),
+            Family::Creaking(f) => f.setup(models, state, &mut p),
+            Family::Bat(f) => f.setup(models, state, &mut p),
+            Family::CopperGolem(f) => f.setup(models, state, &mut p),
+            Family::Nautilus(f) => f.setup(models, state, &mut p),
         }
         p
     }

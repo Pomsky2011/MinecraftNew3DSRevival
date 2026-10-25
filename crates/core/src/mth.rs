@@ -96,6 +96,11 @@ pub fn real_sin(x: f64) -> f64 {
     libm::sin(x)
 }
 
+/// Java's `Math.cos` (the real one, not `Mth`'s table), the same on every platform.
+pub fn real_cos(x: f64) -> f64 {
+    libm::cos(x)
+}
+
 /// Java's `Math.atan2`, the same on every platform.
 pub fn real_atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)
