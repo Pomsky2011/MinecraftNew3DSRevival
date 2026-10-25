@@ -2,10 +2,11 @@
 //! `<class>.<field>` where a subclass's field hides one of the same name.
 
 use n3dsr_pose::state::{
-    Arm, ArmPose, Armadillo, ArmorStand, Arrow, Avatar, Bat, Boat, Breeze, Camel, Chicken,
-    CopperGolem, Creaking, Dolphin, EndCrystal, Enderman, Equine, Feline, Frog, Goat, Hand, Hoglin,
-    Kind, Kinetic, Llama, Nautilus, Panda, Phantom, Piglin, PiglinArmPose, PolarBear, Rabbit,
-    Sheep, Skeleton, Slime, Sniffer, Squid, State, Swing, Turtle, Warden, Wolf, Zombie,
+    Allay, Arm, ArmPose, Armadillo, ArmorStand, Arrow, Avatar, Axolotl, Bat, Bee, Boat, Breeze,
+    Camel, Chicken, CopperGolem, Creaking, Dolphin, EndCrystal, Enderman, Equine, EvokerFangs,
+    Feline, Frog, Goat, Guardian, Hand, HappyGhast, Hoglin, Kind, Kinetic, Llama, Nautilus, Panda,
+    Phantom, Piglin, PiglinArmPose, PolarBear, Rabbit, Sheep, Skeleton, Slime, Sniffer, Squid,
+    State, Swing, Turtle, Warden, Wolf, Zombie,
 };
 
 pub fn flag(value: &str) -> bool {
@@ -24,6 +25,18 @@ fn three(value: &str) -> [f32; 3] {
 /// An animation state: the tick it started, or `stopped`.
 fn started(value: &str) -> Option<i32> {
     (value != "stopped").then(|| value.parse().unwrap())
+}
+
+/// `null`, or a `Vec3`'s three doubles as raw bits.
+fn double3(value: &str) -> Option<[f64; 3]> {
+    if value == "null" {
+        return None;
+    }
+    let v: Vec<f64> = value
+        .split(' ')
+        .map(|f| f64::from_bits(u64::from_str_radix(f, 16).unwrap()))
+        .collect();
+    Some([v[0], v[1], v[2]])
 }
 
 fn arm(value: &str) -> Arm {
@@ -90,6 +103,12 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
     let (mut boat, mut arrow, mut slime) = (Boat::default(), Arrow::default(), Slime::default());
     let (mut squid, mut crystal, mut phantom) =
         (Squid::default(), EndCrystal::default(), Phantom::default());
+    let (mut allay, mut axolotl, mut bee) = (Allay::default(), Axolotl::default(), Bee::default());
+    let (mut fangs, mut guardian, mut ghast) = (
+        EvokerFangs::default(),
+        Guardian::default(),
+        HappyGhast::default(),
+    );
     for &(field, value) in sets {
         // The armor stand's own fields keep their class; the rest are the same field wherever.
         let name = match field.split_once('.') {
@@ -156,7 +175,6 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isScared" => panda.is_scared = flag(value),
             "sitAmount" => panda.sit_amount = bits(value),
             "lieOnBackAmount" => panda.lie_on_back_amount = bits(value),
-            "rollAmount" => panda.roll_amount = bits(value),
             "hasLeftHorn" => goat.has_left_horn = flag(value),
             "hasRightHorn" => goat.has_right_horn = flag(value),
             "rammingXHeadRot" => goat.ramming_x_head_rot = bits(value),
@@ -164,6 +182,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isAggressive" => {
                 zombie.is_aggressive = flag(value);
                 skeleton.is_aggressive = flag(value);
+            }
+            "isAngry" => {
+                wolf.is_angry = flag(value);
+                bee.is_angry = flag(value);
             }
             "isHoldingBow" => skeleton.is_holding_bow = flag(value),
             "isSheared" => skeleton.is_sheared = flag(value),
@@ -206,6 +228,7 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isRidden" => {
                 camel.is_ridden = flag(value);
                 equine.is_ridden = flag(value);
+                ghast.is_ridden = flag(value);
             }
             "jumpCooldown" => camel.jump_cooldown = bits(value),
             "sitAnimationState" => camel.sit = started(value),
@@ -280,7 +303,6 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "flap" => chicken.flap = bits(value),
             "flapSpeed" => chicken.flap_speed = bits(value),
             "jumpCompletion" => rabbit.jump_completion = bits(value),
-            "isAngry" => wolf.is_angry = flag(value),
             "tailAngle" => wolf.tail_angle = bits(value),
             "headRollAngle" => wolf.head_roll_angle = bits(value),
             "shakeAnim" => wolf.shake_anim = bits(value),
@@ -295,6 +317,30 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "tentacleAngle" => squid.tentacle_angle = bits(value),
             "showsBottom" => crystal.shows_bottom = flag(value),
             "flapTime" => phantom.flap_time = bits(value),
+            "elytraRotX" => h.elytra_rot_x = bits(value),
+            "elytraRotY" => h.elytra_rot_y = bits(value),
+            "elytraRotZ" => h.elytra_rot_z = bits(value),
+            "isDancing" => allay.is_dancing = flag(value),
+            "isSpinning" => allay.is_spinning = flag(value),
+            "spinningProgress" => allay.spinning_progress = bits(value),
+            "holdingAnimationProgress" => allay.holding_animation_progress = bits(value),
+            "playingDeadFactor" => axolotl.playing_dead_factor = bits(value),
+            "movingFactor" => axolotl.moving_factor = bits(value),
+            "inWaterFactor" => axolotl.in_water_factor = bits(value),
+            "onGroundFactor" => axolotl.on_ground_factor = bits(value),
+            "rollAmount" => {
+                bee.roll_amount = bits(value);
+                panda.roll_amount = bits(value);
+            }
+            "hasStinger" => bee.has_stinger = flag(value),
+            "isOnGround" => bee.is_on_ground = flag(value),
+            "biteProgress" => fangs.bite_progress = bits(value),
+            "spikesAnimation" => guardian.spikes_animation = bits(value),
+            "tailAnimation" => guardian.tail_animation = bits(value),
+            "eyePosition" => guardian.eye_position = double3(value).unwrap(),
+            "lookDirection" => guardian.look_direction = double3(value),
+            "lookAtPosition" => guardian.look_at_position = double3(value),
+            "bodyItem" => ghast.has_body_item = value != "empty",
             // Not read by any family done yet; a family that reads one fails until it's here.
             _ => {}
         }
@@ -341,6 +387,12 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         "SquidRenderState" => Kind::Squid(squid),
         "EndCrystalRenderState" => Kind::EndCrystal(crystal),
         "PhantomRenderState" => Kind::Phantom(phantom),
+        "AllayRenderState" => Kind::Allay(allay),
+        "AxolotlRenderState" => Kind::Axolotl(axolotl),
+        "BeeRenderState" => Kind::Bee(bee),
+        "EvokerFangsRenderState" => Kind::EvokerFangs(fangs),
+        "GuardianRenderState" => Kind::Guardian(guardian),
+        "HappyGhastRenderState" => Kind::HappyGhast(ghast),
         _ => Kind::Plain,
     };
     state

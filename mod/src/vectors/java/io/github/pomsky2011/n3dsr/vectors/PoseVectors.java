@@ -31,6 +31,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.KineticWeapon;
 import net.minecraft.core.Rotations;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -134,6 +135,16 @@ public final class PoseVectors {
 							item.newLayer();
 						}
 						sets.add("set " + name(field, fields) + " " + (held ? "held" : "empty"));
+					} else if (field.getType() == Vec3.class) {
+						// A position or direction (a guardian's eye and target), in doubles; or none,
+						// where the field starts out as none (so may be).
+						boolean nullable = field.get(state) == null;
+						Vec3 value = nullable && random.nextInt(4) == 0 ? null
+							: new Vec3(random.nextDouble() * 20.0 - 10.0, random.nextDouble() * 20.0 - 10.0, random.nextDouble() * 20.0 - 10.0);
+						field.set(state, value);
+						sets.add("set " + name(field, fields) + " " + (value == null ? "null"
+							: Long.toHexString(Double.doubleToRawLongBits(value.x)) + " " + Long.toHexString(Double.doubleToRawLongBits(value.y)) + " "
+								+ Long.toHexString(Double.doubleToRawLongBits(value.z))));
 					} else if (field.getType() == Rotations.class) {
 						// An armor stand's limb: three angles in degrees.
 						Rotations value = new Rotations(random.nextFloat() * 360.0F - 180.0F, random.nextFloat() * 360.0F - 180.0F,
@@ -238,7 +249,7 @@ public final class PoseVectors {
 					continue;
 				}
 				boolean value = type == float.class || type == double.class || type == int.class || type == boolean.class || type.isEnum()
-					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class;
+					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class || type == Vec3.class;
 				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class || type == ItemStackRenderState.class) {
 					fields.add(field);
 				}

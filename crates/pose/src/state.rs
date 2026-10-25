@@ -136,6 +136,10 @@ pub struct Humanoid {
     pub is_fall_flying: bool,
     pub is_passenger: bool,
     pub is_using_item: bool,
+    /// The wearer's elytra, as their flight sets them (radians).
+    pub elytra_rot_x: f32,
+    pub elytra_rot_y: f32,
+    pub elytra_rot_z: f32,
     /// The undead (zombies, skeletons, zombified piglins) use their main hand's item for either
     /// arm (`UndeadRenderState`).
     pub undead: bool,
@@ -161,6 +165,9 @@ impl Default for Humanoid {
             is_fall_flying: false,
             is_passenger: false,
             is_using_item: false,
+            elytra_rot_x: 0.0,
+            elytra_rot_y: 0.0,
+            elytra_rot_z: 0.0,
             undead: false,
         }
     }
@@ -606,6 +613,82 @@ pub struct Phantom {
     pub flap_time: f32,
 }
 
+/// `AllayRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Allay {
+    pub is_dancing: bool,
+    pub is_spinning: bool,
+    pub spinning_progress: f32,
+    /// How far its arms are out to hold something, 0 to 1.
+    pub holding_animation_progress: f32,
+}
+
+/// `AxolotlRenderState`: how much it's doing each thing, 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Axolotl {
+    pub playing_dead_factor: f32,
+    pub moving_factor: f32,
+    pub in_water_factor: f32,
+    pub on_ground_factor: f32,
+}
+
+impl Default for Axolotl {
+    fn default() -> Self {
+        Axolotl {
+            playing_dead_factor: 0.0,
+            moving_factor: 0.0,
+            in_water_factor: 1.0,
+            on_ground_factor: 0.0,
+        }
+    }
+}
+
+/// `BeeRenderState`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bee {
+    pub roll_amount: f32,
+    pub has_stinger: bool,
+    pub is_on_ground: bool,
+    pub is_angry: bool,
+}
+
+impl Default for Bee {
+    fn default() -> Self {
+        Bee {
+            roll_amount: 0.0,
+            has_stinger: true,
+            is_on_ground: false,
+            is_angry: false,
+        }
+    }
+}
+
+/// `EvokerFangsRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EvokerFangs {
+    /// How far through its bite, 0 to 1.
+    pub bite_progress: f32,
+}
+
+/// `GuardianRenderState`. Positions in doubles, in the world; the look direction and what it
+/// looks at are none until it has a target.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Guardian {
+    pub spikes_animation: f32,
+    pub tail_animation: f32,
+    pub eye_position: [f64; 3],
+    pub look_direction: Option<[f64; 3]>,
+    pub look_at_position: Option<[f64; 3]>,
+}
+
+/// `HappyGhastRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct HappyGhast {
+    /// Wearing a harness (body item).
+    pub has_body_item: bool,
+    pub is_ridden: bool,
+}
+
 /// One entity's render state: what every living entity has, what humanoids have, and its own
 /// kind's.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -654,6 +737,12 @@ pub enum Kind {
     Squid(Squid),
     EndCrystal(EndCrystal),
     Phantom(Phantom),
+    Allay(Allay),
+    Axolotl(Axolotl),
+    Bee(Bee),
+    EvokerFangs(EvokerFangs),
+    Guardian(Guardian),
+    HappyGhast(HappyGhast),
 }
 
 /// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
@@ -707,4 +796,10 @@ kind_of! {
     squid: Squid => Squid,
     end_crystal: EndCrystal => EndCrystal,
     phantom: Phantom => Phantom,
+    allay: Allay => Allay,
+    axolotl: Axolotl => Axolotl,
+    bee: Bee => Bee,
+    evoker_fangs: EvokerFangs => EvokerFangs,
+    guardian: Guardian => Guardian,
+    happy_ghast: HappyGhast => HappyGhast,
 }
