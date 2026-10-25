@@ -5,6 +5,7 @@
 //! gives an app (`probe`).
 
 mod data;
+mod net;
 mod probe;
 mod viewer;
 
@@ -38,6 +39,9 @@ const FRAMES_PER_TICK: u32 = 3;
 const WALK_SPEEDS: [f32; 4] = [0.0, 0.25, 0.5, 1.0];
 /// Degrees the C-stick turns an entity's head each frame, with ZL held.
 const LOOK: f32 = 2.0;
+/// The texture the player's states name (the mannequin's default skin), which the fetched skin
+/// stands in for.
+const PLAYER_SKIN: &str = "minecraft:textures/entity/player/slim/alex.png";
 
 fn main() {
     // The New 3DS's full clock (804 MHz instead of 268) and its L2 cache are off until asked for.
@@ -146,8 +150,41 @@ fn main() {
     let mut shown_atlases: Vec<String> = Vec::new();
     let mut batches: Vec<(Sheet, usize, buffer::Info, usize)> = Vec::new();
 
+    // The player's skin and capes, fetched in the background (DESIGN.md §13, 2026-10-25).
+    let mut fetching = match net::Account::load() {
+        Ok(account) => {
+            println!("Fetching {}'s skin…", account.name);
+            Some(net::start(account))
+        }
+        Err(e) => {
+            println!("No skin: {e}");
+            None
+        }
+    };
+    let mut skin_lines: Vec<String> = Vec::new();
+
     while apt.main_loop() {
         hid.scan_input();
+        if let Some(receive) = &fetching
+            && let Ok(found) = receive.try_recv()
+        {
+            fetching = None;
+            skin_lines = found.notes;
+            match &found.skin {
+                Some(page) => match data::page_texture(page) {
+                    Ok((texture, _)) => {
+                        textures.insert(PLAYER_SKIN.to_owned(), texture);
+                        skin_lines.insert(
+                            0,
+                            format!("Skin: {}", if found.slim { "slim" } else { "wide" }),
+                        );
+                    }
+                    Err(e) => skin_lines.push(format!("skin page: {e}")),
+                },
+                None => skin_lines.insert(0, "No skin".to_owned()),
+            }
+            selection_changed = true;
+        }
         let down = hid.keys_down();
         if down.contains(KeyPad::START) {
             break;
@@ -374,6 +411,9 @@ fn main() {
                 println!("Y blocks/items/entities  X page view");
                 println!("A spin");
                 println!("C-stick turn  START quit");
+                for line in skin_lines.iter().take(4) {
+                    println!("{}", line.chars().take(76).collect::<String>());
+                }
             }
             shown_ticks = ticks;
             selection_changed = false;

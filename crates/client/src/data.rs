@@ -142,7 +142,7 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
 }
 
 /// An `N3TX` page (`n3dsr_assets::stitch::Page::to_bytes`) as a GPU texture, its levels as built.
-fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
+pub fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
     if bytes.len() < 10 || &bytes[..4] != b"N3TX" {
         return Err("not an N3TX page".into());
     }

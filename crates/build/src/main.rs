@@ -573,5 +573,10 @@ fn main() -> Result<()> {
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
     entity_models(&proof, &out, &sprites)?;
+    // Whose skin the app fetches, as the app reads it.
+    fs::write(
+        out.join("romfs/account.json"),
+        serde_json::to_string(&proof.account)?,
+    )?;
     Ok(())
 }

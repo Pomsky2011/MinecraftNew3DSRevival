@@ -5,7 +5,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// The proof format this build reads; the mod's `FORMAT`.
@@ -15,6 +15,8 @@ const FORMAT: u32 = 4;
 pub struct Proof {
     pub format: u32,
     pub release: String,
+    /// Whose game it is: the app fetches this account's skin (DESIGN.md §13, 2026-10-25).
+    pub account: Account,
     /// Where `options.txt` and `resourcepacks/` are.
     pub game_directory: PathBuf,
     pub client_jar: GameFile,
@@ -27,6 +29,12 @@ pub struct Proof {
     pub game_intermediary: Vec<GameFile>,
     /// The mod's jar, which holds the entity model helper (DESIGN.md §3.8).
     pub mod_jar: GameFile,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Account {
+    pub name: String,
+    pub uuid: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -127,6 +135,10 @@ mod tests {
         Proof {
             format: FORMAT,
             release: "1.21.11".into(),
+            account: Account {
+                name: "x".into(),
+                uuid: "y".into(),
+            },
             game_directory: dir.to_owned(),
             client_jar: GameFile {
                 path: dir.join("client.jar"),
@@ -185,7 +197,7 @@ mod tests {
     fn reads_what_the_mod_writes() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("1.21.11.json");
-        // Shaped like the mod's output (account and time are ignored here).
+        // Shaped like the mod's output (the time is ignored here).
         fs::write(
             &path,
             r#"{"format": 4, "release": "1.21.11",

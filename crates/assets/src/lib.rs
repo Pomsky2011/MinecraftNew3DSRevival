@@ -13,6 +13,7 @@ pub mod modeldata;
 pub mod options;
 pub mod pack;
 pub mod pica;
+pub mod skin;
 pub mod source;
 pub mod sprite;
 mod srgb_tables;

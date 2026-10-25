@@ -117,6 +117,16 @@ tasks.register('animationVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('skinVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's skin processing of noise skins for crates/assets/tests/skin_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.n3dsr.vectors.SkinVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors/skin.txt")
+	doFirst { out.parentFile.mkdirs() }
+	args out.path
+}
+
 tasks.register('poseVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes the game's entity models posed by their own setupAnim for crates/pose/tests/pose_vanilla.rs."
