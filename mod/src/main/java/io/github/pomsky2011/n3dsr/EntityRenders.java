@@ -7,7 +7,10 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
+import com.mojang.blaze3d.platform.Window;
 import com.mojang.blaze3d.vertex.PoseStack;
+import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
@@ -19,24 +22,33 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.client.renderer.OrderedSubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.block.BlockRenderDispatcher;
+import net.minecraft.client.resources.model.BlockStateDefinitions;
 import net.minecraft.client.renderer.block.MovingBlockRenderState;
 import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.client.renderer.block.model.BlockModelPart;
 import net.minecraft.client.renderer.block.model.BlockStateModel;
+import net.minecraft.client.renderer.entity.DisplayRenderer;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.renderer.feature.ModelFeatureRenderer;
+import net.minecraft.client.renderer.item.ClientItem;
+import net.minecraft.client.renderer.item.ItemModel;
 import net.minecraft.client.renderer.item.ItemModelResolver;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
+import net.minecraft.client.renderer.special.SpecialModelRenderer;
 import net.minecraft.client.renderer.state.CameraRenderState;
+import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.EntityRenderers;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.AtlasManager;
 import net.minecraft.client.resources.model.EquipmentAssetManager;
+import net.minecraft.client.resources.model.ModelManager;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.LayeredRegistryAccess;
 import net.minecraft.core.Registry;
@@ -52,14 +64,17 @@ import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.ResourceManager;
 import net.minecraft.tags.TagLoader;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemDisplayContext;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
+import org.joml.Vector3fc;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.EntityType;
 import sun.misc.Unsafe;
@@ -75,11 +90,14 @@ import sun.misc.Unsafe;
  * Output, one record a line: {@code renderer <entity> <layer>...} (the layers its renderer bakes);
  * {@code state <entity> <adult|baby>}, then a {@code model <layer> <part path or -> <render type>
  * <texture or -> <colour>} line for each model it draws (colour ARGB in hex, ffffffff untinted) and {@code other <what>} for anything else
- * (items, blocks, text); {@code failed <entity> <what> <exception>} where the game couldn't be
+ * ({@code item <item model> <display context>}, {@code block <state>}, {@code block_model <state> <render type> <texture>},
+ * {@code custom <render type> <texture>}, text, …); {@code failed <entity> <what> <exception>} where the game couldn't be
  * asked.
  */
 final class EntityRenders {
 	static final Unsafe UNSAFE = unsafe();
+	static final Field DISPATCHER = field(EntityRenderer.class, EntityRenderDispatcher.class);
+	static final Camera CAMERA = new Camera();
 
 	/** The model set the renderers bake from, noting each layer they bake and the part it gave. */
 	static final class RecordingModelSet extends EntityModelSet {
@@ -99,7 +117,7 @@ final class EntityRenders {
 		}
 	}
 
-	/** Atlases without textures: renderers only keep them until they draw. */
+	/** Atlases without textures, each named as the game names it. */
 	static final class NoAtlases extends AtlasManager {
 		NoAtlases() {
 			super(null, 0);
@@ -107,7 +125,96 @@ final class EntityRenders {
 
 		@Override
 		public TextureAtlas getAtlasOrThrow(Identifier id) {
-			return allocate(TextureAtlas.class);
+			try {
+				for (Object config : (List<?>) staticField(AtlasManager.class, List.class).get(null)) {
+					AtlasManager.AtlasConfig known = (AtlasManager.AtlasConfig) config;
+					if (known.definitionLocation().equals(id)) {
+						NoSprites atlas = allocate(NoSprites.class);
+						field(TextureAtlas.class, Identifier.class).set(atlas, known.textureId());
+						return atlas;
+					}
+				}
+			} catch (IllegalAccessException e) {
+				throw new IllegalStateException(e);
+			}
+			throw new IllegalArgumentException("no atlas " + id);
+		}
+	}
+
+	/** An atlas whose sprites are only names: the atlas they're in, and their own. */
+	static final class NoSprites extends TextureAtlas {
+		NoSprites() {
+			super(null);
+		}
+
+		@Override
+		public TextureAtlasSprite getSprite(Identifier id) {
+			try {
+				SpriteContents contents = allocate(SpriteContents.class);
+				field(SpriteContents.class, Identifier.class).set(contents, id);
+				TextureAtlasSprite sprite = allocate(TextureAtlasSprite.class);
+				field(TextureAtlasSprite.class, Identifier.class).set(sprite, location());
+				field(TextureAtlasSprite.class, SpriteContents.class).set(sprite, contents);
+				return sprite;
+			} catch (IllegalAccessException e) {
+				throw new IllegalStateException(e);
+			}
+		}
+	}
+
+	/** Item models that draw nothing but their own name, through {@link #NAMED_ITEM}. */
+	static final class NoItemModels extends ModelManager {
+		NoItemModels() {
+			super(null, null, null);
+		}
+
+		@Override
+		public ItemModel getItemModel(Identifier id) {
+			return (state, stack, resolver, context, level, owner, seed) -> state.newLayer().setupSpecialModel(NAMED_ITEM, id);
+		}
+
+		@Override
+		public ClientItem.Properties getItemProperties(Identifier id) {
+			return ClientItem.Properties.DEFAULT;
+		}
+	}
+
+	/** Notes the item model it stands in for, with the display context it's drawn in. */
+	static final SpecialModelRenderer<Identifier> NAMED_ITEM = new SpecialModelRenderer<>() {
+		@Override
+		public void submit(Identifier model, ItemDisplayContext context, PoseStack pose, SubmitNodeCollector collector, int light, int overlay, boolean foil,
+			int outline) {
+			((Recorder) collector).draws().add("other item " + model + " " + context.getSerializedName());
+		}
+
+		@Override
+		public void getExtents(Consumer<Vector3fc> extents) {}
+
+		@Override
+		public Identifier extractArgument(ItemStack stack) {
+			return null;
+		}
+	};
+
+	/** Block models that are only the state they stand for. */
+	static final class NoBlockModels extends BlockRenderDispatcher {
+		NoBlockModels() {
+			super(null, null, null);
+		}
+
+		@Override
+		public BlockStateModel getBlockModel(BlockState state) {
+			return new NamedBlock(state);
+		}
+	}
+
+	record NamedBlock(BlockState state) implements BlockStateModel {
+		@Override
+		public void collectParts(RandomSource random, List<BlockModelPart> parts) {}
+
+		@Override
+		public TextureAtlasSprite particleIcon() {
+			return null;
 		}
 	}
 
@@ -116,10 +223,10 @@ final class EntityRenders {
 	static void write(PrintWriter out, Map<ModelLayerLocation, LayerDefinition> roots) throws ReflectiveOperationException {
 		RecordingModelSet models = new RecordingModelSet(roots);
 		EntityRendererProvider.Context context = new EntityRendererProvider.Context(
-			// A dispatcher with no camera: renderers only ask it for one, and cope without. An item
-			// resolver with no models: a new entity holds nothing, and empty stacks need none.
+			// A dispatcher with no GPU behind it (and no camera but for displays, below). Item and
+			// block models that are only their names (the 3DS has its own, baked from the same jar).
 			// The jar's own assets, for what renderers read from them (villager hats' metadata).
-			allocate(EntityRenderDispatcher.class), allocate(ItemModelResolver.class), null, null,
+			allocate(EntityRenderDispatcher.class), new ItemModelResolver(allocate(NoItemModels.class)), null, allocate(NoBlockModels.class),
 			new MultiPackResourceManager(PackType.CLIENT_RESOURCES, List.of(ServerPacksSource.createVanillaPackSource())), models, new EquipmentAssetManager(),
 			allocate(NoAtlases.class), null, null);
 		@SuppressWarnings("unchecked")
@@ -157,6 +264,8 @@ final class EntityRenders {
 			}
 		}
 		field(Minecraft.class, Options.class).set(game, options);
+		// A window never opened, 0×0, for what's sized by it (the fishing line's width).
+		field(Minecraft.class, Window.class).set(game, allocate(Window.class));
 
 		RegistryAccess registries = registries();
 		StubLevel level = new StubLevel(registries,
@@ -190,8 +299,14 @@ final class EntityRenders {
 
 	/** One state's draws: the renderer's own render state for the entity, submitted. */
 	@SuppressWarnings({"unchecked", "rawtypes"})
-	static void ask(PrintWriter out, String id, String label, EntityRenderer renderer, Entity entity, Map<ModelPart, String> partOf) {
+	static void ask(PrintWriter out, String id, String label, EntityRenderer renderer, Entity entity, Map<ModelPart, String> partOf)
+		throws IllegalAccessException {
 		List<String> draws = new ArrayList<>();
+		// Displays turn to face the camera, so they need one, at the origin looking south. Other
+		// renderers ask for it only to place a name tag, which a new entity hasn't, and with a
+		// camera would go on to ask the player (there is none) whether they can see it.
+		EntityRenderDispatcher dispatcher = (EntityRenderDispatcher) DISPATCHER.get(renderer);
+		dispatcher.camera = renderer instanceof DisplayRenderer ? CAMERA : null;
 		try {
 			EntityRenderState state = renderer.createRenderState(entity, 1.0F);
 			renderer.submit(state, new PoseStack(), new Recorder(draws, partOf), new CameraRenderState());
@@ -298,12 +413,12 @@ final class EntityRenders {
 
 		@Override
 		public void submitBlock(PoseStack pose, BlockState state, int light, int overlay, int outline) {
-			draws.add("other block " + state);
+			draws.add("other block " + name(state));
 		}
 
 		@Override
 		public void submitBlockModel(PoseStack pose, RenderType type, BlockStateModel model, float r, float g, float b, int light, int overlay, int outline) {
-			draws.add("other block_model");
+			draws.add("other block_model " + (model instanceof NamedBlock named ? name(named.state()) : "?") + " " + describe(type));
 		}
 
 		@Override
@@ -342,6 +457,20 @@ final class EntityRenders {
 		public void submitParticleGroup(SubmitNodeCollector.ParticleGroupRenderer renderer) {
 			draws.add("other particles");
 		}
+	}
+
+	/** A block state as its blockstate file names it, `minecraft:hopper[enabled=true,facing=down]`. */
+	static String name(BlockState state) {
+		String id = BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+		// Item frames are drawn as fake states, owned by air, of blockstate files of their own.
+		for (boolean glow : new boolean[] {false, true}) {
+			for (boolean map : new boolean[] {false, true}) {
+				if (state == BlockStateDefinitions.getItemFrameFakeState(glow, map)) {
+					id = glow ? "minecraft:glow_item_frame" : "minecraft:item_frame";
+				}
+			}
+		}
+		return id + state.toString().substring(state.getBlock().toString().length());
 	}
 
 	/** The class's one static field of this type, opened for reading. */

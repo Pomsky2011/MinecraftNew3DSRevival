@@ -220,12 +220,14 @@ constructor before), so it's taken by running that code, never written into ours
   the vanilla data pack's registries, its render state taken as the game takes it (adult, and baby
   where it has one), and the renderer's `submit` run into a collector that notes each model or
   part it would draw, with the render type, texture and colour. What it draws that isn't a model
-  (a block, an item, custom geometry, text) is kept beside the models as such, so the viewer can
-  say what's missing. A texture with no file of its own (the shulker's, the shulker bullet's) is
-  drawn from the sprite in the atlas it lives in (`shulker_boxes`). Entities whose renderers need
-  more of a running game than the stand-ins give (thrown items, frames, displays, paintings,
-  mooshrooms, snow golems, the fishing bobber) aren't covered yet; nor are variants beyond a new
-  entity's default, nor resource packs' metadata (villager hats).
+  is kept beside the models as such: an item by its item model and display context, a block by
+  its state as blockstate files name it (item frames by their own fake states), custom geometry
+  by its render type and texture, text. The stand-ins give item and block models that are only
+  their names (the 3DS has its own, baked from the same jar), atlases whose sprites are only
+  names, a never-opened window, and a camera to displays alone (others ask for one only to place
+  name tags). A texture with no file of its own (the shulker's, the shulker bullet's) is drawn
+  from the sprite in the atlas it lives in (`shulker_boxes`). Not covered yet: variants beyond a
+  new entity's default, nor resource packs' metadata (villager hats).
 - Keyframe animations (`AnimationDefinition`, 51 in 1.21.11: the warden's, the sniffer's, the
   camel's, …), listed by the helper with the layer each poses, keyframes as raw bits. Played in
   Rust as the game plays them: parts looked up in `createPartLookup`'s order, the keyframe pair
@@ -234,7 +236,7 @@ constructor before), so it's taken by running that code, never written into ours
   every play's every part must match bit for bit.
 - Procedural animation (each model's `setupAnim`: walking legs, heads following the look, …) is
   reimplemented in Rust per model family, in a pure-Rust crate of its own that runs on the PC and
-  the 3DS (decided §13), so its parity tests run on the PC and the client only draws. The helper
+  the 3DS, `pose` (decided §13), so its parity tests run on the PC and the client only draws. The helper
   runs the real `setupAnim` on sampled render states and records every part's pose to test
   against.
 - In Java, not Rust: the geometry is in `Polygon[]`/`Vertex[]`, arrays of objects, which the Rust
@@ -477,7 +479,9 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   against the game's player (§3.8).
 - 2026-10-24 (user): procedural animation (`setupAnim`) reimplemented in Rust per model family,
   not run from the game or exported as data, each family checked against the real code's poses;
-  it lives in a new pure-Rust crate for PC and 3DS, not in `client` (§3.8).
+  it lives in a new pure-Rust crate for PC and 3DS, `n3dsr-pose`, not in `client`; the keyframe
+  player moves there too, `assets` keeping the data and its format (§3.8). The entities the helper
+  can't yet export come first.
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged
   down from the large (§3.4.1).
 - 2026-10-23 (user): the mod's proofs go in our config directory; its config screen waits for a
