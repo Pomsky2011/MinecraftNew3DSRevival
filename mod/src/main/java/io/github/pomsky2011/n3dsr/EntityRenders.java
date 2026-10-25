@@ -48,6 +48,8 @@ import net.minecraft.client.renderer.texture.SpriteContents;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
 import net.minecraft.client.renderer.entity.EntityRenderers;
+import net.minecraft.client.entity.ClientMannequin;
+import net.minecraft.world.entity.player.PlayerModelType;
 import net.minecraft.client.renderer.entity.layers.RenderLayer;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.resources.model.AtlasManager;
@@ -245,7 +247,8 @@ public final class EntityRenders {
 	 * Every entity type's renderer, as built from the real model set; and every part of every root
 	 * they baked, named {@code <layer> <path or ->}, with the root it's under.
 	 */
-	public record Built(Map<EntityType<?>, EntityRenderer<?, ?>> renderers, Map<ModelPart, String> partOf, Map<ModelPart, ModelPart> rootOf) {
+	public record Built(Map<EntityType<?>, EntityRenderer<?, ?>> renderers, Map<String, EntityRenderer<?, ?>> avatars,
+		Map<ModelPart, String> partOf, Map<ModelPart, ModelPart> rootOf) {
 		/** The layer a part was baked in. */
 		public String layer(ModelPart part) {
 			String name = partOf.get(part);
@@ -269,6 +272,14 @@ public final class EntityRenders {
 				EntityGeometry.progress("No renderer for " + id + ": " + e);
 			}
 		}
+		// The player's renderers (wide and slim arms) aren't among the providers: the game makes them apart.
+		Map<String, EntityRenderer<?, ?>> avatars = new java.util.LinkedHashMap<>();
+		models.baked.clear();
+		@SuppressWarnings({"unchecked", "rawtypes"})
+		Map<PlayerModelType, EntityRenderer<?, ?>> made = (Map) EntityRenderers.createAvatarRenderers(context);
+		avatars.put("wide", made.get(PlayerModelType.WIDE));
+		avatars.put("slim", made.get(PlayerModelType.SLIM));
+		out.println("renderer minecraft:player " + String.join(" ", models.baked));
 		// Every part of every baked root, so a part a renderer draws alone can be named.
 		Map<ModelPart, String> partOf = new IdentityHashMap<>();
 		Map<ModelPart, ModelPart> rootOf = new IdentityHashMap<>();
@@ -278,7 +289,7 @@ public final class EntityRenders {
 		for (ModelPart root : models.layerOf.keySet()) {
 			under(rootOf, root, root);
 		}
-		return new Built(renderers, partOf, rootOf);
+		return new Built(renderers, avatars, partOf, rootOf);
 	}
 
 	@SuppressWarnings("unchecked")
@@ -379,6 +390,20 @@ public final class EntityRenders {
 				}
 			}
 		}
+		askAvatars(out, built, level);
+	}
+
+	/** The player, drawn by each of its renderers, on a mannequin that wears the default skin. */
+	static void askAvatars(PrintWriter out, Built built, StubLevel level) throws IllegalAccessException {
+		for (Map.Entry<String, EntityRenderer<?, ?>> entry : built.avatars().entrySet()) {
+			ask(out, "minecraft:player", entry.getKey(), entry.getValue(), new ClientMannequin(level, null) {
+				// No name tags: nothing here has a camera to place one by.
+				@Override
+				public net.minecraft.network.chat.Component belowNameDisplay() {
+					return null;
+				}
+			}, built.partOf());
+		}
 	}
 
 	/** One state's draws: the renderer's own render state for the entity, submitted. */
@@ -396,6 +421,7 @@ public final class EntityRenders {
 			renderer.submit(state, new PoseStack(), new Recorder(draws, partOf), new CameraRenderState());
 		} catch (Throwable e) {
 			out.println("failed " + id + " " + label + " " + e);
+			if (System.getProperty("n3dsr.trace") != null) e.printStackTrace();
 			EntityGeometry.progress("  " + label + " failed: " + e);
 			return;
 		}

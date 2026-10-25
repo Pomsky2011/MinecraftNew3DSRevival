@@ -127,6 +127,18 @@ tasks.register('poseVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('entityModels', JavaExec) {
+	group = 'verification'
+	description = "Runs the entity model helper n3dsr-build runs, on the dev classpath, into build/entity-models/."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.n3dsr.EntityGeometry'
+	systemProperty 'n3dsr.trace', '1'
+	def out = layout.buildDirectory.dir('entity-models').get().asFile
+	doFirst { out.mkdirs() }
+	workingDir = out
+	args "$out/entity_geometry.txt", "$out/entity_renders.txt", "$out/entity_animations.txt"
+}
+
 tasks.register('itemModelVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's baked item models for crates/assets/tests/bake_items_vanilla.rs."

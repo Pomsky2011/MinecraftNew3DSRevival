@@ -514,6 +514,14 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
 - 2026-10-23: the GPU through the `citro3d` Rust bindings, with `citro3d-sys` for what they lack
   (§10.1), after step 1 drew a textured cube in stereo on a New 3DS at 60 frames a second;
   threads on cores 2 and 3 (§4.4.1).
+- 2026-10-25 (user): the player is drawn from the game's own avatar renderers (wide and slim,
+  exported as `minecraft:player` states) with the account's real skin and cape, fetched **on the
+  3DS at run time**, not by the build tool or the mod (which stay offline and token-free): the
+  public session-server profile for the UUID (TLS to Mojang, which needs DigiCert Global Root G2
+  added to the HTTP context; to be proven on hardware), then the skin and cape textures from
+  `textures.minecraft.net`, and OptiFine's cape by name over plain HTTP. An in-app setting picks
+  the cape (Mojang, OptiFine, none), Mojang's first by default. Fetched files are cached on the SD
+  card and refreshed once per launch; offline, the cache or a default skin is used.
 
 ## 14. Steps
 
