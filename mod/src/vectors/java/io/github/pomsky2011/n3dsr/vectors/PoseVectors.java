@@ -31,6 +31,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.KineticWeapon;
 import net.minecraft.core.Rotations;
+import net.minecraft.world.entity.boss.enderdragon.DragonFlightHistory;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.client.renderer.item.ItemStackRenderState;
 import net.minecraft.world.level.block.Blocks;
@@ -135,6 +136,18 @@ public final class PoseVectors {
 							item.newLayer();
 						}
 						sets.add("set " + name(field, fields) + " " + (held ? "held" : "empty"));
+					} else if (field.getType() == DragonFlightHistory.class) {
+						// Replayed: n recorded samples (the game's ring buffer of 64), each a height and a turn.
+						DragonFlightHistory history = (DragonFlightHistory) field.get(state);
+						int n = random.nextInt(80);
+						StringBuilder records = new StringBuilder(" " + n);
+						for (int k = 0; k < n; k++) {
+							double y = random.nextDouble() * 40.0 - 20.0;
+							float turn = random.nextFloat() * 720.0F - 360.0F;
+							history.record(y, turn);
+							records.append(' ').append(Long.toHexString(Double.doubleToRawLongBits(y))).append(' ').append(EntityGeometry.bits(turn));
+						}
+						sets.add("set " + name(field, fields) + records);
 					} else if (field.getType() == float[].class) {
 						// A few angles in a row (the wither's heads), each as the number fields are.
 						float[] value = (float[]) field.get(state);
@@ -223,6 +236,15 @@ public final class PoseVectors {
 				}
 				sets.sort(Comparator.naturalOrder());
 			}
+			// The model's own running counters (a fox's leg motion), as they stand before this call.
+			for (Class<?> c = model.getClass(); c != Object.class; c = c.getSuperclass()) {
+				for (Field own : c.getDeclaredFields()) {
+					if (own.getType() == float.class && !Modifier.isStatic(own.getModifiers()) && !Modifier.isFinal(own.getModifiers())) {
+						own.setAccessible(true);
+						sets.add("set @" + own.getName() + " " + EntityGeometry.bits(own.getFloat(model)));
+					}
+				}
+			}
 			try {
 				model.setupAnim(state);
 			} catch (Throwable e) {
@@ -261,7 +283,8 @@ public final class PoseVectors {
 				}
 				boolean value = type == float.class || type == double.class || type == int.class || type == boolean.class || type.isEnum()
 					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class || type == Vec3.class || type == float[].class;
-				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class || type == ItemStackRenderState.class) {
+				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class || type == ItemStackRenderState.class
+					|| type == DragonFlightHistory.class) {
 					fields.add(field);
 				}
 			}

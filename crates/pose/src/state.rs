@@ -139,6 +139,9 @@ pub struct Humanoid {
     pub is_fall_flying: bool,
     pub is_passenger: bool,
     pub is_using_item: bool,
+    /// Whether each hand holds anything (`ItemStackRenderState.isEmpty()` the other way).
+    pub right_hand_held: bool,
+    pub left_hand_held: bool,
     /// The wearer's elytra, as their flight sets them (radians).
     pub elytra_rot_x: f32,
     pub elytra_rot_y: f32,
@@ -168,6 +171,8 @@ impl Default for Humanoid {
             is_fall_flying: false,
             is_passenger: false,
             is_using_item: false,
+            right_hand_held: false,
+            left_hand_held: false,
             elytra_rot_x: 0.0,
             elytra_rot_y: 0.0,
             elytra_rot_z: 0.0,
@@ -755,6 +760,117 @@ pub struct Wither {
     pub y_head_rots: [f32; 2],
 }
 
+/// `DragonFlightHistory`: the last 64 frames' height and turn, in a ring.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlightHistory {
+    samples: [(f64, f32); 64],
+    head: i32,
+}
+
+impl Default for FlightHistory {
+    fn default() -> Self {
+        FlightHistory {
+            samples: [(0.0, 0.0); 64],
+            head: -1,
+        }
+    }
+}
+
+impl FlightHistory {
+    /// `record(y, yRot)`: the first fills the ring with itself.
+    pub fn record(&mut self, y: f64, y_rot: f32) {
+        if self.head < 0 {
+            self.samples = [(y, y_rot); 64];
+        }
+        self.head += 1;
+        if self.head == 64 {
+            self.head = 0;
+        }
+        self.samples[self.head as usize] = (y, y_rot);
+    }
+
+    pub fn get(&self, i: i32) -> (f64, f32) {
+        self.samples[((self.head - i) & 63) as usize]
+    }
+
+    /// `get(i, partialTicks)`: between frame `i + 1` and `i`.
+    pub fn between(&self, i: i32, partial_ticks: f32) -> (f64, f32) {
+        let (y, y_rot) = self.get(i);
+        let (y2, y_rot2) = self.get(i + 1);
+        // `Mth.lerp(double, double, double)` with the float widened, and `Mth.rotLerp`.
+        (
+            y2 + partial_ticks as f64 * (y - y2),
+            n3dsr_core::mth::rot_lerp(partial_ticks, y_rot2, y_rot),
+        )
+    }
+}
+
+/// `AbstractIllager.IllagerArmPose`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum IllagerArmPose {
+    Crossed,
+    Attacking,
+    Spellcasting,
+    BowAndArrow,
+    CrossbowHold,
+    CrossbowCharge,
+    Celebrating,
+    #[default]
+    Neutral,
+}
+
+/// `IllagerRenderState`. The illager's own `mainArm`, `maxCrossbowChargeDuration` and
+/// `ticksUsingItem` hide the humanoid's of the same names: its model reads these, and the base
+/// state's `mainArm` (in `Humanoid`) only for which hand's item counts.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Illager {
+    pub is_riding: bool,
+    pub main_arm: Arm,
+    pub arm_pose: IllagerArmPose,
+    pub max_crossbow_charge_duration: i32,
+    pub ticks_using_item: f32,
+    pub attack_anim: f32,
+}
+
+/// `RavagerRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Ravager {
+    pub stunned_ticks_remaining: f32,
+    pub attack_ticks_remaining: f32,
+    pub roar_animation: f32,
+}
+
+/// `StriderRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Strider {
+    pub is_ridden: bool,
+}
+
+/// `FoxRenderState`, and the model's running counter.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Fox {
+    pub head_roll_angle: f32,
+    pub crouch_amount: f32,
+    pub is_crouching: bool,
+    pub is_sleeping: bool,
+    pub is_sitting: bool,
+    pub is_faceplanted: bool,
+    /// The model's own `legMotionPos` as it stood before this frame: the faceplant adds 0.67 to
+    /// it each frame it's drawn (so the caller keeps it, and adds 0.67 after a faceplanted frame).
+    pub leg_motion_pos: f32,
+}
+
+/// `EnderDragonRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EnderDragon {
+    pub flap_time: f32,
+    pub is_landing_or_taking_off: bool,
+    pub is_sitting: bool,
+    pub distance_to_egg: f64,
+    pub partial_ticks: f32,
+    pub flight_history: FlightHistory,
+}
+
 /// One entity's render state: what every living entity has, what humanoids have, and its own
 /// kind's.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -764,6 +880,9 @@ pub struct State {
     pub kind: Kind,
 }
 
+// The dragon's 64-sample flight history makes one variant large; a `Kind` is made once per entity
+// per frame, never stored in bulk.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Kind {
     #[default]
@@ -816,6 +935,11 @@ pub enum Kind {
     Vex(Vex),
     Parrot(Parrot),
     Wither(Wither),
+    Illager(Illager),
+    Ravager(Ravager),
+    Strider(Strider),
+    Fox(Fox),
+    EnderDragon(EnderDragon),
 }
 
 /// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
@@ -882,4 +1006,9 @@ kind_of! {
     vex: Vex => Vex,
     parrot: Parrot => Parrot,
     wither: Wither => Wither,
+    illager: Illager => Illager,
+    ravager: Ravager => Ravager,
+    strider: Strider => Strider,
+    fox: Fox => Fox,
+    ender_dragon: EnderDragon => EnderDragon,
 }

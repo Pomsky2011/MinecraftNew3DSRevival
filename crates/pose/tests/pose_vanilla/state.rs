@@ -3,11 +3,11 @@
 
 use n3dsr_pose::state::{
     Allay, Arm, ArmPose, Armadillo, ArmorStand, Arrow, Avatar, Axolotl, Bat, Bee, Boat, Breeze,
-    Camel, Chicken, CopperGolem, Creaking, Dolphin, EndCrystal, Enderman, Equine, EvokerFangs,
-    Feline, Frog, Goat, Guardian, Hand, HappyGhast, Hoglin, IronGolem, Kind, Kinetic, Llama,
-    Nautilus, Panda, Parrot, ParrotPose, Phantom, Piglin, PiglinArmPose, PolarBear, Rabbit, Sheep,
-    Shulker, Skeleton, Slime, Sniffer, Squid, State, Swing, Turtle, Vex, Villager, Warden, Witch,
-    Wither, Wolf, Zombie,
+    Camel, Chicken, CopperGolem, Creaking, Dolphin, EndCrystal, EnderDragon, Enderman, Equine,
+    EvokerFangs, Feline, Fox, Frog, Goat, Guardian, Hand, HappyGhast, Hoglin, Illager,
+    IllagerArmPose, IronGolem, Kind, Kinetic, Llama, Nautilus, Panda, Parrot, ParrotPose, Phantom,
+    Piglin, PiglinArmPose, PolarBear, Rabbit, Ravager, Sheep, Shulker, Skeleton, Slime, Sniffer,
+    Squid, State, Strider, Swing, Turtle, Vex, Villager, Warden, Witch, Wither, Wolf, Zombie,
 };
 
 pub fn flag(value: &str) -> bool {
@@ -123,10 +123,15 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         Parrot::default(),
         Wither::default(),
     );
+    let (mut illager, mut ravager, mut strider) =
+        (Illager::default(), Ravager::default(), Strider::default());
+    let (mut fox, mut dragon) = (Fox::default(), EnderDragon::default());
     for &(field, value) in sets {
         // The armor stand's own fields keep their class; the rest are the same field wherever.
         let name = match field.split_once('.') {
-            Some(("ArmorStandRenderState" | "ParrotRenderState", _)) => field,
+            Some(("ArmorStandRenderState" | "ParrotRenderState" | "IllagerRenderState", _)) => {
+                field
+            }
             Some((_, name)) => name,
             None => field,
         };
@@ -171,6 +176,7 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isCrouching" => {
                 h.is_crouching = flag(value);
                 feline.is_crouching = flag(value);
+                fox.is_crouching = flag(value);
             }
             "isFallFlying" => h.is_fall_flying = flag(value),
             "isPassenger" => h.is_passenger = flag(value),
@@ -208,7 +214,7 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isSheared" => skeleton.is_sheared = flag(value),
             "carriedBlock" => enderman.carrying = flag(value),
             "isCreepy" => enderman.is_creepy = flag(value),
-            "armPose" => {
+            "armPose" if kind.starts_with("Piglin") => {
                 piglin.arm_pose = match value {
                     "ATTACKING_WITH_MELEE_WEAPON" => PiglinArmPose::AttackingWithMeleeWeapon,
                     "CROSSBOW_HOLD" => PiglinArmPose::CrossbowHold,
@@ -246,6 +252,7 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
                 camel.is_ridden = flag(value);
                 equine.is_ridden = flag(value);
                 ghast.is_ridden = flag(value);
+                strider.is_ridden = flag(value);
             }
             "jumpCooldown" => camel.jump_cooldown = bits(value),
             "sitAnimationState" => camel.sit = started(value),
@@ -279,10 +286,12 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "flyAnimationState" => bat.fly = started(value),
             "restAnimationState" => bat.rest = started(value),
             "rightHandItemState" => {
+                h.right_hand_held = value == "held";
                 golem.holding |= value == "held";
                 vex.right_hand_held = value == "held";
             }
             "leftHandItemState" => {
+                h.left_hand_held = value == "held";
                 golem.holding |= value == "held";
                 vex.left_hand_held = value == "held";
             }
@@ -320,6 +329,8 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isSitting" => {
                 feline.is_sitting = flag(value);
                 wolf.is_sitting = flag(value);
+                fox.is_sitting = flag(value);
+                dragon.is_sitting = flag(value);
             }
             "lieDownAmount" => feline.lie_down_amount = bits(value),
             "lieDownAmountTail" => feline.lie_down_amount_tail = bits(value),
@@ -328,7 +339,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "flapSpeed" => chicken.flap_speed = bits(value),
             "jumpCompletion" => rabbit.jump_completion = bits(value),
             "tailAngle" => wolf.tail_angle = bits(value),
-            "headRollAngle" => wolf.head_roll_angle = bits(value),
+            "headRollAngle" => {
+                wolf.head_roll_angle = bits(value);
+                fox.head_roll_angle = bits(value);
+            }
             "shakeAnim" => wolf.shake_anim = bits(value),
             "attackAnimationRemainingTicks" => {
                 hoglin.attack_animation_remaining_ticks = value.parse().unwrap()
@@ -340,7 +354,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "squish" => slime.squish = bits(value),
             "tentacleAngle" => squid.tentacle_angle = bits(value),
             "showsBottom" => crystal.shows_bottom = flag(value),
-            "flapTime" => phantom.flap_time = bits(value),
+            "flapTime" => {
+                phantom.flap_time = bits(value);
+                dragon.flap_time = bits(value);
+            }
             "elytraRotX" => h.elytra_rot_x = bits(value),
             "elytraRotY" => h.elytra_rot_y = bits(value),
             "elytraRotZ" => h.elytra_rot_z = bits(value),
@@ -366,7 +383,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "lookAtPosition" => guardian.look_at_position = double3(value),
             "bodyItem" => ghast.has_body_item = value != "empty",
             "bodyRot" => living.body_rot = bits(value),
-            "attackTicksRemaining" => golem_iron.attack_ticks_remaining = bits(value),
+            "attackTicksRemaining" => {
+                golem_iron.attack_ticks_remaining = bits(value);
+                ravager.attack_ticks_remaining = bits(value);
+            }
             "offerFlowerTick" => golem_iron.offer_flower_tick = value.parse().unwrap(),
             "entityId" => witch.entity_id = value.parse().unwrap(),
             "isHoldingItem" => witch.is_holding_item = flag(value),
@@ -375,6 +395,19 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "yBodyRot" => shulker.y_body_rot = bits(value),
             "isCharging" => vex.is_charging = flag(value),
             "flapAngle" => parrot.flap_angle = bits(value),
+            "armPose" => {
+                illager.arm_pose = match value {
+                    "CROSSED" => IllagerArmPose::Crossed,
+                    "ATTACKING" => IllagerArmPose::Attacking,
+                    "SPELLCASTING" => IllagerArmPose::Spellcasting,
+                    "BOW_AND_ARROW" => IllagerArmPose::BowAndArrow,
+                    "CROSSBOW_HOLD" => IllagerArmPose::CrossbowHold,
+                    "CROSSBOW_CHARGE" => IllagerArmPose::CrossbowCharge,
+                    "CELEBRATING" => IllagerArmPose::Celebrating,
+                    "NEUTRAL" => IllagerArmPose::Neutral,
+                    _ => panic!("no illager arm pose {value}"),
+                }
+            }
             "ParrotRenderState.pose" => {
                 parrot.pose = match value {
                     "FLYING" => ParrotPose::Flying,
@@ -387,6 +420,31 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             }
             "xHeadRots" => wither.x_head_rots = two(value),
             "yHeadRots" => wither.y_head_rots = two(value),
+            "IllagerRenderState.mainArm" => illager.main_arm = arm(value),
+            "IllagerRenderState.maxCrossbowChargeDuration" => {
+                illager.max_crossbow_charge_duration = value.parse().unwrap()
+            }
+            "IllagerRenderState.ticksUsingItem" => illager.ticks_using_item = bits(value),
+            "isRiding" => illager.is_riding = flag(value),
+            "attackAnim" => illager.attack_anim = bits(value),
+            "stunnedTicksRemaining" => ravager.stunned_ticks_remaining = bits(value),
+            "roarAnimation" => ravager.roar_animation = bits(value),
+            "crouchAmount" => fox.crouch_amount = bits(value),
+            "isSleeping" => fox.is_sleeping = flag(value),
+            "isFaceplanted" => fox.is_faceplanted = flag(value),
+            "@legMotionPos" => fox.leg_motion_pos = bits(value),
+            "isLandingOrTakingOff" => dragon.is_landing_or_taking_off = flag(value),
+            "distanceToEgg" => {
+                dragon.distance_to_egg = f64::from_bits(u64::from_str_radix(value, 16).unwrap())
+            }
+            "partialTicks" => dragon.partial_ticks = bits(value),
+            "flightHistory" => {
+                let f: Vec<&str> = value.split(' ').collect();
+                for pair in f[1..].chunks(2) {
+                    let y = f64::from_bits(u64::from_str_radix(pair[0], 16).unwrap());
+                    dragon.flight_history.record(y, bits(pair[1]));
+                }
+            }
             // Not read by any family done yet; a family that reads one fails until it's here.
             _ => {}
         }
@@ -446,6 +504,13 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         "VexRenderState" => Kind::Vex(vex),
         "ParrotRenderState" => Kind::Parrot(parrot),
         "WitherRenderState" => Kind::Wither(wither),
+        "IllagerRenderState" | "EvokerRenderState" | "IllusionerRenderState" => {
+            Kind::Illager(illager)
+        }
+        "RavagerRenderState" => Kind::Ravager(ravager),
+        "StriderRenderState" => Kind::Strider(strider),
+        "FoxRenderState" => Kind::Fox(fox),
+        "EnderDragonRenderState" => Kind::EnderDragon(dragon),
         _ => Kind::Plain,
     };
     state

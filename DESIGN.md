@@ -241,7 +241,13 @@ constructor before), so it's taken by running that code, never written into ours
   reimplemented in Rust per model family, in a pure-Rust crate of its own that runs on the PC and
   the 3DS, `pose` (decided §13), so its parity tests run on the PC and the client only draws. The helper
   runs the real `setupAnim` on sampled render states and records every part's pose to test
-  against.
+  against. Done for every entity model the renderers build in 1.21.11 (336 models, the player's
+  with its cape and ears): 128 samples each, their fields filled at random (numbers, flags, enums,
+  animation states, held spears, armor stand poses, positions, a dragon's flight history), 43,008
+  poses bit-exact. A model's own running counter (the fox's `legMotionPos`) is recorded before each
+  call and carried in the state. Constructor-time facts the game bakes in (an armor stand's or an
+  illager's hidden hat, the illusioner's shown again by its renderer) are encoded per entity.
+  `Math.pow`, `sin` and `atan2` go through `core`'s `libm`, so the 3DS computes them as the PC does.
 - In Java, not Rust: the geometry is in `Polygon[]`/`Vertex[]`, arrays of objects, which the Rust
   bindings can't take yet (§3.1.1). The proof (format 3) records the game's Java, its classpath
   and Fabric's intermediary jar, each with its SHA-256, so the build runs only what the game ran.

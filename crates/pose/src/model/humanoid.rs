@@ -42,6 +42,25 @@ pub struct Humanoid {
     pub(super) left_leg: usize,
 }
 
+/// The parts the arm helpers move: anything with a head and two arms (humanoids, illagers).
+pub(super) trait Limbs {
+    fn head(&self) -> usize;
+    fn right_arm(&self) -> usize;
+    fn left_arm(&self) -> usize;
+}
+
+impl Limbs for Humanoid {
+    fn head(&self) -> usize {
+        self.head
+    }
+    fn right_arm(&self) -> usize {
+        self.right_arm
+    }
+    fn left_arm(&self) -> usize {
+        self.left_arm
+    }
+}
+
 /// What a family does in place of the humanoid attack swing (`setupAttackAnimation`, which the
 /// humanoid code calls partway through).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,13 +373,13 @@ pub(super) fn bob_arms(right: usize, left: usize, age: f32, p: &mut [PartPose]) 
 }
 
 /// `AnimationUtils.animateCrossbowHold`: aiming along the look, the other hand on the stock.
-pub(super) fn crossbow_hold(parts: &Humanoid, right: bool, p: &mut [PartPose]) {
+pub(super) fn crossbow_hold(parts: &impl Limbs, right: bool, p: &mut [PartPose]) {
     let (holding, other) = if right {
-        (parts.right_arm, parts.left_arm)
+        (parts.right_arm(), parts.left_arm())
     } else {
-        (parts.left_arm, parts.right_arm)
+        (parts.left_arm(), parts.right_arm())
     };
-    let [head_x, head_y, _] = p[parts.head].rotation;
+    let [head_x, head_y, _] = p[parts.head()].rotation;
     p[holding].rotation[1] = (if right { -0.3 } else { 0.3 }) + head_y;
     p[other].rotation[1] = (if right { 0.6 } else { -0.6 }) + head_y;
     p[holding].rotation[0] = -QUARTER_TURN + head_x + 0.1;
@@ -370,16 +389,16 @@ pub(super) fn crossbow_hold(parts: &Humanoid, right: bool, p: &mut [PartPose]) {
 /// `AnimationUtils.animateCrossbowCharge`: the other hand drawing the string back over the
 /// charge.
 pub(super) fn crossbow_charge(
-    parts: &Humanoid,
+    parts: &impl Limbs,
     duration: f32,
     ticks: f32,
     right: bool,
     p: &mut [PartPose],
 ) {
     let (holding, drawing) = if right {
-        (parts.right_arm, parts.left_arm)
+        (parts.right_arm(), parts.left_arm())
     } else {
-        (parts.left_arm, parts.right_arm)
+        (parts.left_arm(), parts.right_arm())
     };
     p[holding].rotation[1] = if right { -0.8 } else { 0.8 };
     p[holding].rotation[0] = -0.97079635;
@@ -391,8 +410,14 @@ pub(super) fn crossbow_charge(
 }
 
 /// `AnimationUtils.swingWeaponDown`: a two-handed overhead chop (piglins, vindicators).
-pub(super) fn swing_weapon_down(parts: &Humanoid, arm: Arm, f: f32, age: f32, p: &mut [PartPose]) {
-    let (r, l) = (parts.right_arm, parts.left_arm);
+pub(super) fn swing_weapon_down(
+    parts: &impl Limbs,
+    arm: Arm,
+    f: f32,
+    age: f32,
+    p: &mut [PartPose],
+) {
+    let (r, l) = (parts.right_arm(), parts.left_arm());
     let down = sin(f * PI);
     let up = sin((1.0 - (1.0 - f) * (1.0 - f)) * PI);
     p[r].rotation[2] = 0.0;
@@ -410,13 +435,13 @@ pub(super) fn swing_weapon_down(parts: &Humanoid, arm: Arm, f: f32, age: f32, p:
 /// `AnimationUtils.animateZombieArms`: both arms out ahead, higher when aggressive, swinging
 /// with the attack (unless it's a spear's stab).
 pub(super) fn zombie_arms(
-    parts: &Humanoid,
+    parts: &impl Limbs,
     aggressive: bool,
     h: &HumanoidState,
     age: f32,
     p: &mut [PartPose],
 ) {
-    let (r, l) = (parts.right_arm, parts.left_arm);
+    let (r, l) = (parts.right_arm(), parts.left_arm());
     if h.swing != Swing::Stab {
         let f = h.attack_time;
         let reach = -PI / if aggressive { 1.5 } else { 2.25 };

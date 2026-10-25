@@ -9,6 +9,7 @@ use crate::state::State;
 use crate::{PartPose, rest};
 
 mod animals;
+mod bigmobs;
 mod creatures;
 mod humanoid;
 mod humanoids;
@@ -77,6 +78,7 @@ enum Family {
     Small(small::Small),
     Creature(creatures::Creature),
     Mob(mobs::Mob),
+    Big(bigmobs::Big),
 }
 
 /// The entity a layer is for, without the variants that share its model: `zombie_villager` for
@@ -174,6 +176,8 @@ impl Model {
                     Family::Creature(creature?)
                 } else if let Some(mob) = mobs::Mob::find(l, entity.as_str(), part) {
                     Family::Mob(mob?)
+                } else if let Some(big) = bigmobs::Big::find(l, entity.as_str(), part) {
+                    Family::Big(big?)
                 } else {
                     // The small families, or nothing done yet.
                     Family::Small(small::Small::find(l, entity.as_str(), part)??)
@@ -229,6 +233,7 @@ impl Model {
             Family::Small(f) => f.setup(state, &mut p),
             Family::Creature(f) => f.setup(state, &mut p),
             Family::Mob(f) => f.setup(state, &mut p),
+            Family::Big(f) => f.setup(state, &mut p),
         }
         p
     }
