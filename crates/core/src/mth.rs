@@ -24,6 +24,11 @@ pub fn lerp(t: f32, from: f32, to: f32) -> f32 {
     from + t * (to - from)
 }
 
+/// `Mth.triangleWave`: -1 to 1 and back, once every `period`.
+pub fn triangle_wave(f: f32, period: f32) -> f32 {
+    ((f % period - period * 0.5).abs() - period * 0.25) / (period * 0.25)
+}
+
 /// `Mth.clampedLerp`: `from` below 0, `to` above 1, the lerp between.
 pub fn clamped_lerp(t: f32, from: f32, to: f32) -> f32 {
     if t < 0.0 {

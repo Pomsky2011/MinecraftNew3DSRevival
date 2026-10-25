@@ -104,6 +104,16 @@ const DONE: &[&str] = &[
     "GuardianModel",
     "HappyGhastModel",
     "HappyGhastHarnessModel",
+    "IronGolemModel",
+    "VillagerModel",
+    "WitchModel",
+    "SnowGolemModel",
+    "SpiderModel",
+    "SilverfishModel",
+    "ShulkerModel",
+    "VexModel",
+    "ParrotModel",
+    "WitherBossModel",
 ];
 
 /// Where a sample hits a Java bug we fix (PARITY.md): the part and the pose field (0–2 position,

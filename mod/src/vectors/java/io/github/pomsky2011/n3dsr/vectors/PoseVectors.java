@@ -135,6 +135,17 @@ public final class PoseVectors {
 							item.newLayer();
 						}
 						sets.add("set " + name(field, fields) + " " + (held ? "held" : "empty"));
+					} else if (field.getType() == float[].class) {
+						// A few angles in a row (the wither's heads), each as the number fields are.
+						float[] value = (float[]) field.get(state);
+						for (int k = 0; k < value.length; k++) {
+							value[k] = random.nextFloat() * 360.0F - 180.0F;
+						}
+						StringBuilder bits = new StringBuilder();
+						for (float v : value) {
+							bits.append(' ').append(EntityGeometry.bits(v));
+						}
+						sets.add("set " + name(field, fields) + bits);
 					} else if (field.getType() == Vec3.class) {
 						// A position or direction (a guardian's eye and target), in doubles; or none,
 						// where the field starts out as none (so may be).
@@ -249,7 +260,7 @@ public final class PoseVectors {
 					continue;
 				}
 				boolean value = type == float.class || type == double.class || type == int.class || type == boolean.class || type.isEnum()
-					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class || type == Vec3.class;
+					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class || type == Vec3.class || type == float[].class;
 				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class || type == ItemStackRenderState.class) {
 					fields.add(field);
 				}

@@ -16,6 +16,8 @@ pub struct Living {
     pub walk_animation_speed: f32,
     /// 1 for adults, less for babies.
     pub age_scale: f32,
+    /// The body's yaw, which side heads (the wither's) turn relative to.
+    pub body_rot: f32,
     pub is_baby: bool,
     pub is_in_water: bool,
 }
@@ -30,6 +32,7 @@ impl Default for Living {
             walk_animation_pos: 0.0,
             walk_animation_speed: 0.0,
             age_scale: 1.0,
+            body_rot: 0.0,
             is_baby: false,
             is_in_water: false,
         }
@@ -689,6 +692,69 @@ pub struct HappyGhast {
     pub is_ridden: bool,
 }
 
+/// `IronGolemRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct IronGolem {
+    pub attack_ticks_remaining: f32,
+    pub offer_flower_tick: i32,
+}
+
+/// `VillagerRenderState` (and the wandering trader's).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Villager {
+    pub is_unhappy: bool,
+}
+
+/// `WitchRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Witch {
+    /// Decides how fast its nose twitches.
+    pub entity_id: i32,
+    pub is_holding_item: bool,
+}
+
+/// `ShulkerRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Shulker {
+    /// How far open, 0 to 1 (and past, while it peeks wide).
+    pub peek_amount: f32,
+    pub y_head_rot: f32,
+    pub y_body_rot: f32,
+}
+
+/// `VexRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Vex {
+    pub is_charging: bool,
+    pub right_hand_held: bool,
+    pub left_hand_held: bool,
+}
+
+/// `ParrotModel.Pose`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ParrotPose {
+    #[default]
+    Flying,
+    Standing,
+    Sitting,
+    Party,
+    OnShoulder,
+}
+
+/// `ParrotRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Parrot {
+    pub flap_angle: f32,
+    pub pose: ParrotPose,
+}
+
+/// `WitherRenderState`: where its two side heads look (degrees), by head.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Wither {
+    pub x_head_rots: [f32; 2],
+    pub y_head_rots: [f32; 2],
+}
+
 /// One entity's render state: what every living entity has, what humanoids have, and its own
 /// kind's.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -743,6 +809,13 @@ pub enum Kind {
     EvokerFangs(EvokerFangs),
     Guardian(Guardian),
     HappyGhast(HappyGhast),
+    IronGolem(IronGolem),
+    Villager(Villager),
+    Witch(Witch),
+    Shulker(Shulker),
+    Vex(Vex),
+    Parrot(Parrot),
+    Wither(Wither),
 }
 
 /// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
@@ -802,4 +875,11 @@ kind_of! {
     evoker_fangs: EvokerFangs => EvokerFangs,
     guardian: Guardian => Guardian,
     happy_ghast: HappyGhast => HappyGhast,
+    iron_golem: IronGolem => IronGolem,
+    villager: Villager => Villager,
+    witch: Witch => Witch,
+    shulker: Shulker => Shulker,
+    vex: Vex => Vex,
+    parrot: Parrot => Parrot,
+    wither: Wither => Wither,
 }

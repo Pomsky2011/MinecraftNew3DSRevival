@@ -4,9 +4,10 @@
 use n3dsr_pose::state::{
     Allay, Arm, ArmPose, Armadillo, ArmorStand, Arrow, Avatar, Axolotl, Bat, Bee, Boat, Breeze,
     Camel, Chicken, CopperGolem, Creaking, Dolphin, EndCrystal, Enderman, Equine, EvokerFangs,
-    Feline, Frog, Goat, Guardian, Hand, HappyGhast, Hoglin, Kind, Kinetic, Llama, Nautilus, Panda,
-    Phantom, Piglin, PiglinArmPose, PolarBear, Rabbit, Sheep, Skeleton, Slime, Sniffer, Squid,
-    State, Swing, Turtle, Warden, Wolf, Zombie,
+    Feline, Frog, Goat, Guardian, Hand, HappyGhast, Hoglin, IronGolem, Kind, Kinetic, Llama,
+    Nautilus, Panda, Parrot, ParrotPose, Phantom, Piglin, PiglinArmPose, PolarBear, Rabbit, Sheep,
+    Shulker, Skeleton, Slime, Sniffer, Squid, State, Swing, Turtle, Vex, Villager, Warden, Witch,
+    Wither, Wolf, Zombie,
 };
 
 pub fn flag(value: &str) -> bool {
@@ -37,6 +38,11 @@ fn double3(value: &str) -> Option<[f64; 3]> {
         .map(|f| f64::from_bits(u64::from_str_radix(f, 16).unwrap()))
         .collect();
     Some([v[0], v[1], v[2]])
+}
+
+fn two(value: &str) -> [f32; 2] {
+    let v: Vec<f32> = value.split(' ').map(bits).collect();
+    [v[0], v[1]]
 }
 
 fn arm(value: &str) -> Arm {
@@ -109,10 +115,18 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         Guardian::default(),
         HappyGhast::default(),
     );
+    let (mut golem_iron, mut villager, mut witch) =
+        (IronGolem::default(), Villager::default(), Witch::default());
+    let (mut shulker, mut vex, mut parrot, mut wither) = (
+        Shulker::default(),
+        Vex::default(),
+        Parrot::default(),
+        Wither::default(),
+    );
     for &(field, value) in sets {
         // The armor stand's own fields keep their class; the rest are the same field wherever.
         let name = match field.split_once('.') {
-            Some(("ArmorStandRenderState", _)) => field,
+            Some(("ArmorStandRenderState" | "ParrotRenderState", _)) => field,
             Some((_, name)) => name,
             None => field,
         };
@@ -168,7 +182,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isLayingEgg" => turtle.is_laying_egg = flag(value),
             "hasEgg" => turtle.has_egg = flag(value),
             "standScale" => bear.stand_scale = bits(value),
-            "isUnhappy" => panda.is_unhappy = flag(value),
+            "isUnhappy" => {
+                panda.is_unhappy = flag(value);
+                villager.is_unhappy = flag(value);
+            }
             "isSneezing" => panda.is_sneezing = flag(value),
             "sneezeTime" => panda.sneeze_time = value.parse().unwrap(),
             "isEating" => panda.is_eating = flag(value),
@@ -261,7 +278,14 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "isResting" => bat.is_resting = flag(value),
             "flyAnimationState" => bat.fly = started(value),
             "restAnimationState" => bat.rest = started(value),
-            "rightHandItemState" | "leftHandItemState" => golem.holding |= value == "held",
+            "rightHandItemState" => {
+                golem.holding |= value == "held";
+                vex.right_hand_held = value == "held";
+            }
+            "leftHandItemState" => {
+                golem.holding |= value == "held";
+                vex.left_hand_held = value == "held";
+            }
             "interactionGetItem" => golem.get_item = started(value),
             "interactionGetNoItem" => golem.get_no_item = started(value),
             "interactionDropItem" => golem.drop_item = started(value),
@@ -341,6 +365,28 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "lookDirection" => guardian.look_direction = double3(value),
             "lookAtPosition" => guardian.look_at_position = double3(value),
             "bodyItem" => ghast.has_body_item = value != "empty",
+            "bodyRot" => living.body_rot = bits(value),
+            "attackTicksRemaining" => golem_iron.attack_ticks_remaining = bits(value),
+            "offerFlowerTick" => golem_iron.offer_flower_tick = value.parse().unwrap(),
+            "entityId" => witch.entity_id = value.parse().unwrap(),
+            "isHoldingItem" => witch.is_holding_item = flag(value),
+            "peekAmount" => shulker.peek_amount = bits(value),
+            "yHeadRot" => shulker.y_head_rot = bits(value),
+            "yBodyRot" => shulker.y_body_rot = bits(value),
+            "isCharging" => vex.is_charging = flag(value),
+            "flapAngle" => parrot.flap_angle = bits(value),
+            "ParrotRenderState.pose" => {
+                parrot.pose = match value {
+                    "FLYING" => ParrotPose::Flying,
+                    "STANDING" => ParrotPose::Standing,
+                    "SITTING" => ParrotPose::Sitting,
+                    "PARTY" => ParrotPose::Party,
+                    "ON_SHOULDER" => ParrotPose::OnShoulder,
+                    _ => panic!("no parrot pose {value}"),
+                }
+            }
+            "xHeadRots" => wither.x_head_rots = two(value),
+            "yHeadRots" => wither.y_head_rots = two(value),
             // Not read by any family done yet; a family that reads one fails until it's here.
             _ => {}
         }
@@ -393,6 +439,13 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         "EvokerFangsRenderState" => Kind::EvokerFangs(fangs),
         "GuardianRenderState" => Kind::Guardian(guardian),
         "HappyGhastRenderState" => Kind::HappyGhast(ghast),
+        "IronGolemRenderState" => Kind::IronGolem(golem_iron),
+        "VillagerRenderState" => Kind::Villager(villager),
+        "WitchRenderState" => Kind::Witch(witch),
+        "ShulkerRenderState" => Kind::Shulker(shulker),
+        "VexRenderState" => Kind::Vex(vex),
+        "ParrotRenderState" => Kind::Parrot(parrot),
+        "WitherRenderState" => Kind::Wither(wither),
         _ => Kind::Plain,
     };
     state

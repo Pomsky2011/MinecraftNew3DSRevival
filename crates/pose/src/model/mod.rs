@@ -13,6 +13,7 @@ mod creatures;
 mod humanoid;
 mod humanoids;
 mod keyframed;
+mod mobs;
 mod quadruped;
 mod small;
 
@@ -75,6 +76,7 @@ enum Family {
     Dolphin(Dolphin),
     Small(small::Small),
     Creature(creatures::Creature),
+    Mob(mobs::Mob),
 }
 
 /// The entity a layer is for, without the variants that share its model: `zombie_villager` for
@@ -170,6 +172,8 @@ impl Model {
             _ => {
                 if let Some(creature) = creatures::Creature::find(l, entity.as_str(), part) {
                     Family::Creature(creature?)
+                } else if let Some(mob) = mobs::Mob::find(l, entity.as_str(), part) {
+                    Family::Mob(mob?)
                 } else {
                     // The small families, or nothing done yet.
                     Family::Small(small::Small::find(l, entity.as_str(), part)??)
@@ -224,6 +228,7 @@ impl Model {
             Family::Dolphin(f) => f.setup(state, &mut p),
             Family::Small(f) => f.setup(state, &mut p),
             Family::Creature(f) => f.setup(state, &mut p),
+            Family::Mob(f) => f.setup(state, &mut p),
         }
         p
     }
