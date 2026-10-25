@@ -17,7 +17,6 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
-use std::time::Duration;
 
 use n3dsr_assets::image::Image;
 use n3dsr_assets::skin;
@@ -31,7 +30,6 @@ const REDIRECTS: u32 = 5;
 const CHUNK: usize = 0x4000;
 /// TLS in software, and the big integers its signatures are checked with, are stack-hungry.
 const STACK: usize = 0x80000;
-const TIMEOUT: Duration = Duration::from_secs(15);
 /// An app's main thread has 0x30; the fetch yields to it.
 const PRIORITY: i32 = 0x31;
 /// App threads go on cores 2 and 3 (DESIGN.md §4.4.1).
@@ -405,12 +403,9 @@ fn secure_once(url: &str) -> Result<Answer, Error> {
         .map_err(|e| tls("resolving")(&e))?
         .next()
         .ok_or_else(|| Error::Tls("resolving: no address".into()))?;
-    let mut tcp =
-        TcpStream::connect_timeout(&address, TIMEOUT).map_err(|e| tls("connecting")(&e))?;
-    tcp.set_read_timeout(Some(TIMEOUT))
-        .map_err(|e| tls("socket")(&e))?;
-    tcp.set_write_timeout(Some(TIMEOUT))
-        .map_err(|e| tls("socket")(&e))?;
+    let mut tcp = TcpStream::connect(address).map_err(|e| tls("connecting")(&e))?;
+    // No socket timeouts: the console's socket layer has no SO_RCVTIMEO ("protocol not
+    // available"), so a server that stalls stalls this thread, and nothing else.
 
     let mut roots = rustls::RootCertStore::empty();
     roots
