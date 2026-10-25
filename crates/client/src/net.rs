@@ -3,15 +3,21 @@
 //! textures it names, and OptiFine's cape for the name. Fetched files are cached on the SD card
 //! and used when a fetch fails.
 //!
-//! Mojang's servers speak only TLS 1.2 with ECDHE suites (checked from a PC), chained to DigiCert
-//! Global Root G2, which the console doesn't know: it's added to each secure request. Whether the
-//! console's TLS stack takes those suites is what the first run on hardware shows.
+//! Mojang's servers speak only TLS 1.2 with ECDHE suites or TLS 1.3, which the console's own TLS
+//! can't complete a handshake with (even with certificate checks off, it fails: tried on hardware
+//! 2025-10-25). So `https` requests run TLS in software, rustls with a RustCrypto provider, over
+//! a plain socket, checking the chain against DigiCert Global Root G2. `http` ones go through
+//! `httpc`.
 
 use std::collections::HashMap;
 use std::ffi::{CString, c_void};
 use std::fs;
+use std::io::{Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
+use std::time::Duration;
 
 use n3dsr_assets::image::Image;
 use n3dsr_assets::skin;
@@ -23,7 +29,9 @@ const DIGICERT_GLOBAL_ROOT_G2: &[u8] = include_bytes!("../certs/digicert_global_
 const LIMIT: usize = 1 << 20;
 const REDIRECTS: u32 = 5;
 const CHUNK: usize = 0x4000;
-const STACK: usize = 0x10000;
+/// TLS in software, and the big integers its signatures are checked with, are stack-hungry.
+const STACK: usize = 0x80000;
+const TIMEOUT: Duration = Duration::from_secs(15);
 /// An app's main thread has 0x30; the fetch yields to it.
 const PRIORITY: i32 = 0x31;
 /// App threads go on cores 2 and 3 (DESIGN.md §4.4.1).
@@ -86,12 +94,26 @@ unsafe extern "C" fn run(job: *mut c_void) {
     job();
 }
 
+/// A URL's host, for notes that must fit the bottom screen.
+fn host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split('/').next().unwrap_or(rest)
+}
+
 fn cache_dir(account: &Account) -> PathBuf {
     PathBuf::from(format!("sdmc:/3ds/n3dsr/cache/{}", account.uuid))
 }
 
 fn fetch(account: &Account) -> PlayerTextures {
     let mut found = PlayerTextures::default();
+    // Sockets (the secure requests') need the console's socket service.
+    let _sockets = match ctru::services::soc::Soc::new() {
+        Ok(soc) => Some(soc),
+        Err(e) => {
+            found.notes.push(format!("no sockets: {e}"));
+            None
+        }
+    };
     let cache = cache_dir(account);
     let _ = fs::create_dir_all(&cache);
     let http = match Http::new() {
@@ -105,7 +127,7 @@ fn fetch(account: &Account) -> PlayerTextures {
         http.as_ref().and_then(|h| match h.get(url) {
             Ok(body) => Some(body),
             Err(e) => {
-                notes.push(format!("{url}: {e}"));
+                notes.push(format!("{}: {e}", host(url)));
                 None
             }
         })
@@ -197,6 +219,8 @@ fn fetch(account: &Account) -> PlayerTextures {
             .map_err(|e| found.notes.push(format!("OptiFine cape: {e}")))
             .ok()
     });
+    // The whole story for whoever reads the SD card.
+    let _ = fs::write(cache.join("notes.txt"), found.notes.join("\n"));
     found
 }
 
@@ -224,6 +248,8 @@ pub enum Error {
     Service(&'static str, i32),
     TooBig,
     Redirects,
+    /// A secure request failed: the socket, the handshake, the certificates or the reply.
+    Tls(String),
 }
 
 impl std::fmt::Display for Error {
@@ -242,6 +268,7 @@ impl std::fmt::Display for Error {
             }
             Self::TooBig => write!(f, "larger than {LIMIT} bytes"),
             Self::Redirects => write!(f, "too many redirects"),
+            Self::Tls(what) => write!(f, "{what}"),
         }
     }
 }
@@ -263,7 +290,12 @@ impl Http {
     fn get(&self, url: &str) -> Result<Vec<u8>, Error> {
         let mut url = url.to_owned();
         for _ in 0..REDIRECTS {
-            match self.once(&url)? {
+            let answer = if url.starts_with("https:") {
+                secure_once(&url)?
+            } else {
+                self.once(&url)?
+            };
+            match answer {
                 Answer::Body(body) => return Ok(body),
                 Answer::Redirect(to) => url = to,
             }
@@ -284,16 +316,6 @@ impl Http {
         let context = &mut context.0;
         // SAFETY: `context` is open until `Context` drops; every pointer outlives its call.
         unsafe {
-            if url.starts_with("https:") {
-                check(
-                    "httpcAddTrustedRootCA",
-                    ctru_sys::httpcAddTrustedRootCA(
-                        context,
-                        DIGICERT_GLOBAL_ROOT_G2.as_ptr(),
-                        DIGICERT_GLOBAL_ROOT_G2.len() as u32,
-                    ),
-                )?;
-            }
             check(
                 "httpcSetKeepAlive",
                 ctru_sys::httpcSetKeepAlive(context, ctru_sys::HTTPC_KEEPALIVE_DISABLED),
@@ -363,6 +385,99 @@ impl Drop for Http {
         // SAFETY: matches `httpcInit`.
         unsafe { ctru_sys::httpcExit() };
     }
+}
+
+/// One GET of an `https` URL, over TLS run here. HTTP/1.0 with the connection closed after, so the
+/// body is whatever follows the headers, never chunked.
+fn secure_once(url: &str) -> Result<Answer, Error> {
+    let tls = |what: &str| {
+        let what = what.to_owned();
+        move |e: &dyn std::fmt::Display| Error::Tls(format!("{what}: {e}"))
+    };
+    let rest = url
+        .strip_prefix("https://")
+        .ok_or_else(|| Error::Tls("not an https URL".into()))?;
+    let (host, path) = rest
+        .split_once('/')
+        .map_or((rest, "/".to_owned()), |(h, p)| (h, format!("/{p}")));
+    let address = (host, 443)
+        .to_socket_addrs()
+        .map_err(|e| tls("resolving")(&e))?
+        .next()
+        .ok_or_else(|| Error::Tls("resolving: no address".into()))?;
+    let mut tcp =
+        TcpStream::connect_timeout(&address, TIMEOUT).map_err(|e| tls("connecting")(&e))?;
+    tcp.set_read_timeout(Some(TIMEOUT))
+        .map_err(|e| tls("socket")(&e))?;
+    tcp.set_write_timeout(Some(TIMEOUT))
+        .map_err(|e| tls("socket")(&e))?;
+
+    let mut roots = rustls::RootCertStore::empty();
+    roots
+        .add(rustls::pki_types::CertificateDer::from(
+            DIGICERT_GLOBAL_ROOT_G2.to_vec(),
+        ))
+        .map_err(|e| tls("root certificate")(&e))?;
+    let config =
+        rustls::ClientConfig::builder_with_provider(Arc::new(rustls_rustcrypto::provider()))
+            .with_safe_default_protocol_versions()
+            .map_err(|e| tls("protocol versions")(&e))?
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+    let name = rustls::pki_types::ServerName::try_from(host.to_owned())
+        .map_err(|e| tls("server name")(&e))?;
+    let mut connection =
+        rustls::ClientConnection::new(Arc::new(config), name).map_err(|e| tls("handshake")(&e))?;
+    let mut stream = rustls::Stream::new(&mut connection, &mut tcp);
+    write!(
+        stream,
+        "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: n3dsr\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|e| tls("request")(&e))?;
+
+    let mut reply = Vec::new();
+    let mut chunk = [0u8; CHUNK];
+    loop {
+        match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => {
+                reply.extend_from_slice(&chunk[..n]);
+                if reply.len() > LIMIT + 4096 {
+                    return Err(Error::TooBig);
+                }
+            }
+            // A server that closes without saying so ends the reply as well.
+            Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof && !reply.is_empty() => break,
+            Err(e) => return Err(tls("reading")(&e)),
+        }
+    }
+    let split = reply
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .ok_or_else(|| Error::Tls("reply: no end of headers".into()))?;
+    let head = String::from_utf8_lossy(&reply[..split]);
+    let mut lines = head.lines();
+    let status: u32 = lines
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .and_then(|code| code.parse().ok())
+        .ok_or_else(|| Error::Tls("reply: no status".into()))?;
+    if matches!(status, 301 | 302 | 303 | 307 | 308) {
+        let location = lines
+            .filter_map(|l| l.split_once(':'))
+            .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+            .map(|(_, value)| value.trim().to_owned())
+            .ok_or_else(|| Error::Tls("redirect with no Location".into()))?;
+        return Ok(Answer::Redirect(location));
+    }
+    if status != 200 {
+        return Err(Error::Status(status));
+    }
+    let body = reply[split + 4..].to_vec();
+    if body.len() > LIMIT {
+        return Err(Error::TooBig);
+    }
+    Ok(Answer::Body(body))
 }
 
 enum Answer {

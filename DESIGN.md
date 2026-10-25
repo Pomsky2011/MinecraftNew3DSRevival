@@ -522,6 +522,13 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   `textures.minecraft.net`, and OptiFine's cape by name over plain HTTP. An in-app setting picks
   the cape (Mojang, OptiFine, none), Mojang's first by default. Fetched files are cached on the SD
   card and refreshed once per launch; offline, the cache or a default skin is used.
+- 2026-10-25 (user): the console's own TLS (`httpc`) can't complete a handshake with Mojang's
+  servers (error 0xd8a0a03c even with certificate checks off), so `https` requests run TLS in
+  software on the console: rustls with a RustCrypto provider (`rustls-rustcrypto-azul`: pure Rust,
+  TLS 1.3 / 1.2 ECDHE, RSA signature checks), over a plain socket, checking the chain against
+  DigiCert Global Root G2 (embedded). Checked against the live session server from a PC first.
+  `http` requests (textures, OptiFine capes) still use `httpc`. Replaces the "added to the HTTP
+  context" wording of the entry above. Not audited; carries only a skin's profile, no secrets.
 
 ## 14. Steps
 

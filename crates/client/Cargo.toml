@@ -15,6 +15,10 @@ n3dsr-pose = { path = "../pose", default-features = false }
 n3dsr-core = { path = "../core", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# TLS in software: the console's own TLS can't complete a handshake with Mojang's servers
+# (DESIGN.md §13, 2026-10-25). Pure Rust, so it builds for the 3DS.
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12"] }
+rustls-rustcrypto-azul = { version = "0.1", default-features = false, features = ["std", "tls12", "zeroize"] }
 # rust3ds publishes none of these to crates.io. The git specs must stay identical to the ones
 # citro3d uses itself (no `rev`), or Cargo sees two ctru-sys crates linking `ctru`; Cargo.lock
 # pins the commits instead.
