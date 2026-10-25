@@ -34,6 +34,148 @@ impl Default for Living {
     }
 }
 
+/// `HumanoidArm`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Arm {
+    #[default]
+    Right,
+    Left,
+}
+
+/// `InteractionHand`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Hand {
+    #[default]
+    Main,
+    Off,
+}
+
+/// `HumanoidModel.ArmPose`: how an arm holds what it holds.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ArmPose {
+    #[default]
+    Empty,
+    Item,
+    Block,
+    BowAndArrow,
+    ThrowTrident,
+    CrossbowCharge,
+    CrossbowHold,
+    Spyglass,
+    TootHorn,
+    Brush,
+    Spear,
+}
+
+impl ArmPose {
+    /// Held in both hands: the other arm's pose then follows this one's.
+    pub fn is_two_handed(self) -> bool {
+        matches!(
+            self,
+            ArmPose::BowAndArrow | ArmPose::CrossbowCharge | ArmPose::CrossbowHold
+        )
+    }
+
+    /// Poses the other arm too, so the other arm's own pose isn't applied.
+    pub fn affects_offhand_pose(self) -> bool {
+        matches!(
+            self,
+            ArmPose::BowAndArrow
+                | ArmPose::ThrowTrident
+                | ArmPose::CrossbowCharge
+                | ArmPose::CrossbowHold
+                | ArmPose::Spear
+        )
+    }
+}
+
+/// `SwingAnimationType`: how the arm moves when attacking.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Swing {
+    None,
+    #[default]
+    Whack,
+    Stab,
+}
+
+/// What models read of a held spear: its `KineticWeapon` component (the item's data). Durations
+/// in ticks; `None` where the item has no such condition.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Kinetic {
+    pub delay_ticks: i32,
+    pub dismount_ticks: Option<i32>,
+    pub knockback_ticks: Option<i32>,
+    pub damage_ticks: Option<i32>,
+    pub forward_movement: f32,
+}
+
+/// `HumanoidRenderState` (with `ArmedEntityRenderState` under it): what anything shaped like a
+/// player has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Humanoid {
+    pub main_arm: Arm,
+    pub right_arm_pose: ArmPose,
+    pub left_arm_pose: ArmPose,
+    /// The spear in each hand, if it holds one.
+    pub right_hand_kinetic: Option<Kinetic>,
+    pub left_hand_kinetic: Option<Kinetic>,
+    pub swing: Swing,
+    /// How far into an attack swing, 0 to 1 (0 not swinging).
+    pub attack_time: f32,
+    pub attack_arm: Arm,
+    /// How far into swimming (or crawling), 0 to 1.
+    pub swim_amount: f32,
+    /// What walking is divided by (more while flying with elytra).
+    pub speed_value: f32,
+    pub max_crossbow_charge_duration: f32,
+    pub ticks_using_item: f32,
+    pub use_item_hand: Hand,
+    pub is_crouching: bool,
+    pub is_fall_flying: bool,
+    pub is_passenger: bool,
+    pub is_using_item: bool,
+    /// The undead (zombies, skeletons, zombified piglins) use their main hand's item for either
+    /// arm (`UndeadRenderState`).
+    pub undead: bool,
+}
+
+impl Default for Humanoid {
+    fn default() -> Self {
+        Humanoid {
+            main_arm: Arm::Right,
+            right_arm_pose: ArmPose::Empty,
+            left_arm_pose: ArmPose::Empty,
+            right_hand_kinetic: None,
+            left_hand_kinetic: None,
+            swing: Swing::Whack,
+            attack_time: 0.0,
+            attack_arm: Arm::Right,
+            swim_amount: 0.0,
+            speed_value: 1.0,
+            max_crossbow_charge_duration: 0.0,
+            ticks_using_item: 0.0,
+            use_item_hand: Hand::Main,
+            is_crouching: false,
+            is_fall_flying: false,
+            is_passenger: false,
+            is_using_item: false,
+            undead: false,
+        }
+    }
+}
+
+impl Humanoid {
+    /// The spear the arm uses (`getUseItemStackForArm`): its own hand's, or for the undead the
+    /// main hand's.
+    pub fn kinetic_for(&self, arm: Arm) -> Option<Kinetic> {
+        let arm = if self.undead { self.main_arm } else { arm };
+        match arm {
+            Arm::Right => self.right_hand_kinetic,
+            Arm::Left => self.left_hand_kinetic,
+        }
+    }
+}
+
 /// `SheepRenderState`: how far into eating grass its head is.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Sheep {
@@ -94,10 +236,124 @@ impl Default for Goat {
     }
 }
 
-/// One entity's render state: what every living entity has, and its own kind's.
+/// The undead's: zombies (and their villagers, drowned, giants, husks), zombified piglins.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Zombie {
+    /// Arms raised, reaching for a target.
+    pub is_aggressive: bool,
+}
+
+/// `SkeletonRenderState` (and the bogged's).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Skeleton {
+    pub is_aggressive: bool,
+    pub is_holding_bow: bool,
+    /// A bogged's mushrooms cut off.
+    pub is_sheared: bool,
+}
+
+/// `EndermanRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Enderman {
+    /// Holding a block (which block doesn't matter to the pose).
+    pub carrying: bool,
+    /// Staring, mouth open.
+    pub is_creepy: bool,
+}
+
+/// `PiglinArmPose`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PiglinArmPose {
+    AttackingWithMeleeWeapon,
+    CrossbowHold,
+    CrossbowCharge,
+    AdmiringItem,
+    Dancing,
+    #[default]
+    Default,
+}
+
+/// `PiglinRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Piglin {
+    pub arm_pose: PiglinArmPose,
+    /// The game's own field (`maxCrossbowChageDuration`), apart from the humanoid one.
+    pub max_crossbow_charge_duration: f32,
+}
+
+/// `ArmorStandRenderState`: each limb's pose (x, y, z in degrees), as set by commands or books.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmorStand {
+    /// The stand's own turn, which its base plate counters.
+    pub y_rot: f32,
+    pub show_arms: bool,
+    pub show_base_plate: bool,
+    pub head: [f32; 3],
+    pub body: [f32; 3],
+    pub left_arm: [f32; 3],
+    pub right_arm: [f32; 3],
+    pub left_leg: [f32; 3],
+    pub right_leg: [f32; 3],
+}
+
+impl Default for ArmorStand {
+    /// As the game makes one (`ArmorStand.DEFAULT_*_POSE`).
+    fn default() -> Self {
+        ArmorStand {
+            y_rot: 0.0,
+            show_arms: false,
+            show_base_plate: true,
+            head: [0.0, 0.0, 0.0],
+            body: [0.0, 0.0, 0.0],
+            left_arm: [-10.0, 0.0, -10.0],
+            right_arm: [-15.0, 0.0, 10.0],
+            left_leg: [-1.0, 0.0, -1.0],
+            right_leg: [1.0, 0.0, 1.0],
+        }
+    }
+}
+
+/// `AvatarRenderState`: a player (or mannequin).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Avatar {
+    /// Only the head is drawn.
+    pub is_spectator: bool,
+    /// The skin's outer layers, as chosen in Skin Customization.
+    pub show_hat: bool,
+    pub show_jacket: bool,
+    pub show_left_pants: bool,
+    pub show_right_pants: bool,
+    pub show_left_sleeve: bool,
+    pub show_right_sleeve: bool,
+    /// The cape's swing (degrees), from the player's motion.
+    pub cape_flap: f32,
+    pub cape_lean: f32,
+    pub cape_lean2: f32,
+}
+
+impl Default for Avatar {
+    fn default() -> Self {
+        Avatar {
+            is_spectator: false,
+            show_hat: true,
+            show_jacket: true,
+            show_left_pants: true,
+            show_right_pants: true,
+            show_left_sleeve: true,
+            show_right_sleeve: true,
+            cape_flap: 0.0,
+            cape_lean: 0.0,
+            cape_lean2: 0.0,
+        }
+    }
+}
+
+/// One entity's render state: what every living entity has, what humanoids have, and its own
+/// kind's.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct State {
     pub living: Living,
+    pub humanoid: Humanoid,
     pub kind: Kind,
 }
 
@@ -110,4 +366,39 @@ pub enum Kind {
     PolarBear(PolarBear),
     Panda(Panda),
     Goat(Goat),
+    Zombie(Zombie),
+    Skeleton(Skeleton),
+    Enderman(Enderman),
+    Piglin(Piglin),
+    ArmorStand(ArmorStand),
+    Avatar(Avatar),
+}
+
+/// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
+/// with another entity's state).
+macro_rules! kind_of {
+    ($($name:ident: $variant:ident => $ty:ty),* $(,)?) => {
+        impl Kind {
+            $(pub fn $name(&self) -> $ty {
+                match self {
+                    Kind::$variant(kind) => *kind,
+                    _ => Default::default(),
+                }
+            })*
+        }
+    };
+}
+
+kind_of! {
+    sheep: Sheep => Sheep,
+    turtle: Turtle => Turtle,
+    polar_bear: PolarBear => PolarBear,
+    panda: Panda => Panda,
+    goat: Goat => Goat,
+    zombie: Zombie => Zombie,
+    skeleton: Skeleton => Skeleton,
+    enderman: Enderman => Enderman,
+    piglin: Piglin => Piglin,
+    armor_stand: ArmorStand => ArmorStand,
+    avatar: Avatar => Avatar,
 }

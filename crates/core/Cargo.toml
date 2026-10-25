@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[dependencies]
+# Java's Math.pow, sin and the like, computed the same on every platform (Rust's own call the
+# platform's libm, which differs between the PC and the 3DS).
+libm = "0.2"
+
 # One feature per build base (DESIGN.md §5.6); exactly one is on per build, which build.rs checks.
 # The default is the release being built first; another is chosen with
 # `--no-default-features --features mc1_X_Y`.

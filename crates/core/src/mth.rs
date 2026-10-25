@@ -19,6 +19,88 @@ pub fn cos(x: f64) -> f32 {
     SIN[((x * SCALE + 16384.0) as i64 & 65535) as usize]
 }
 
+/// `Mth.lerp`: `from + t * (to - from)`.
+pub fn lerp(t: f32, from: f32, to: f32) -> f32 {
+    from + t * (to - from)
+}
+
+/// `Mth.inverseLerp`: how far `value` is from `from` to `to`.
+pub fn inverse_lerp(value: f32, from: f32, to: f32) -> f32 {
+    (value - from) / (to - from)
+}
+
+/// `Mth.clamp`: `min` below it, else `Math.min(value, max)`.
+pub fn clamp(value: f32, min: f32, max: f32) -> f32 {
+    if value < min {
+        min
+    } else {
+        java_min(value, max)
+    }
+}
+
+/// `Math.clamp(float, float, float)`: `Math.min(max, Math.max(value, min))`.
+pub fn java_clamp(value: f32, min: f32, max: f32) -> f32 {
+    java_min(max, java_max(value, min))
+}
+
+/// `Math.min(float, float)`: NaN if either is, and -0 below +0, unlike Rust's `f32::min`.
+pub fn java_min(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        f32::NAN
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() { a } else { b }
+    } else if a <= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// `Math.max(float, float)`, likewise.
+pub fn java_max(a: f32, b: f32) -> f32 {
+    if a.is_nan() || b.is_nan() {
+        f32::NAN
+    } else if a == 0.0 && b == 0.0 {
+        if a.is_sign_negative() { b } else { a }
+    } else if a >= b {
+        a
+    } else {
+        b
+    }
+}
+
+/// `Mth.sqrt`: `(float) Math.sqrt(f)`.
+pub fn sqrt(f: f32) -> f32 {
+    (f as f64).sqrt() as f32
+}
+
+/// `Mth.wrapDegrees(float)`: into -180 to 180.
+pub fn wrap_degrees(degrees: f32) -> f32 {
+    let mut wrapped = degrees % 360.0;
+    if wrapped >= 180.0 {
+        wrapped -= 360.0;
+    }
+    if wrapped < -180.0 {
+        wrapped += 360.0;
+    }
+    wrapped
+}
+
+/// Java's `Math.pow`, the same on every platform.
+pub fn pow(base: f64, exponent: f64) -> f64 {
+    libm::pow(base, exponent)
+}
+
+/// Java's `Math.sin` (the real one, not `Mth`'s table), the same on every platform.
+pub fn real_sin(x: f64) -> f64 {
+    libm::sin(x)
+}
+
+/// Java's `Math.atan2`, the same on every platform.
+pub fn real_atan2(y: f64, x: f64) -> f64 {
+    libm::atan2(y, x)
+}
+
 /// `Mth.rotLerpRad`: from `from` towards `to` (radians) by `t`, the short way round.
 pub fn rot_lerp_rad(t: f32, from: f32, to: f32) -> f32 {
     let (half, whole) = (std::f64::consts::PI as f32, std::f64::consts::TAU as f32);

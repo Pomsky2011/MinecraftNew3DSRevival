@@ -8,7 +8,10 @@ use std::fs;
 
 use n3dsr_assets::entitymodel::EntityModels;
 use n3dsr_pose::model::Model;
-use n3dsr_pose::state::{Goat, Kind, Panda, PolarBear, Sheep, State, Turtle};
+
+mod state;
+
+use state::{flag, state};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -27,6 +30,20 @@ const DONE: &[&str] = &[
     "PolarBearModel",
     "PandaModel",
     "GoatModel",
+    "ZombieModel",
+    "GiantZombieModel",
+    "ZombieVillagerModel",
+    "DrownedModel",
+    "SkeletonModel",
+    "BoggedModel",
+    "EndermanModel",
+    "PiglinModel",
+    "ZombifiedPiglinModel",
+    "ArmorStandArmorModel",
+    "ArmorStandModel",
+    "PlayerModel",
+    "PlayerCapeModel",
+    "PlayerEarsModel",
 ];
 
 /// Where a sample hits a Java bug we fix (PARITY.md): the part and the pose field (0–2 position,
@@ -38,62 +55,6 @@ fn fixed(class: &str, sets: &[(&str, &str)]) -> Option<(&'static str, usize)> {
     let sneezing = get("isSneezing") == Some("true");
     let time: i32 = get("sneezeTime").map_or(0, |t| t.parse().unwrap());
     (class == "PandaModel" && sneezing && (16..20).contains(&time)).then_some(("/head", 3))
-}
-
-fn flag(value: &str) -> bool {
-    value == "true"
-}
-
-fn bits(field: &str) -> f32 {
-    f32::from_bits(u32::from_str_radix(field, 16).unwrap())
-}
-
-/// A render state from the vectors' `set` lines, by the game's field names.
-fn state(kind: &str, sets: &[(&str, &str)]) -> State {
-    let mut state = State::default();
-    let (mut sheep, mut turtle, mut bear) =
-        (Sheep::default(), Turtle::default(), PolarBear::default());
-    let (mut panda, mut goat) = (Panda::default(), Goat::default());
-    for &(field, value) in sets {
-        let living = &mut state.living;
-        match field {
-            "ageInTicks" => living.age_in_ticks = bits(value),
-            "isBaby" => living.is_baby = flag(value),
-            "xRot" => living.x_rot = bits(value),
-            "yRot" => living.y_rot = bits(value),
-            "walkAnimationPos" => living.walk_animation_pos = bits(value),
-            "walkAnimationSpeed" => living.walk_animation_speed = bits(value),
-            "ageScale" => living.age_scale = bits(value),
-            "headEatPositionScale" => sheep.head_eat_position_scale = bits(value),
-            "headEatAngleScale" => sheep.head_eat_angle_scale = bits(value),
-            "isOnLand" => turtle.is_on_land = flag(value),
-            "isLayingEgg" => turtle.is_laying_egg = flag(value),
-            "hasEgg" => turtle.has_egg = flag(value),
-            "standScale" => bear.stand_scale = bits(value),
-            "isUnhappy" => panda.is_unhappy = flag(value),
-            "isSneezing" => panda.is_sneezing = flag(value),
-            "sneezeTime" => panda.sneeze_time = value.parse().unwrap(),
-            "isEating" => panda.is_eating = flag(value),
-            "isScared" => panda.is_scared = flag(value),
-            "sitAmount" => panda.sit_amount = bits(value),
-            "lieOnBackAmount" => panda.lie_on_back_amount = bits(value),
-            "rollAmount" => panda.roll_amount = bits(value),
-            "hasLeftHorn" => goat.has_left_horn = flag(value),
-            "hasRightHorn" => goat.has_right_horn = flag(value),
-            "rammingXHeadRot" => goat.ramming_x_head_rot = bits(value),
-            // Not read by any family done yet; a family that reads one fails until it's here.
-            _ => {}
-        }
-    }
-    state.kind = match kind {
-        "SheepRenderState" => Kind::Sheep(sheep),
-        "TurtleRenderState" => Kind::Turtle(turtle),
-        "PolarBearRenderState" => Kind::PolarBear(bear),
-        "PandaRenderState" => Kind::Panda(panda),
-        "GoatRenderState" => Kind::Goat(goat),
-        _ => Kind::Plain,
-    };
-    state
 }
 
 #[test]
@@ -113,7 +74,8 @@ fn poses_as_the_game_does() {
         let [_, id, root, class, kind] = line.split(' ').collect::<Vec<_>>()[..] else {
             panic!("not a model: {line}");
         };
-        let layer = models.layers.iter().find(|l| l.id == id).unwrap();
+        let index = models.layers.iter().position(|l| l.id == id).unwrap();
+        let layer = &models.layers[index];
         // The model's root and the parts under it, which the helper writes in layer order.
         let root_path = if root == "-" { "" } else { root };
         let start = layer
@@ -125,7 +87,7 @@ fn poses_as_the_game_does() {
             .iter()
             .take_while(|p| p.path == root_path || p.path.starts_with(&format!("{root_path}/")))
             .count();
-        let model = Model::for_layer(layer);
+        let model = Model::for_layer(&models, index);
         if model.is_none() {
             assert!(
                 !DONE.contains(&class),
@@ -159,7 +121,7 @@ fn poses_as_the_game_does() {
                 .collect();
             let Some(model) = &model else { continue };
             samples += 1;
-            let ours = model.pose(layer, &state(kind, &sets));
+            let ours = model.pose(&models, &state(kind, &sets));
             let fixed = fixed(class, &sets);
             for (k, theirs) in theirs.iter().enumerate() {
                 let pose = &ours[start + k];

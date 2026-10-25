@@ -1,20 +1,30 @@
 //! Procedural animation: each model family's `setupAnim`, reimplemented from what it does. A
-//! layer is bound to its family once (`Model::for_layer`, which also finds the parts it moves),
-//! then posed for each frame's render state. `tests/pose_vanilla.rs` runs every layer bound here
-//! against the game's own code, bit for bit.
+//! layer is bound to its family once (`Model::for_layer`, which also finds the parts it moves and
+//! the keyframe animations it plays), then posed for each frame's render state.
+//! `tests/pose_vanilla` runs every layer bound here against the game's own code, bit for bit.
 
-use n3dsr_assets::entitymodel::Layer;
+use n3dsr_assets::entitymodel::{EntityModels, Layer};
 
-use crate::state::{Kind, State};
+use crate::state::State;
 use crate::{PartPose, rest};
 
+mod humanoid;
+mod humanoids;
 mod quadruped;
 
+pub use humanoid::Humanoid;
+pub use humanoids::{ArmorStand, Bogged, Cape, Piglin, Player};
 pub use quadruped::{Goat, Quadruped, Turtle};
 
-/// A layer's procedural animation: its family, and the parts it moves.
+/// A layer's procedural animation: which layer, its family, and the parts it moves.
 #[derive(Debug, Clone, PartialEq)]
-pub enum Model {
+pub struct Model {
+    pub layer: usize,
+    family: Family,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Family {
     /// `QuadrupedModel` alone: cows, mooshrooms, pigs.
     Quadruped(Quadruped),
     /// `SheepModel`, `SheepFurModel`: a quadruped that grazes.
@@ -23,70 +33,105 @@ pub enum Model {
     PolarBear(Quadruped),
     Panda(Quadruped),
     Goat(Goat),
+    /// Zombies, husks, giants, zombie villagers.
+    Zombie(Humanoid),
+    Drowned(Humanoid),
+    /// Skeletons, strays, wither skeletons, the parched; a bogged's armor and coat.
+    Skeleton(Humanoid),
+    Bogged(Bogged),
+    Enderman(Humanoid),
+    Piglin(Piglin),
+    ZombifiedPiglin(Piglin),
+    ArmorStandArmor(Humanoid),
+    ArmorStand(ArmorStand),
+    Player(Player),
+    Cape(Cape),
+}
+
+/// The entity a layer is for, without the variants that share its model: `zombie_villager` for
+/// `zombie_villager_baby_no_hat`, `player` for `player_slim`.
+fn entity_of(name: &str) -> &str {
+    let mut entity = name;
+    while let Some(base) = ["_baby", "_no_hat", "_small", "_slim"]
+        .iter()
+        .find_map(|suffix| entity.strip_suffix(suffix))
+    {
+        entity = base;
+    }
+    entity
 }
 
 impl Model {
     /// The model the game builds on this layer, if its family is done yet.
-    pub fn for_layer(layer: &Layer) -> Option<Model> {
-        let (_, name) = layer.id.split_once(':')?;
+    pub fn for_layer(models: &EntityModels, layer: usize) -> Option<Model> {
+        let l: &Layer = models.layers.get(layer)?;
+        let (_, name) = l.id.split_once(':')?;
         let (entity, part) = name.split_once('#')?;
-        let entity = entity.strip_suffix("_baby").unwrap_or(entity);
-        Some(match (entity, part) {
+        let armor = matches!(part, "helmet" | "chestplate" | "leggings" | "boots");
+        let family = match (entity_of(entity), part) {
             ("cow" | "cold_cow" | "warm_cow" | "mooshroom" | "pig" | "cold_pig", "main")
-            | ("pig", "saddle") => Model::Quadruped(Quadruped::find(layer)?),
-            ("sheep", "main" | "wool" | "wool_undercoat") => Model::Sheep(Quadruped::find(layer)?),
-            ("turtle", "main") => Model::Turtle(Turtle::find(layer)?),
-            ("polar_bear", "main") => Model::PolarBear(Quadruped::find(layer)?),
-            ("panda", "main") => Model::Panda(Quadruped::find(layer)?),
-            ("goat", "main") => Model::Goat(Goat::find(layer)?),
+            | ("pig", "saddle") => Family::Quadruped(Quadruped::find(l)?),
+            ("sheep", "main" | "wool" | "wool_undercoat") => Family::Sheep(Quadruped::find(l)?),
+            ("turtle", "main") => Family::Turtle(Turtle::find(l)?),
+            ("polar_bear", "main") => Family::PolarBear(Quadruped::find(l)?),
+            ("panda", "main") => Family::Panda(Quadruped::find(l)?),
+            ("goat", "main") => Family::Goat(Goat::find(l)?),
+            ("zombie" | "husk" | "giant" | "zombie_villager", _) if armor || part == "main" => {
+                Family::Zombie(Humanoid::find(l)?)
+            }
+            ("drowned", _) if armor || matches!(part, "main" | "outer") => {
+                Family::Drowned(Humanoid::find(l)?)
+            }
+            ("bogged", "main") => Family::Bogged(Bogged::find(l)?),
+            ("skeleton" | "stray" | "wither_skeleton" | "parched" | "bogged", _)
+                if armor || matches!(part, "main" | "outer") =>
+            {
+                Family::Skeleton(Humanoid::find(l)?)
+            }
+            ("enderman", "main") => Family::Enderman(Humanoid::find(l)?),
+            ("piglin" | "piglin_brute", _) if armor || part == "main" => {
+                Family::Piglin(Piglin::find(l)?)
+            }
+            ("zombified_piglin", _) if armor || part == "main" => {
+                Family::ZombifiedPiglin(Piglin::find(l)?)
+            }
+            ("armor_stand", "main") => Family::ArmorStand(ArmorStand::find(l)?),
+            ("armor_stand", _) if armor => Family::ArmorStandArmor(Humanoid::find(l)?),
+            ("player", "cape") => Family::Cape(Cape::find(l)?),
+            ("player", _) if armor || matches!(part, "main" | "ears") => {
+                Family::Player(Player::find(l)?)
+            }
             _ => return None,
-        })
+        };
+        Some(Model { layer, family })
     }
 
     /// Every part's pose for this render state: the rest pose, then the model's own moves (as
     /// `setupAnim`, which starts from `resetPose`). A state of another kind than the model's
     /// counts as that kind's defaults.
-    pub fn pose(&self, layer: &Layer, state: &State) -> Vec<PartPose> {
-        let mut poses = rest(layer);
+    pub fn pose(&self, models: &EntityModels, state: &State) -> Vec<PartPose> {
+        let mut p = rest(&models.layers[self.layer]);
         let living = &state.living;
-        match (self, state.kind) {
-            (Model::Quadruped(parts), _) => parts.setup(living, &mut poses),
-            (Model::Sheep(parts), kind) => {
-                let sheep = match kind {
-                    Kind::Sheep(sheep) => sheep,
-                    _ => Default::default(),
-                };
-                parts.sheep(living, &sheep, &mut poses)
-            }
-            (Model::Turtle(parts), kind) => {
-                let turtle = match kind {
-                    Kind::Turtle(turtle) => turtle,
-                    _ => Default::default(),
-                };
-                parts.setup(living, &turtle, &mut poses)
-            }
-            (Model::PolarBear(parts), kind) => {
-                let bear = match kind {
-                    Kind::PolarBear(bear) => bear,
-                    _ => Default::default(),
-                };
-                parts.polar_bear(living, &bear, &mut poses)
-            }
-            (Model::Panda(parts), kind) => {
-                let panda = match kind {
-                    Kind::Panda(panda) => panda,
-                    _ => Default::default(),
-                };
-                parts.panda(living, &panda, &mut poses)
-            }
-            (Model::Goat(parts), kind) => {
-                let goat = match kind {
-                    Kind::Goat(goat) => goat,
-                    _ => Default::default(),
-                };
-                parts.setup(living, &goat, &mut poses)
-            }
+        let kind = &state.kind;
+        match &self.family {
+            Family::Quadruped(q) => q.setup(living, &mut p),
+            Family::Sheep(q) => q.sheep(living, &kind.sheep(), &mut p),
+            Family::Turtle(t) => t.setup(living, &kind.turtle(), &mut p),
+            Family::PolarBear(q) => q.polar_bear(living, &kind.polar_bear(), &mut p),
+            Family::Panda(q) => q.panda(living, &kind.panda(), &mut p),
+            Family::Goat(g) => g.setup(living, &kind.goat(), &mut p),
+            Family::Zombie(h) => humanoids::zombie(h, state, &mut p),
+            Family::Drowned(h) => humanoids::drowned(h, state, &mut p),
+            Family::Skeleton(h) => humanoids::skeleton(h, state, &mut p),
+            Family::Bogged(b) => b.setup(state, &mut p),
+            Family::Enderman(h) => humanoids::enderman(h, state, &mut p),
+            Family::Piglin(g) => g.piglin(state, &mut p),
+            Family::ZombifiedPiglin(g) => g.zombified(state, &mut p),
+            Family::ArmorStandArmor(h) => humanoids::armor_stand_armor(h, state, &mut p),
+            Family::ArmorStand(a) => a.setup(state, &mut p),
+            Family::Player(pl) => pl.setup(state, &mut p),
+            Family::Cape(c) => c.setup(state, &mut p),
         }
-        poses
+        p
     }
 }

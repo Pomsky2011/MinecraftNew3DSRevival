@@ -490,6 +490,11 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   constant (the 3DS's libm never computes it), checked entry by entry against the JDK's
   `Math.sin`. `pose` maps layers to model families by a table of its own, the parity test catching
   any layer mapped wrong; the viewer previews walking and looking.
+- 2026-10-24 (user): every animation the game has is reimplemented in `pose`: all entity
+  models' `setupAnim`, the player model, block entities' (chest lids, bell, enchanting book,
+  conduit, skulls, banners, pots) and held items' drawn by code (shield, trident, first-person
+  arms). Committed a family at a time once bit-exact on the PC; the viewer gets named toggles per
+  family for their states.
 - 2026-10-24 (user): the panda's sneeze is fixed, not kept: its head eases back up as the code
   plainly means, where Java's integer division leaves it down (PARITY.md).
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged

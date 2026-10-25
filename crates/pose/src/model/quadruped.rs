@@ -207,8 +207,7 @@ mod tests {
             text += &part(&format!("/{name}"));
         }
         let models = EntityModels::parse(&text).unwrap();
-        let layer = &models.layers[0];
-        let model = Model::for_layer(layer).unwrap();
+        let model = Model::for_layer(&models, 0).unwrap();
         let pitch = |time| {
             let state = State {
                 kind: Kind::Panda(Panda {
@@ -218,7 +217,7 @@ mod tests {
                 }),
                 ..Default::default()
             };
-            model.pose(layer, &state)[1].rotation[0]
+            model.pose(&models, &state)[1].rotation[0]
         };
         let pitches: Vec<f32> = (14..20).map(pitch).collect();
         // All the way down at tick 14, still at 15, then up a fifth each tick.

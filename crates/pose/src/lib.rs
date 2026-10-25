@@ -5,6 +5,7 @@
 
 use n3dsr_assets::entitymodel::Layer;
 
+pub mod ease;
 pub mod keyframe;
 pub mod model;
 pub mod state;

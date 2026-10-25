@@ -20,32 +20,54 @@ import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.geom.LayerDefinitions;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.builders.LayerDefinition;
+import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.EntityRenderers;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.AnimationState;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.KineticWeapon;
+import net.minecraft.core.Rotations;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import java.util.IdentityHashMap;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.server.Bootstrap;
 
 /**
  * Parity vectors for procedural animation in n3dsr-pose (DESIGN.md §3.8, §11.2): every entity
  * model the renderers build (their main and baby models, and their render layers'), each posed
- * by its own {@code setupAnim} on 128 sampled render states, every part's pose afterwards. A render
- * state is the renderer's own kind, its {@code float}, {@code int} and {@code boolean} fields set from a
- * {@link Random} seeded by the sample's number (sample 0 leaves them as made). Floats as raw bits.
+ * by its own {@code setupAnim} on 128 sampled render states, every part's pose afterwards; the
+ * player's too (both arm widths), whose renderers the game keeps apart. A render state is the
+ * renderer's own kind, its {@code float}, {@code double}, {@code int}, {@code boolean} and enum
+ * fields set from a {@link Random} seeded by the sample's number (sample 0 leaves them as made),
+ * and its animation states started in the last 6 seconds of its age, or stopped. Floats as raw bits.
  * Development only; the output is Mojang-derived, so it goes in the gitignored assets/ folder.
  *
  * Output: {@code model <layer> <root part path, or -> <model class> <state class>}, then for each sample
- * {@code sample <n>}, a {@code set <field> <bits|integer|true|false>} line for each field (by
- * name), and a {@code pose <bits…> <shown>} line for each part from the model's root down, in the
+ * {@code sample <n>}, a {@code set <field> <bits|integer|true|false|constant|start tick|stopped>}
+ * line for each field (by name), and a {@code pose <bits…> <shown>} line for each part from the model's root down, in the
  * helper's order; or {@code failed <n> <exception>}.
  *
  * Run from mod/: ./gradlew poseVectors
  */
 public final class PoseVectors {
 	static final int SAMPLES = 128;
+	/** What a hand may hold: nothing, or an item models read (a spear's kinetic weapon). */
+	static List<ItemStack> held;
 
 	public static void main(String[] args) throws Exception {
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
 		Path out = Path.of(args[0]);
+		held = new ArrayList<>(List.of(ItemStack.EMPTY));
+		for (Item item : BuiltInRegistries.ITEM) {
+			if (item.components().has(DataComponents.KINETIC_WEAPON)) {
+				held.add(new ItemStack(item));
+			}
+		}
 		Map<ModelLayerLocation, LayerDefinition> roots = LayerDefinitions.createRoots();
 		EntityRenders.Built built = EntityRenders.build(roots, new PrintWriter(Writer.nullWriter()));
 		try (PrintWriter geometry = new PrintWriter(Files.newBufferedWriter(out.resolve("geometry.txt")));
@@ -64,6 +86,22 @@ public final class PoseVectors {
 					}
 				}
 			}
+			// The player's renderers (wide and slim arms), made as the game makes them, apart.
+			EntityRenders.RecordingModelSet avatarModels = new EntityRenders.RecordingModelSet(roots);
+			@SuppressWarnings({"unchecked", "rawtypes"})
+			Map<?, EntityRenderer<?, ?>> avatars = (Map) EntityRenderers.createAvatarRenderers(EntityRenders.context(avatarModels));
+			Map<ModelPart, String> avatarParts = new IdentityHashMap<>();
+			for (Map.Entry<ModelPart, String> root : avatarModels.layerOf.entrySet()) {
+				EntityRenders.name(avatarParts, root.getKey(), root.getValue() + " -");
+			}
+			for (EntityRenderer<?, ?> renderer : avatars.values()) {
+				for (EntityModel<?> model : EntityRenders.models(renderer)) {
+					String part = avatarParts.get(model.root());
+					if (part != null && seen.add(part + " " + model.getClass().getName())) {
+						pose(poses, part, model, renderer);
+					}
+				}
+			}
 		}
 	}
 
@@ -77,16 +115,51 @@ public final class PoseVectors {
 			List<String> sets = new ArrayList<>();
 			if (sample > 0) {
 				Random random = new Random(sample);
+				List<Field> animations = new ArrayList<>();
 				for (Field field : fields) {
-					if (field.getType() == boolean.class) {
+					if (field.getType() == AnimationState.class) {
+						animations.add(field);
+					} else if (field.getType() == Rotations.class) {
+						// An armor stand's limb: three angles in degrees.
+						Rotations value = new Rotations(random.nextFloat() * 360.0F - 180.0F, random.nextFloat() * 360.0F - 180.0F,
+							random.nextFloat() * 360.0F - 180.0F);
+						field.set(state, value);
+						sets.add("set " + name(field, fields) + " " + EntityGeometry.bits(value.x(), value.y(), value.z()));
+					} else if (field.getType() == BlockState.class) {
+						// A block carried (an enderman's), or none: models only ask whether there is one.
+						BlockState value = random.nextBoolean() ? Blocks.GRASS_BLOCK.defaultBlockState() : null;
+						field.set(state, value);
+						sets.add("set " + name(field, fields) + " " + (value != null));
+					} else if (field.getType() == ItemStack.class) {
+						// Written as what models read of it: its kinetic weapon's numbers.
+						ItemStack stack = held.get(random.nextInt(held.size()));
+						field.set(state, stack);
+						KineticWeapon kinetic = stack.get(DataComponents.KINETIC_WEAPON);
+						sets.add("set " + name(field, fields) + " " + (kinetic == null ? "-" : kinetic.delayTicks() + " "
+							+ ticks(kinetic.dismountConditions()) + " " + ticks(kinetic.knockbackConditions()) + " "
+							+ ticks(kinetic.damageConditions()) + " " + EntityGeometry.bits(kinetic.forwardMovement())));
+					} else if (field.getType().isEnum()) {
+						Object[] constants = field.getType().getEnumConstants();
+						Enum<?> value = (Enum<?>) constants[random.nextInt(constants.length)];
+						field.set(state, value);
+						sets.add("set " + name(field, fields) + " " + value.name());
+					} else if (field.getType() == double.class) {
+						double value = switch (sample % 3) {
+							case 0 -> random.nextDouble() * 2.0 - 1.0;
+							case 1 -> random.nextDouble() * 360.0 - 180.0;
+							default -> random.nextDouble() * 10000.0;
+						};
+						field.setDouble(state, value);
+						sets.add("set " + name(field, fields) + " " + Long.toHexString(Double.doubleToRawLongBits(value)));
+					} else if (field.getType() == boolean.class) {
 						boolean value = random.nextBoolean();
 						field.setBoolean(state, value);
-						sets.add("set " + field.getName() + " " + value);
+						sets.add("set " + name(field, fields) + " " + value);
 					} else if (field.getType() == int.class) {
 						// Counters and timers mostly (a panda's sneeze), so small ones.
 						int value = random.nextInt(40) - 5;
 						field.setInt(state, value);
-						sets.add("set " + field.getName() + " " + value);
+						sets.add("set " + name(field, fields) + " " + value);
 					} else {
 						// Small, angle-sized and tick-sized numbers in turn.
 						float value = switch (sample % 3) {
@@ -95,9 +168,23 @@ public final class PoseVectors {
 							default -> random.nextFloat() * 10000.0F;
 						};
 						field.setFloat(state, value);
-						sets.add("set " + field.getName() + " " + EntityGeometry.bits(value));
+						sets.add("set " + name(field, fields) + " " + EntityGeometry.bits(value));
 					}
 				}
+				// Started within the last 120 ticks of the entity's age, so the samples fall inside
+				// the animations (a third stopped).
+				for (Field field : animations) {
+					AnimationState animation = (AnimationState) field.get(state);
+					if (random.nextInt(3) == 0) {
+						animation.stop();
+						sets.add("set " + name(field, fields) + " stopped");
+					} else {
+						int start = (int) state.ageInTicks - random.nextInt(120);
+						animation.start(start);
+						sets.add("set " + name(field, fields) + " " + start);
+					}
+				}
+				sets.sort(Comparator.naturalOrder());
 			}
 			try {
 				model.setupAnim(state);
@@ -111,14 +198,33 @@ public final class PoseVectors {
 		}
 	}
 
-	/** The state's public float, int and boolean fields, from its class up, by name. */
+	/**
+	 * A field's name, or {@code <class>.<name>} where a subclass's field hides one of the same name
+	 * (an armor stand's {@code yRot} and limb poses hide the living entity's).
+	 */
+	static String name(Field field, List<Field> fields) {
+		long same = fields.stream().filter(f -> f.getName().equals(field.getName())).count();
+		return same > 1 ? field.getDeclaringClass().getSimpleName() + "." + field.getName() : field.getName();
+	}
+
+	/** A condition's longest duration, or {@code -} for none. */
+	static String ticks(java.util.Optional<KineticWeapon.Condition> condition) {
+		return condition.map(c -> Integer.toString(c.maxDurationTicks())).orElse("-");
+	}
+
+	/** The state's public numbers, flags, enums and held items, and its animation states, from its class up, by name. */
 	static List<Field> inputs(Class<?> stateClass) {
 		List<Field> fields = new ArrayList<>();
 		for (Class<?> c = stateClass; c != Object.class; c = c.getSuperclass()) {
 			for (Field field : c.getDeclaredFields()) {
 				int modifiers = field.getModifiers();
-				if (Modifier.isPublic(modifiers) && !Modifier.isStatic(modifiers) && !Modifier.isFinal(modifiers)
-					&& (field.getType() == float.class || field.getType() == int.class || field.getType() == boolean.class)) {
+				Class<?> type = field.getType();
+				if (!Modifier.isPublic(modifiers) || Modifier.isStatic(modifiers)) {
+					continue;
+				}
+				boolean value = type == float.class || type == double.class || type == int.class || type == boolean.class || type.isEnum()
+					|| type == ItemStack.class || type == Rotations.class || type == BlockState.class;
+				if ((value && !Modifier.isFinal(modifiers)) || type == AnimationState.class) {
 					fields.add(field);
 				}
 			}

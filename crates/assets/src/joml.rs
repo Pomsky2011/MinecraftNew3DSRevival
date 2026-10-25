@@ -44,8 +44,15 @@ fn fma(a: f32, b: f32, c: f32) -> f32 {
     a * b + c
 }
 
+/// `Math.sin` in double, rounded to float; computed by `core`'s `libm`, so the 3DS gets the PC's
+/// answer.
 pub fn sin(rad: f32) -> f32 {
-    (rad as f64).sin() as f32
+    n3dsr_core::mth::real_sin(rad as f64) as f32
+}
+
+/// `Math.atan2` in double, rounded to float, likewise.
+pub fn atan2(y: f32, x: f32) -> f32 {
+    n3dsr_core::mth::real_atan2(y as f64, x as f64) as f32
 }
 
 pub fn sqrt(r: f32) -> f32 {
@@ -508,6 +515,57 @@ pub struct Mat3 {
 }
 
 impl Mat3 {
+    /// `new Matrix3f().rotationZYX(z, y, x)`.
+    pub fn rotation_zyx(angle_z: f32, angle_y: f32, angle_x: f32) -> Mat3 {
+        let sin_x = sin(angle_x);
+        let cos_x = cos_from_sin(sin_x, angle_x);
+        let sin_y = sin(angle_y);
+        let cos_y = cos_from_sin(sin_y, angle_y);
+        let sin_z = sin(angle_z);
+        let cos_z = cos_from_sin(sin_z, angle_z);
+        let (m_sin_z, m_sin_y, m_sin_x) = (-sin_z, -sin_y, -sin_x);
+        let (nm00, nm01, nm10, nm11) = (cos_z, sin_z, m_sin_z, cos_z);
+        let (nm20, nm21, nm22) = (nm00 * sin_y, nm01 * sin_y, cos_y);
+        Mat3 {
+            m: [
+                [nm00 * cos_y, nm01 * cos_y, m_sin_y],
+                [
+                    nm10 * cos_x + nm20 * sin_x,
+                    nm11 * cos_x + nm21 * sin_x,
+                    nm22 * sin_x,
+                ],
+                [
+                    nm10 * m_sin_x + nm20 * cos_x,
+                    nm11 * m_sin_x + nm21 * cos_x,
+                    nm22 * cos_x,
+                ],
+            ],
+        }
+    }
+
+    /// `this.rotate(quat)`: this times the quaternion's rotation.
+    pub fn rotate(&self, q: &Quat) -> Mat3 {
+        let r = q.rotation_terms();
+        let m = &self.m;
+        Mat3 {
+            m: std::array::from_fn(|col| {
+                std::array::from_fn(|row| {
+                    m[0][row] * r[col][0] + m[1][row] * r[col][1] + m[2][row] * r[col][2]
+                })
+            }),
+        }
+    }
+
+    /// `getEulerAnglesZYX`: the x, y and z angles this rotation is made of.
+    pub fn euler_angles_zyx(&self) -> Vec3 {
+        let m = &self.m;
+        [
+            atan2(m[1][2], m[2][2]),
+            atan2(-m[0][2], sqrt(1.0 - m[0][2] * m[0][2])),
+            atan2(m[0][1], m[0][0]),
+        ]
+    }
+
     /// `new Matrix3f().scaling(x, y, z)`.
     pub fn scaling([x, y, z]: Vec3) -> Mat3 {
         Mat3 {
@@ -557,6 +615,17 @@ impl Quat {
             y: self.y * c + self.z * s,
             z: self.z * c - self.y * s,
             w: self.w * c - self.x * s,
+        }
+    }
+
+    pub fn rotate_z(&self, angle: f32) -> Quat {
+        let s = sin(angle * 0.5);
+        let c = cos_from_sin(s, angle * 0.5);
+        Quat {
+            x: self.x * c + self.y * s,
+            y: self.y * c - self.x * s,
+            z: self.w * s + self.z * c,
+            w: self.w * c - self.z * s,
         }
     }
 

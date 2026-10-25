@@ -598,8 +598,8 @@ pub fn build_entity(
 
         // The parts' poses: as the model's own code poses them for the walk and look (or as
         // baked, for a family not done yet), plus the animation playing on this layer, if any.
-        let mut rest = match Model::for_layer(layer) {
-            Some(model) => model.pose(layer, looking),
+        let mut rest = match Model::for_layer(models, draw.layer as usize) {
+            Some(model) => model.pose(models, looking),
             None => n3dsr_pose::rest(layer),
         };
         if let Some((animation, millis)) = playing {
