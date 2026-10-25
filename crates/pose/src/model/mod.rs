@@ -8,11 +8,13 @@ use n3dsr_assets::entitymodel::{EntityModels, Layer};
 use crate::state::State;
 use crate::{PartPose, rest};
 
+mod animals;
 mod humanoid;
 mod humanoids;
 mod keyframed;
 mod quadruped;
 
+pub use animals::{Chicken, Dolphin, Equine, Feline, Hoglin, Llama, Rabbit, Wolf};
 pub use humanoid::Humanoid;
 pub use humanoids::{ArmorStand, Bogged, Cape, Piglin, Player};
 pub use keyframed::{
@@ -60,17 +62,25 @@ enum Family {
     Bat(Bat),
     CopperGolem(CopperGolem),
     Nautilus(Nautilus),
+    Equine(Equine),
+    Feline(Feline),
+    Chicken(Chicken),
+    Rabbit(Rabbit),
+    Llama(Llama),
+    Wolf(Wolf),
+    Hoglin(Hoglin),
+    Dolphin(Dolphin),
 }
 
 /// The entity a layer is for, without the variants that share its model: `zombie_villager` for
 /// `zombie_villager_baby_no_hat`, `player` for `player_slim`.
-fn entity_of(name: &str) -> &str {
-    let mut entity = name;
-    while let Some(base) = ["_baby", "_no_hat", "_small", "_slim"]
+fn entity_of(name: &str) -> String {
+    let mut entity = name.replace("_baby", "");
+    while let Some(base) = ["_no_hat", "_small", "_slim"]
         .iter()
         .find_map(|suffix| entity.strip_suffix(suffix))
     {
-        entity = base;
+        entity = base.to_owned();
     }
     entity
 }
@@ -82,7 +92,8 @@ impl Model {
         let (_, name) = l.id.split_once(':')?;
         let (entity, part) = name.split_once('#')?;
         let armor = matches!(part, "helmet" | "chestplate" | "leggings" | "boots");
-        let family = match (entity_of(entity), part) {
+        let entity = entity_of(entity);
+        let family = match (entity.as_str(), part) {
             ("cow" | "cold_cow" | "warm_cow" | "mooshroom" | "pig" | "cold_pig", "main")
             | ("pig", "saddle") => Family::Quadruped(Quadruped::find(l)?),
             ("sheep", "main" | "wool" | "wool_undercoat") => Family::Sheep(Quadruped::find(l)?),
@@ -131,6 +142,21 @@ impl Model {
             ("zombie_nautilus_coral", "main") => {
                 Family::Nautilus(Nautilus::find(models, layer, true)?)
             }
+            (
+                "horse" | "horse_armor" | "skeleton_horse" | "zombie_horse" | "undead_horse_armor",
+                "main",
+            ) => Family::Equine(Equine::find(l, false, false)?),
+            ("donkey" | "mule", "main") => Family::Equine(Equine::find(l, true, false)?),
+            ("horse" | "skeleton_horse" | "zombie_horse" | "donkey" | "mule", "saddle") => {
+                Family::Equine(Equine::find(l, false, true)?)
+            }
+            ("cat", "main" | "collar") | ("ocelot", "main") => Family::Feline(Feline::find(l)?),
+            ("chicken" | "cold_chicken", "main") => Family::Chicken(Chicken::find(l)?),
+            ("rabbit", "main") => Family::Rabbit(Rabbit::find(l)?),
+            ("llama" | "trader_llama", "main" | "decor") => Family::Llama(Llama::find(l)?),
+            ("wolf" | "wolf_armor", "main") => Family::Wolf(Wolf::find(l)?),
+            ("hoglin" | "zoglin", "main") => Family::Hoglin(Hoglin::find(l)?),
+            ("dolphin", "main") => Family::Dolphin(Dolphin::find(l)?),
             _ => return None,
         };
         Some(Model { layer, family })
@@ -171,6 +197,14 @@ impl Model {
             Family::Bat(f) => f.setup(models, state, &mut p),
             Family::CopperGolem(f) => f.setup(models, state, &mut p),
             Family::Nautilus(f) => f.setup(models, state, &mut p),
+            Family::Equine(f) => f.setup(state, &mut p),
+            Family::Feline(f) => f.setup(state, &mut p),
+            Family::Chicken(f) => f.setup(state, &mut p),
+            Family::Rabbit(f) => f.setup(state, &mut p),
+            Family::Llama(f) => f.setup(state, &mut p),
+            Family::Wolf(f) => f.setup(state, &mut p),
+            Family::Hoglin(f) => f.setup(state, &mut p),
+            Family::Dolphin(f) => f.setup(state, &mut p),
         }
         p
     }

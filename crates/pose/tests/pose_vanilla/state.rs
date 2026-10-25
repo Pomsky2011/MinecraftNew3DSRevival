@@ -2,9 +2,10 @@
 //! `<class>.<field>` where a subclass's field hides one of the same name.
 
 use n3dsr_pose::state::{
-    Arm, ArmPose, Armadillo, ArmorStand, Avatar, Bat, Breeze, Camel, CopperGolem, Creaking,
-    Enderman, Frog, Goat, Hand, Kind, Kinetic, Nautilus, Panda, Piglin, PiglinArmPose, PolarBear,
-    Sheep, Skeleton, Sniffer, State, Swing, Turtle, Warden, Zombie,
+    Arm, ArmPose, Armadillo, ArmorStand, Avatar, Bat, Breeze, Camel, Chicken, CopperGolem,
+    Creaking, Dolphin, Enderman, Equine, Feline, Frog, Goat, Hand, Hoglin, Kind, Kinetic, Llama,
+    Nautilus, Panda, Piglin, PiglinArmPose, PolarBear, Rabbit, Sheep, Skeleton, Sniffer, State,
+    Swing, Turtle, Warden, Wolf, Zombie,
 };
 
 pub fn flag(value: &str) -> bool {
@@ -82,6 +83,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
     let (mut creaking, mut bat, mut golem) =
         (Creaking::default(), Bat::default(), CopperGolem::default());
     let mut nautilus = Nautilus::default();
+    let (mut equine, mut feline, mut chicken) =
+        (Equine::default(), Feline::default(), Chicken::default());
+    let (mut rabbit, mut llama, mut wolf) = (Rabbit::default(), Llama::default(), Wolf::default());
+    let (mut hoglin, mut dolphin) = (Hoglin::default(), Dolphin::default());
     for &(field, value) in sets {
         // The armor stand's own fields keep their class; the rest are the same field wherever.
         let name = match field.split_once('.') {
@@ -99,6 +104,7 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "walkAnimationPos" => living.walk_animation_pos = bits(value),
             "walkAnimationSpeed" => living.walk_animation_speed = bits(value),
             "ageScale" => living.age_scale = bits(value),
+            "isInWater" => living.is_in_water = flag(value),
 
             "mainArm" => h.main_arm = arm(value),
             "rightArmPose" => h.right_arm_pose = arm_pose(value),
@@ -126,7 +132,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
                     _ => panic!("no hand {value}"),
                 }
             }
-            "isCrouching" => h.is_crouching = flag(value),
+            "isCrouching" => {
+                h.is_crouching = flag(value);
+                feline.is_crouching = flag(value);
+            }
             "isFallFlying" => h.is_fall_flying = flag(value),
             "isPassenger" => h.is_passenger = flag(value),
             "isUsingItem" => h.is_using_item = flag(value),
@@ -191,7 +200,10 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "capeLean" => avatar.cape_lean = bits(value),
             "capeLean2" => avatar.cape_lean2 = bits(value),
             "tendrilAnimation" => warden.tendril_animation = bits(value),
-            "isRidden" => camel.is_ridden = flag(value),
+            "isRidden" => {
+                camel.is_ridden = flag(value);
+                equine.is_ridden = flag(value);
+            }
             "jumpCooldown" => camel.jump_cooldown = bits(value),
             "sitAnimationState" => camel.sit = started(value),
             "sitPoseAnimationState" => camel.sit_pose = started(value),
@@ -246,6 +258,33 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
             "emergeAnimationState" => warden.emerge = started(value),
             "roarAnimationState" => warden.roar = started(value),
             "sniffAnimationState" => warden.sniff = started(value),
+            "animateTail" => equine.animate_tail = flag(value),
+            "eatAnimation" => equine.eat_animation = bits(value),
+            "standAnimation" => equine.stand_animation = bits(value),
+            "feedingAnimation" => equine.feeding_animation = bits(value),
+            "hasChest" => {
+                equine.has_chest = flag(value);
+                llama.has_chest = flag(value);
+            }
+            "isSprinting" => feline.is_sprinting = flag(value),
+            "isSitting" => {
+                feline.is_sitting = flag(value);
+                wolf.is_sitting = flag(value);
+            }
+            "lieDownAmount" => feline.lie_down_amount = bits(value),
+            "lieDownAmountTail" => feline.lie_down_amount_tail = bits(value),
+            "relaxStateOneAmount" => feline.relax_state_one_amount = bits(value),
+            "flap" => chicken.flap = bits(value),
+            "flapSpeed" => chicken.flap_speed = bits(value),
+            "jumpCompletion" => rabbit.jump_completion = bits(value),
+            "isAngry" => wolf.is_angry = flag(value),
+            "tailAngle" => wolf.tail_angle = bits(value),
+            "headRollAngle" => wolf.head_roll_angle = bits(value),
+            "shakeAnim" => wolf.shake_anim = bits(value),
+            "attackAnimationRemainingTicks" => {
+                hoglin.attack_animation_remaining_ticks = value.parse().unwrap()
+            }
+            "isMoving" => dolphin.is_moving = flag(value),
             // Not read by any family done yet; a family that reads one fails until it's here.
             _ => {}
         }
@@ -278,6 +317,14 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         "BatRenderState" => Kind::Bat(bat),
         "CopperGolemRenderState" => Kind::CopperGolem(golem),
         "NautilusRenderState" => Kind::Nautilus(nautilus),
+        "EquineRenderState" | "DonkeyRenderState" | "HorseRenderState" => Kind::Equine(equine),
+        "FelineRenderState" | "CatRenderState" => Kind::Feline(feline),
+        "ChickenRenderState" => Kind::Chicken(chicken),
+        "RabbitRenderState" => Kind::Rabbit(rabbit),
+        "LlamaRenderState" => Kind::Llama(llama),
+        "WolfRenderState" => Kind::Wolf(wolf),
+        "HoglinRenderState" => Kind::Hoglin(hoglin),
+        "DolphinRenderState" => Kind::Dolphin(dolphin),
         _ => Kind::Plain,
     };
     state

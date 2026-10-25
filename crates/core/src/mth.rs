@@ -106,6 +106,12 @@ pub fn real_atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)
 }
 
+/// `Mth.rotLerp`: from `from` towards `to` by `t`, the short way round in degrees (some models
+/// use it on radians all the same).
+pub fn rot_lerp(t: f32, from: f32, to: f32) -> f32 {
+    from + t * wrap_degrees(to - from)
+}
+
 /// `Mth.rotLerpRad`: from `from` towards `to` (radians) by `t`, the short way round.
 pub fn rot_lerp_rad(t: f32, from: f32, to: f32) -> f32 {
     let (half, whole) = (std::f64::consts::PI as f32, std::f64::consts::TAU as f32);

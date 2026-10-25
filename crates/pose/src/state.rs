@@ -17,6 +17,7 @@ pub struct Living {
     /// 1 for adults, less for babies.
     pub age_scale: f32,
     pub is_baby: bool,
+    pub is_in_water: bool,
 }
 
 impl Default for Living {
@@ -30,6 +31,7 @@ impl Default for Living {
             walk_animation_speed: 0.0,
             age_scale: 1.0,
             is_baby: false,
+            is_in_water: false,
         }
     }
 }
@@ -454,6 +456,108 @@ pub struct Nautilus {
     pub has_body_armor: bool,
 }
 
+/// `EquineRenderState` (and the donkey's): horses, donkeys, mules.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Equine {
+    pub is_ridden: bool,
+    /// Swishing its tail (a few ticks at a time, at random).
+    pub animate_tail: bool,
+    /// How far into grazing, rearing and being fed, 0 to 1.
+    pub eat_animation: f32,
+    pub stand_animation: f32,
+    pub feeding_animation: f32,
+    /// A donkey's or mule's chests.
+    pub has_chest: bool,
+}
+
+/// `FelineRenderState`: cats and ocelots.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Feline {
+    pub is_crouching: bool,
+    pub is_sprinting: bool,
+    pub is_sitting: bool,
+    /// How far lain down beside a sleeping player, body and tail.
+    pub lie_down_amount: f32,
+    pub lie_down_amount_tail: f32,
+    /// How far into its relaxed head tilt.
+    pub relax_state_one_amount: f32,
+}
+
+/// `ChickenRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Chicken {
+    pub flap: f32,
+    pub flap_speed: f32,
+}
+
+/// `RabbitRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Rabbit {
+    /// How far through a hop, 0 to 1.
+    pub jump_completion: f32,
+}
+
+/// `LlamaRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Llama {
+    pub has_chest: bool,
+}
+
+/// `WolfRenderState`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wolf {
+    pub is_angry: bool,
+    pub is_sitting: bool,
+    /// The tail's raise (radians): lower as it's hurt, unless tamed... as the game works it out.
+    pub tail_angle: f32,
+    /// The begging head tilt (radians).
+    pub head_roll_angle: f32,
+    /// How far through shaking itself dry.
+    pub shake_anim: f32,
+}
+
+impl Default for Wolf {
+    fn default() -> Self {
+        Wolf {
+            is_angry: false,
+            is_sitting: false,
+            tail_angle: (std::f64::consts::PI / 5.0) as f32,
+            head_roll_angle: 0.0,
+            shake_anim: 0.0,
+        }
+    }
+}
+
+impl Wolf {
+    /// `getBodyRollAngle`: how far a part `offset` behind the head sways in the shake.
+    pub fn body_roll_angle(&self, offset: f32) -> f32 {
+        let mut t = (self.shake_anim + offset) / 1.8;
+        if t < 0.0 {
+            t = 0.0;
+        } else if t > 1.0 {
+            t = 1.0;
+        }
+        let pi = std::f64::consts::PI as f32;
+        n3dsr_core::mth::sin((t * pi) as f64)
+            * n3dsr_core::mth::sin((t * pi * 11.0) as f64)
+            * 0.15
+            * pi
+    }
+}
+
+/// `HoglinRenderState` (and the zoglin's).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Hoglin {
+    /// Ticks left of its attack's head toss (10 to 0).
+    pub attack_animation_remaining_ticks: i32,
+}
+
+/// `DolphinRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Dolphin {
+    pub is_moving: bool,
+}
+
 /// One entity's render state: what every living entity has, what humanoids have, and its own
 /// kind's.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -488,6 +592,14 @@ pub enum Kind {
     Bat(Bat),
     CopperGolem(CopperGolem),
     Nautilus(Nautilus),
+    Equine(Equine),
+    Feline(Feline),
+    Chicken(Chicken),
+    Rabbit(Rabbit),
+    Llama(Llama),
+    Wolf(Wolf),
+    Hoglin(Hoglin),
+    Dolphin(Dolphin),
 }
 
 /// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
@@ -527,4 +639,12 @@ kind_of! {
     bat: Bat => Bat,
     copper_golem: CopperGolem => CopperGolem,
     nautilus: Nautilus => Nautilus,
+    equine: Equine => Equine,
+    feline: Feline => Feline,
+    chicken: Chicken => Chicken,
+    rabbit: Rabbit => Rabbit,
+    llama: Llama => Llama,
+    wolf: Wolf => Wolf,
+    hoglin: Hoglin => Hoglin,
+    dolphin: Dolphin => Dolphin,
 }
