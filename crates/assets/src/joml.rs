@@ -618,6 +618,46 @@ impl Quat {
         }
     }
 
+    /// `new Quaternionf().rotationY(angle)`.
+    pub fn rotation_y(angle: f32) -> Quat {
+        let s = sin(angle * 0.5);
+        Quat {
+            x: 0.0,
+            y: s,
+            z: 0.0,
+            w: cos_from_sin(s, angle * 0.5),
+        }
+    }
+
+    /// `new Quaternionf().setAngleAxis(angle, x, y, z)` (the axis taken as given, not normalised).
+    pub fn angle_axis(angle: f32, x: f32, y: f32, z: f32) -> Quat {
+        let s = sin(angle * 0.5);
+        Quat {
+            x: x * s,
+            y: y * s,
+            z: z * s,
+            w: cos_from_sin(s, angle * 0.5),
+        }
+    }
+
+    /// `this.rotateAxis(angle, x, y, z)`: then turned about that axis (normalised).
+    pub fn rotate_axis(&self, angle: f32, axis_x: f32, axis_y: f32, axis_z: f32) -> Quat {
+        let half = angle / 2.0;
+        let sin_angle = sin(half);
+        let inv_length = invsqrt(fma(axis_x, axis_x, fma(axis_y, axis_y, axis_z * axis_z)));
+        let rx = axis_x * inv_length * sin_angle;
+        let ry = axis_y * inv_length * sin_angle;
+        let rz = axis_z * inv_length * sin_angle;
+        let rw = cos_from_sin(sin_angle, half);
+        let Quat { x, y, z, w } = *self;
+        Quat {
+            x: fma(w, rx, fma(x, rw, fma(y, rz, -z * ry))),
+            y: fma(w, ry, fma(-x, rz, fma(y, rw, z * rx))),
+            z: fma(w, rz, fma(x, ry, fma(-y, rx, z * rw))),
+            w: fma(w, rw, fma(-x, rx, fma(-y, ry, -z * rz))),
+        }
+    }
+
     pub fn rotate_z(&self, angle: f32) -> Quat {
         let s = sin(angle * 0.5);
         let c = cos_from_sin(s, angle * 0.5);

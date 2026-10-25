@@ -2,10 +2,10 @@
 //! `<class>.<field>` where a subclass's field hides one of the same name.
 
 use n3dsr_pose::state::{
-    Arm, ArmPose, Armadillo, ArmorStand, Avatar, Bat, Breeze, Camel, Chicken, CopperGolem,
-    Creaking, Dolphin, Enderman, Equine, Feline, Frog, Goat, Hand, Hoglin, Kind, Kinetic, Llama,
-    Nautilus, Panda, Piglin, PiglinArmPose, PolarBear, Rabbit, Sheep, Skeleton, Sniffer, State,
-    Swing, Turtle, Warden, Wolf, Zombie,
+    Arm, ArmPose, Armadillo, ArmorStand, Arrow, Avatar, Bat, Boat, Breeze, Camel, Chicken,
+    CopperGolem, Creaking, Dolphin, EndCrystal, Enderman, Equine, Feline, Frog, Goat, Hand, Hoglin,
+    Kind, Kinetic, Llama, Nautilus, Panda, Phantom, Piglin, PiglinArmPose, PolarBear, Rabbit,
+    Sheep, Skeleton, Slime, Sniffer, Squid, State, Swing, Turtle, Warden, Wolf, Zombie,
 };
 
 pub fn flag(value: &str) -> bool {
@@ -87,6 +87,9 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         (Equine::default(), Feline::default(), Chicken::default());
     let (mut rabbit, mut llama, mut wolf) = (Rabbit::default(), Llama::default(), Wolf::default());
     let (mut hoglin, mut dolphin) = (Hoglin::default(), Dolphin::default());
+    let (mut boat, mut arrow, mut slime) = (Boat::default(), Arrow::default(), Slime::default());
+    let (mut squid, mut crystal, mut phantom) =
+        (Squid::default(), EndCrystal::default(), Phantom::default());
     for &(field, value) in sets {
         // The armor stand's own fields keep their class; the rest are the same field wherever.
         let name = match field.split_once('.') {
@@ -285,6 +288,13 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
                 hoglin.attack_animation_remaining_ticks = value.parse().unwrap()
             }
             "isMoving" => dolphin.is_moving = flag(value),
+            "rowingTimeLeft" => boat.rowing_time_left = bits(value),
+            "rowingTimeRight" => boat.rowing_time_right = bits(value),
+            "shake" => arrow.shake = bits(value),
+            "squish" => slime.squish = bits(value),
+            "tentacleAngle" => squid.tentacle_angle = bits(value),
+            "showsBottom" => crystal.shows_bottom = flag(value),
+            "flapTime" => phantom.flap_time = bits(value),
             // Not read by any family done yet; a family that reads one fails until it's here.
             _ => {}
         }
@@ -325,6 +335,12 @@ pub fn state(kind: &str, sets: &[(&str, &str)]) -> State {
         "WolfRenderState" => Kind::Wolf(wolf),
         "HoglinRenderState" => Kind::Hoglin(hoglin),
         "DolphinRenderState" => Kind::Dolphin(dolphin),
+        "BoatRenderState" => Kind::Boat(boat),
+        "ArrowRenderState" | "TippableArrowRenderState" => Kind::Arrow(arrow),
+        "SlimeRenderState" => Kind::Slime(slime),
+        "SquidRenderState" => Kind::Squid(squid),
+        "EndCrystalRenderState" => Kind::EndCrystal(crystal),
+        "PhantomRenderState" => Kind::Phantom(phantom),
         _ => Kind::Plain,
     };
     state

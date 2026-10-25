@@ -24,6 +24,17 @@ pub fn lerp(t: f32, from: f32, to: f32) -> f32 {
     from + t * (to - from)
 }
 
+/// `Mth.clampedLerp`: `from` below 0, `to` above 1, the lerp between.
+pub fn clamped_lerp(t: f32, from: f32, to: f32) -> f32 {
+    if t < 0.0 {
+        from
+    } else if t > 1.0 {
+        to
+    } else {
+        lerp(t, from, to)
+    }
+}
+
 /// `Mth.inverseLerp`: how far `value` is from `from` to `to`.
 pub fn inverse_lerp(value: f32, from: f32, to: f32) -> f32 {
     (value - from) / (to - from)

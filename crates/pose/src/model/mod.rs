@@ -13,6 +13,7 @@ mod humanoid;
 mod humanoids;
 mod keyframed;
 mod quadruped;
+mod small;
 
 pub use animals::{Chicken, Dolphin, Equine, Feline, Hoglin, Llama, Rabbit, Wolf};
 pub use humanoid::Humanoid;
@@ -21,6 +22,7 @@ pub use keyframed::{
     Armadillo, Bat, Breeze, Camel, CopperGolem, Creaking, Frog, Nautilus, Sniffer, Warden,
 };
 pub use quadruped::{Goat, Quadruped, Turtle};
+pub use small::{Creeper, EndCrystal, Phantom, Swish};
 
 /// A layer's procedural animation: which layer, its family, and the parts it moves.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,13 +72,15 @@ enum Family {
     Wolf(Wolf),
     Hoglin(Hoglin),
     Dolphin(Dolphin),
+    Small(small::Small),
 }
 
 /// The entity a layer is for, without the variants that share its model: `zombie_villager` for
-/// `zombie_villager_baby_no_hat`, `player` for `player_slim`.
+/// `zombie_villager_baby_no_hat`, `player` for `player_slim`. (Not `_small`: the small salmon
+/// and pufferfish are models of their own.)
 fn entity_of(name: &str) -> String {
     let mut entity = name.replace("_baby", "");
-    while let Some(base) = ["_no_hat", "_small", "_slim"]
+    while let Some(base) = ["_no_hat", "_slim"]
         .iter()
         .find_map(|suffix| entity.strip_suffix(suffix))
     {
@@ -120,8 +124,12 @@ impl Model {
             ("zombified_piglin", _) if armor || part == "main" => {
                 Family::ZombifiedPiglin(Piglin::find(l)?)
             }
-            ("armor_stand", "main") => Family::ArmorStand(ArmorStand::find(l)?),
-            ("armor_stand", _) if armor => Family::ArmorStandArmor(Humanoid::find(l)?),
+            ("armor_stand" | "armor_stand_small", "main") => {
+                Family::ArmorStand(ArmorStand::find(l)?)
+            }
+            ("armor_stand" | "armor_stand_small", _) if armor => {
+                Family::ArmorStandArmor(Humanoid::find(l)?)
+            }
             ("player", "cape") => Family::Cape(Cape::find(l)?),
             ("player", _) if armor || matches!(part, "main" | "ears") => {
                 Family::Player(Player::find(l)?)
@@ -157,7 +165,10 @@ impl Model {
             ("wolf" | "wolf_armor", "main") => Family::Wolf(Wolf::find(l)?),
             ("hoglin" | "zoglin", "main") => Family::Hoglin(Hoglin::find(l)?),
             ("dolphin", "main") => Family::Dolphin(Dolphin::find(l)?),
-            _ => return None,
+            _ => match small::Small::find(l, entity.as_str(), part) {
+                Some(small) => Family::Small(small?),
+                None => return None,
+            },
         };
         Some(Model { layer, family })
     }
@@ -205,6 +216,7 @@ impl Model {
             Family::Wolf(f) => f.setup(state, &mut p),
             Family::Hoglin(f) => f.setup(state, &mut p),
             Family::Dolphin(f) => f.setup(state, &mut p),
+            Family::Small(f) => f.setup(state, &mut p),
         }
         p
     }

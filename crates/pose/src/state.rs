@@ -532,6 +532,8 @@ impl Wolf {
     /// `getBodyRollAngle`: how far a part `offset` behind the head sways in the shake.
     pub fn body_roll_angle(&self, offset: f32) -> f32 {
         let mut t = (self.shake_anim + offset) / 1.8;
+        // Clamped by hand, as the game does it.
+        #[allow(clippy::manual_clamp)]
         if t < 0.0 {
             t = 0.0;
         } else if t > 1.0 {
@@ -556,6 +558,52 @@ pub struct Hoglin {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Dolphin {
     pub is_moving: bool,
+}
+
+/// `BoatRenderState`: each paddle's rowing time.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Boat {
+    pub rowing_time_left: f32,
+    pub rowing_time_right: f32,
+}
+
+/// `ArrowRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Arrow {
+    /// How hard it's quivering where it struck, in ticks left.
+    pub shake: f32,
+}
+
+/// `SlimeRenderState` (and the magma cube's).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Slime {
+    pub squish: f32,
+}
+
+/// `SquidRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Squid {
+    /// Radians.
+    pub tentacle_angle: f32,
+}
+
+/// `EndCrystalRenderState`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EndCrystal {
+    /// Its bedrock base (not under the dragon fight's pillars' crystals placed by players).
+    pub shows_bottom: bool,
+}
+
+impl Default for EndCrystal {
+    fn default() -> Self {
+        EndCrystal { shows_bottom: true }
+    }
+}
+
+/// `PhantomRenderState`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Phantom {
+    pub flap_time: f32,
 }
 
 /// One entity's render state: what every living entity has, what humanoids have, and its own
@@ -600,6 +648,12 @@ pub enum Kind {
     Wolf(Wolf),
     Hoglin(Hoglin),
     Dolphin(Dolphin),
+    Boat(Boat),
+    Arrow(Arrow),
+    Slime(Slime),
+    Squid(Squid),
+    EndCrystal(EndCrystal),
+    Phantom(Phantom),
 }
 
 /// The kind's own fields, or its defaults if the state is of another kind (as for a layer drawn
@@ -647,4 +701,10 @@ kind_of! {
     wolf: Wolf => Wolf,
     hoglin: Hoglin => Hoglin,
     dolphin: Dolphin => Dolphin,
+    boat: Boat => Boat,
+    arrow: Arrow => Arrow,
+    slime: Slime => Slime,
+    squid: Squid => Squid,
+    end_crystal: EndCrystal => EndCrystal,
+    phantom: Phantom => Phantom,
 }
