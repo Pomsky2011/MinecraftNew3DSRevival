@@ -9,12 +9,14 @@ pub mod keyframe;
 pub mod model;
 pub mod state;
 
-/// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale.
+/// A part's pose, as `ModelPart` holds it: position (pixels), rotation (radians), scale; and
+/// whether it's shown (with the parts under it), which some models switch.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PartPose {
     pub position: [f32; 3],
     pub rotation: [f32; 3],
     pub scale: [f32; 3],
+    pub visible: bool,
 }
 
 /// Every part's baked pose, in the layer's `parts` order.
@@ -26,6 +28,7 @@ pub fn rest(layer: &Layer) -> Vec<PartPose> {
             position: p.position,
             rotation: p.rotation,
             scale: p.scale,
+            visible: p.visible,
         })
         .collect()
 }
@@ -47,4 +50,12 @@ pub fn find(layer: &Layer, name: &str) -> Option<usize> {
             .or_else(|| children.iter().find_map(|&c| search(layer, c, name)))
     }
     search(layer, 0, name)
+}
+
+/// A part's own child by name, as `ModelPart.getChild` finds it.
+pub fn child(layer: &Layer, parent: usize, name: &str) -> Option<usize> {
+    (parent + 1..layer.parts.len()).find(|&c| {
+        layer.parts[c].parent == Some(parent as u16)
+            && layer.parts[c].path.rsplit('/').next() == Some(name)
+    })
 }

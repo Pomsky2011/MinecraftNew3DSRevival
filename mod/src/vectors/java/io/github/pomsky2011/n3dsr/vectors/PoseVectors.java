@@ -32,19 +32,20 @@ import net.minecraft.world.entity.EntityType;
 /**
  * Parity vectors for procedural animation in n3dsr-pose (DESIGN.md §3.8, §11.2): every entity
  * model the renderers build (their main and baby models, and their render layers'), each posed
- * by its own {@code setupAnim} on sampled render states, every part's pose afterwards. A render
- * state is the renderer's own kind, its {@code float} and {@code boolean} fields set from a
+ * by its own {@code setupAnim} on 128 sampled render states, every part's pose afterwards. A render
+ * state is the renderer's own kind, its {@code float}, {@code int} and {@code boolean} fields set from a
  * {@link Random} seeded by the sample's number (sample 0 leaves them as made). Floats as raw bits.
  * Development only; the output is Mojang-derived, so it goes in the gitignored assets/ folder.
  *
  * Output: {@code model <layer> <root part path, or -> <model class> <state class>}, then for each sample
- * {@code sample <n>}, a {@code set <field> <bits|true|false>} line for each field (by name), and a
- * {@code pose} line for each part from the model's root down, in the helper's order; or {@code failed <n> <exception>}.
+ * {@code sample <n>}, a {@code set <field> <bits|integer|true|false>} line for each field (by
+ * name), and a {@code pose <bits…> <shown>} line for each part from the model's root down, in the
+ * helper's order; or {@code failed <n> <exception>}.
  *
  * Run from mod/: ./gradlew poseVectors
  */
 public final class PoseVectors {
-	static final int SAMPLES = 24;
+	static final int SAMPLES = 128;
 
 	public static void main(String[] args) throws Exception {
 		SharedConstants.tryDetectVersion();
@@ -99,6 +100,11 @@ public final class PoseVectors {
 						boolean value = random.nextBoolean();
 						field.setBoolean(state, value);
 						sets.add("set " + field.getName() + " " + value);
+					} else if (field.getType() == int.class) {
+						// Counters and timers mostly (a panda's sneeze), so small ones.
+						int value = random.nextInt(40) - 5;
+						field.setInt(state, value);
+						sets.add("set " + field.getName() + " " + value);
 					} else {
 						// Small, angle-sized and tick-sized numbers in turn.
 						float value = switch (sample % 3) {
@@ -123,14 +129,14 @@ public final class PoseVectors {
 		}
 	}
 
-	/** The state's public float and boolean fields, from its class up, by name. */
+	/** The state's public float, int and boolean fields, from its class up, by name. */
 	static List<Field> inputs(Class<?> stateClass) {
 		List<Field> fields = new ArrayList<>();
 		for (Class<?> c = stateClass; c != Object.class; c = c.getSuperclass()) {
 			for (Field field : c.getDeclaredFields()) {
 				int modifiers = field.getModifiers();
 				if (Modifier.isPublic(modifiers) && !Modifier.isStatic(modifiers) && !Modifier.isFinal(modifiers)
-					&& (field.getType() == float.class || field.getType() == boolean.class)) {
+					&& (field.getType() == float.class || field.getType() == int.class || field.getType() == boolean.class)) {
 					fields.add(field);
 				}
 			}

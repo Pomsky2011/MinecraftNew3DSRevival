@@ -612,7 +612,7 @@ pub fn build_entity(
             } else {
                 part.parent.and_then(|p| poses[p as usize])
             };
-            let (Some(parent), true) = (parent, part.visible) else {
+            let (Some(parent), true) = (parent, rest[i].visible) else {
                 continue;
             };
             if i < start {

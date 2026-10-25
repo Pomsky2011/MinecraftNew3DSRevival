@@ -54,10 +54,11 @@ public final class AnimationVectors {
 		}
 	}
 
-	/** Every part's pose, in the order the helper writes the parts. */
+	/** Every part's pose and whether it's shown, in the order the helper writes the parts. */
 	@SuppressWarnings("unchecked")
 	static void write(PrintWriter out, ModelPart part) throws ReflectiveOperationException {
-		out.println("pose " + EntityGeometry.bits(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot, part.xScale, part.yScale, part.zScale));
+		out.println("pose " + EntityGeometry.bits(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot, part.xScale, part.yScale, part.zScale)
+			+ " " + part.visible);
 		for (ModelPart child : ((Map<String, ModelPart>) EntityGeometry.CHILDREN.get(part)).values()) {
 			write(out, child);
 		}

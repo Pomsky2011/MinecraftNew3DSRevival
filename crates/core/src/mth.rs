@@ -19,6 +19,19 @@ pub fn cos(x: f64) -> f32 {
     SIN[((x * SCALE + 16384.0) as i64 & 65535) as usize]
 }
 
+/// `Mth.rotLerpRad`: from `from` towards `to` (radians) by `t`, the short way round.
+pub fn rot_lerp_rad(t: f32, from: f32, to: f32) -> f32 {
+    let (half, whole) = (std::f64::consts::PI as f32, std::f64::consts::TAU as f32);
+    let mut by = to - from;
+    while by < -half {
+        by += whole;
+    }
+    while by >= half {
+        by -= whole;
+    }
+    from + t * by
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -31,5 +44,14 @@ mod tests {
         // Negatives wrap from the top (two's complement, & 65535).
         assert_eq!(sin(-1.0 / SCALE), SIN[65535]);
         assert_eq!(sin(f64::NAN), 0.0);
+    }
+
+    #[test]
+    fn turns_the_short_way() {
+        // From 3 to -3 is 0.28 rad on through π, not 6 back.
+        let half_way = rot_lerp_rad(0.5, 3.0, -3.0);
+        assert!(half_way > 3.0, "{half_way}");
+        assert_eq!(rot_lerp_rad(0.0, 1.0, 2.0), 1.0);
+        assert_eq!(rot_lerp_rad(1.0, 1.0, 2.0), 2.0);
     }
 }

@@ -48,21 +48,18 @@ fn plays_as_the_game_does() {
         );
         plays += 1;
         for (part, pose) in ours.iter().enumerate() {
-            let theirs: Vec<u32> = lines
-                .next()
-                .unwrap()
-                .strip_prefix("pose ")
-                .unwrap()
-                .split(' ')
-                .map(bits)
-                .collect();
-            let mine: Vec<u32> = pose
+            let line = lines.next().unwrap().strip_prefix("pose ").unwrap();
+            let (floats, shown) = line.rsplit_once(' ').unwrap();
+            let mut theirs: Vec<u32> = floats.split(' ').map(bits).collect();
+            theirs.push((shown == "true") as u32);
+            let mut mine: Vec<u32> = pose
                 .position
                 .iter()
                 .chain(&pose.rotation)
                 .chain(&pose.scale)
                 .map(|f| f.to_bits())
                 .collect();
+            mine.push(pose.visible as u32);
             if mine != theirs {
                 failures.push(format!(
                     "{label} at {millis} ms ×{}: part {} differs",
