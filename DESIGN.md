@@ -112,8 +112,8 @@ each release's formats itself.
 - textures: packed into atlases and converted to the 3DS GPU's formats (§7.3), mipmapped;
 - block models and blockstates: baked into per-state quad lists (the work Java does at resource
   load, done once on the PC);
-- sounds: decoded and re-encoded for the 3DS's DSP (IMA-ADPCM, or kept Vorbis where streamed,
-  §8.3);
+- sounds: effects decoded and re-encoded for the 3DS's DSP (DSPADPCM, the only compressed format
+  it plays), streamed sounds kept as the Vorbis they are (§8.3);
 - data packs (world generation's noise settings, density functions, biomes, structures, features;
   loot tables; recipes; tags; advancements): compiled into compact binary tables, and density
   functions into a small bytecode the core interprets (§5.4). Only from 1.18.2 is world
@@ -289,7 +289,8 @@ on cores 0, 2 and 3 ran there, each at the same speed (a 2,000,000-iteration loo
 and 23.3 ms). A thread created on core 1 (the system core, with 30% of it granted first) ran on
 core 2 instead, at full speed; why is open (§12). So the server, world generation and lighting
 have cores 2 and 3 to themselves, the client keeping core 0. Rust's `std::thread` can't choose a
-core on the 3DS: such threads are created through libctru's `threadCreate`.
+core on the 3DS: such threads are created through libctru's `threadCreate`. The sound thread
+(§8.3) is on core 3 above the background work's priority, so mixing never takes from the frame.
 
 ## 5. The simulation
 
@@ -361,7 +362,21 @@ use, ZR attack, L/R hotbar, A jump, B sneak, X inventory, Y drop; all rebindable
 
 8.2. Menus are the 3DS's own layout, with Java's options and semantics behind them.
 
-8.3. Sound through the DSP (`ndsp`): effects as ADPCM in memory, music streamed from the SD card.
+8.3. Sound through the DSP (`ndsp`), from one thread that owns all of it; the game sends requests
+and never waits.
+- **Events**: every pack's `sounds.json`, merged and resolved as `SoundManager` does, weighted
+  choice included, into `sounds.bin`.
+- **Effects** (all but streamed sounds, 73 MB of Vorbis): DSPADPCM at the DSP's own 32.7 kHz, above
+  which nothing reaches the speakers, 141 MB in one file, `effects.bin`. That can't fit in
+  memory, so effects are read on first use into an 8 MB cache in linear memory.
+- **Streamed sounds** (music and discs, 273 MB): the Vorbis files as they are, decoded on the sound
+  thread by `lewton` (pure Rust, as packs on the console need it anyway). Two at once.
+- **Channels**: of the DSP's 24, 2 are streams, 1 the software mix, 21 effects (a stereo effect
+  takes two, since DSPADPCM is mono). When those run out, further effects are decoded and mixed on
+  the sound thread into the software channel, up to Java's 247 sounds; past that they're dropped,
+  as in Java.
+- Pitch, volume, reach and distance follow `SoundEngine` and OpenAL's linear model; the left/right
+  pan is ours, constant power (OpenAL's depends on the output device).
 
 ## 9. Java servers (after singleplayer)
 
@@ -529,6 +544,13 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   DigiCert Global Root G2 (embedded). Checked against the live session server from a PC first.
   `http` requests (textures, OptiFine capes) still use `httpc`. Replaces the "added to the HTTP
   context" wording of the entry above. Not audited; carries only a skin's profile, no secrets.
+
+- 2026-11-01 (user): effects are DSPADPCM at the DSP's rate, loaded on demand; music stays Vorbis,
+  decoded by `lewton`, to be measured on the console, with Tremor the fallback if it can't keep up.
+  Overflow past the DSP's channels is mixed in software, not dropped or stolen, to reach Java's
+  count. IMA-ADPCM, the earlier plan, isn't something the DSP plays. The first pass includes the
+  viewer's sound test and its entities' ambient and step sounds. Category volumes wait for the
+  options menu (§8.2): everything plays at 1.0 until there is one.
 
 ## 14. Steps
 

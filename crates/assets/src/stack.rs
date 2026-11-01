@@ -73,8 +73,8 @@ impl Stack {
         Ok(found)
     }
 
-    /// Every `(namespace, path)` under `<directory>/` in any namespace, sorted, by `list`'s rules.
-    pub fn list_all(&self, directory: &str) -> io::Result<Vec<(String, String)>> {
+    /// Every namespace any pack has, sorted.
+    pub fn namespaces(&self) -> io::Result<BTreeSet<String>> {
         let mut namespaces = BTreeSet::new();
         for pack in &self.packs {
             for file in pack.files()? {
@@ -86,8 +86,13 @@ impl Stack {
                 }
             }
         }
+        Ok(namespaces)
+    }
+
+    /// Every `(namespace, path)` under `<directory>/` in any namespace, sorted, by `list`'s rules.
+    pub fn list_all(&self, directory: &str) -> io::Result<Vec<(String, String)>> {
         let mut all = Vec::new();
-        for namespace in namespaces {
+        for namespace in self.namespaces()? {
             for path in self.list(&namespace, directory)? {
                 all.push((namespace.clone(), path));
             }

@@ -14,7 +14,7 @@ Java gathers them, Java's mipmaps verified identical, packed into RGB565/RGBA555
 the textures outside them (one GPU texture each, padded; tall font sheets in strips; Realms left
 out; the panorama halved). 2d is done: block and item models baked bit-for-bit as vanilla bakes
 them (checked against vanilla's own baker on every model), written with blockstate selectors and
-item definitions to `romfs/models.bin` (postcard). Next: sounds (2e); and once `core` defines
+item definitions to `romfs/models.bin` (postcard). 2e is written: `sounds.bin` and `effects.bin` (DSPADPCM at the DSP's rate), Vorbis music copied to `music/`, played by `crates/client/src/sound.rs` with software overflow (`DESIGN.md` §8.3); not yet heard on hardware. Next: once `core` defines
 blocks, pre-matching states to models at build time. `n3dsr-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
 wording); `PARITY.md` lists deliberate deviations from Java Edition.
@@ -39,7 +39,7 @@ cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # 
 
 `n3dsr-build` writes what it converts into the gitignored `assets/<release>/`: `romfs/` for the
 app (atlas pages `atlases/<name>-<n>.bin`, header `N3TX` + tiled 16-bit levels, and their JSON
-index; `models.bin`, `n3dsr_assets::modeldata::ModelData` in postcard), `preview/` PNGs of every page as packed and as the 3DS will show it (the user likes them
+index; `models.bin`, `n3dsr_assets::modeldata::ModelData` in postcard; `sounds.bin`, `n3dsr_assets::sound::Bank` in postcard, with `effects.bin` and `music/`), `preview/` PNGs of every page as packed and as the 3DS will show it (the user likes them
 opened in Gwenview), `vectors/` for parity tests (and the icon to
 `crates/client/icon.png`, also gitignored, where `cargo-3ds` finds it). It's Mojang's content
 derived from the player's jar: never commit it, and check `git status` shows none of it.
@@ -158,7 +158,7 @@ can't be called `core` without clashing with Rust's `core`):
 | --- | --- | --- |
 | `n3dsr-export` (planned, `mod/`) | PC, in Minecraft | Fabric-family mod (Fabric 1.14+, Legacy Fabric 1.13.2, Ornithe 1.13/1.13.1), built per release with Stonecutter; Rust compiled to JVM bytecode via `rustc_codegen_jvm` where possible, Java only for entrypoints/mixins (decided). Does only the ownership check, as online-mode servers do (vanilla `join` → public `hasJoined`; never handle the token or call `api.minecraftservices.com`), and writes a proof file (account, release, jar/asset-index paths + SHA-1s). Triggered from Mod Menu's config screen, `/n3dsr export`, or a launch argument |
 | `n3dsr-assets` | 3DS + PC | Resource packs and asset conversion, run by `n3dsr-build` and by the 3DS app for packs added on the SD card (`DESIGN.md` §3.5), so pure Rust only. Its pack rules mirror Java's `FallbackResourceManager`: top pack wins, a pack's `filter` stops the search below it, `.mcmeta` only from the texture's pack or above, overlays last-listed first |
-| `n3dsr-build` | PC | Run by the player on a proof file: verifies the SHA-1s, reads the launcher-installed client jar and asset objects (no sign-in, no downloading), parses each release's formats itself; convert assets into RomFS (texture atlases in PICA200 formats, baked block-model quads, ADPCM/Vorbis audio, data packs compiled to binary tables, density functions compiled to bytecode); then build `.3dsx`/`.cia` |
+| `n3dsr-build` | PC | Run by the player on a proof file: verifies the SHA-1s, reads the launcher-installed client jar and asset objects (no sign-in, no downloading), parses each release's formats itself; convert assets into RomFS (texture atlases in PICA200 formats, baked block-model quads, DSPADPCM/Vorbis audio, data packs compiled to binary tables, density functions compiled to bytecode); then build `.3dsx`/`.cia` |
 | `n3dsr-pose` | 3DS + PC | Entity models posed as Java poses them: keyframe animations (data from the helper) and procedural `setupAnim`, reimplemented per model family. Pure Rust, no drawing; parity-tested on the PC against the real code's poses |
 | `n3dsr-core` | 3DS + PC | The game itself: registries, chunks, world, entities, ticking, worldgen, saves. **Must contain no 3DS-specific code** so it builds and tests on a PC |
 | `n3dsr-protocol` | 3DS + PC | Java's packets as types and codecs |

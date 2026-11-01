@@ -2,18 +2,22 @@
 //! Both `n3dsr-build` (on the PC) and the 3DS app (for packs added on the SD card) run this, so
 //! it's pure Rust and knows neither.
 
+pub mod adpcm;
 pub mod atlas;
 pub mod bake;
 pub mod entitymodel;
 pub mod image;
 pub mod joml;
 pub mod mipmap;
+pub mod mixer;
 pub mod model;
 pub mod modeldata;
 pub mod options;
 pub mod pack;
 pub mod pica;
+pub mod resample;
 pub mod skin;
+pub mod sound;
 pub mod source;
 pub mod sprite;
 mod srgb_tables;

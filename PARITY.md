@@ -21,3 +21,11 @@ Mojang fixed or introduced the bug; the build base decides whether an entry appl
 | Behaviour | Java bug | Releases | How |
 | --- | --- | --- | --- |
 | A sneezing panda's head never lifts back up after dipping (the lift's step, `(sneezeTime - 15) / 5`, is integer division, so 0 through ticks 15–19) | none found | 1.14– (to confirm) | Divided as a float: the head rises a fifth a tick (`n3dsr-pose`, `quadruped.rs`); `pose_vanilla.rs` skips the head's pitch in just those samples |
+
+## Limits of the hardware
+
+| Behaviour | Java | Releases | Why |
+| --- | --- | --- | --- |
+| Two streamed sounds at once (music, discs); a third is dropped | 8 | 1.13– | Each is a Vorbis decode on an 804 MHz core; to revisit once measured on hardware |
+| Audio above about 16 kHz is lost | Device's rate | 1.13– | The DSP mixes at 32.7 kHz, so effects are stored at that rate |
+| A file that any event streams is always streamed | Per entry | 1.13– | Each file is stored one way only |

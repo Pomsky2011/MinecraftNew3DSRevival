@@ -13,6 +13,8 @@ n3dsr-protocol = { path = "../protocol", default-features = false }
 n3dsr-assets = { path = "../assets", default-features = false }
 n3dsr-pose = { path = "../pose", default-features = false }
 n3dsr-core = { path = "../core", default-features = false }
+lewton = "0.10"
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # TLS in software: the console's own TLS can't complete a handshake with Mojang's servers

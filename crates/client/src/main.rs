@@ -7,6 +7,7 @@
 mod data;
 mod net;
 mod probe;
+mod sound;
 mod viewer;
 
 // Not used yet, but already linked so the release feature reaches them (DESIGN.md §5.6).
@@ -25,6 +26,7 @@ use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
 
+use n3dsr_assets::mixer::Listener;
 use viewer::{Mode, Pick, Sheet};
 
 static SHADER: &[u8] = include_shader!("../shaders/model.v.pica");
@@ -165,6 +167,17 @@ fn main() {
     };
     let mut skin_lines: Vec<String> = Vec::new();
 
+    let mut sound = match sound::Sound::start() {
+        Ok(sound) => Some(sound),
+        Err(e) => {
+            println!("No sound: {e}");
+            None
+        }
+    };
+    let mut test = SoundTest::default();
+    let mut voices = EntityVoices::default();
+    let mut shown_sound_ticks = u32::MAX;
+
     while apt.main_loop() {
         hid.scan_input();
         if let Some(receive) = &fetching
@@ -205,6 +218,9 @@ fn main() {
             break;
         }
         let total = match (&entities, mode) {
+            _ if mode == Mode::Sounds => {
+                sound.as_ref().map_or(0, |sound| sound.bank().events.len())
+            }
             (Some((e, _)), _) => viewer::count(&models, e, mode),
             (None, Mode::Entities) => 0,
             (None, _) => viewer::count(&models, &Default::default(), mode),
@@ -233,15 +249,52 @@ fn main() {
             };
             selection_changed = true;
         }
-        if down.contains(KeyPad::DPAD_UP) {
-            pick.state = pick.state.wrapping_add(1);
-            selection_changed = true;
+        if mode == Mode::Sounds {
+            if down.contains(KeyPad::DPAD_UP) {
+                test.pitch = (test.pitch + 0.1).min(2.0);
+                selection_changed = true;
+            }
+            if down.contains(KeyPad::DPAD_DOWN) {
+                test.pitch = (test.pitch - 0.1).max(0.5);
+                selection_changed = true;
+            }
+            if down.contains(KeyPad::ZR) {
+                test.turning = !test.turning;
+                selection_changed = true;
+            }
+            if let Some(sound) = &mut sound {
+                let name = sound.bank().events[index].name.clone();
+                if down.contains(KeyPad::A) {
+                    sound.play(&name, 1.0, test.pitch, Some(SOUND_TEST_AT));
+                }
+                if down.contains(KeyPad::X) {
+                    // Past the DSP's channels, into the software mix.
+                    for _ in 0..40 {
+                        sound.play(&name, 1.0, test.pitch, Some(SOUND_TEST_AT));
+                    }
+                }
+                if down.contains(KeyPad::B) {
+                    sound.stop_all();
+                }
+                test.angle = if test.turning { test.angle + SPIN } else { 0.0 };
+                sound.set_listener(Listener {
+                    position: [0.0; 3],
+                    right: [test.angle.cos(), 0.0, test.angle.sin()],
+                });
+            }
+            // The counters on the bottom screen, once a second.
+            selection_changed |= frame_count.is_multiple_of(60);
+        } else {
+            if down.contains(KeyPad::DPAD_UP) {
+                pick.state = pick.state.wrapping_add(1);
+                selection_changed = true;
+            }
+            if down.contains(KeyPad::DPAD_DOWN) {
+                pick.state = pick.state.wrapping_sub(1);
+                selection_changed = true;
+            }
         }
-        if down.contains(KeyPad::DPAD_DOWN) {
-            pick.state = pick.state.wrapping_sub(1);
-            selection_changed = true;
-        }
-        if down.contains(KeyPad::B) {
+        if down.contains(KeyPad::B) && mode != Mode::Sounds {
             // Blocks: the next weighted choice; entities: the next animation (or none).
             pick.choice = pick.choice.wrapping_add(1);
             animation_start = frame_count;
@@ -273,8 +326,14 @@ fn main() {
             mode = match mode {
                 Mode::Blocks => Mode::Items,
                 Mode::Items if entities.is_some() => Mode::Entities,
+                Mode::Items | Mode::Entities if sound.is_some() => Mode::Sounds,
                 _ => Mode::Blocks,
             };
+            if mode != Mode::Sounds
+                && let Some(sound) = &sound
+            {
+                sound.set_listener(Listener::default());
+            }
             index = 0;
             pick = Pick {
                 at: pick.at,
@@ -282,7 +341,7 @@ fn main() {
             };
             selection_changed = true;
         }
-        if down.contains(KeyPad::X) {
+        if down.contains(KeyPad::X) && mode != Mode::Sounds {
             page_view = match page_view {
                 None => Some(0),
                 Some(p) if p + 1 < pages.len() => Some(p + 1),
@@ -290,7 +349,7 @@ fn main() {
             };
             selection_changed = true;
         }
-        if down.contains(KeyPad::A) {
+        if down.contains(KeyPad::A) && mode != Mode::Sounds {
             spinning = !spinning;
         }
         // The C-stick turns the model, or with ZL held an entity's head. Not the circle pad: on the
@@ -331,6 +390,13 @@ fn main() {
         // Walked a tick's worth at this speed each tick, a third of it each frame.
         walked += WALK_SPEEDS[walk] / FRAMES_PER_TICK as f32;
         let ticks = frame_count / FRAMES_PER_TICK;
+        if let (Mode::Entities, Some((models, _)), Some(sound)) = (mode, &entities, &mut sound)
+            && ticks != shown_sound_ticks
+        {
+            shown_sound_ticks = ticks;
+            let state = &models.states[index];
+            voices.tick(sound, &state.entity, state.state == "baby", walked);
+        }
         // An entity's keyframe animation, chosen with B: none, then each its layers have.
         let playing = match (&entities, mode) {
             (Some((models, _)), Mode::Entities) => {
@@ -365,6 +431,7 @@ fn main() {
                 }
             }
             let (shown, built) = match (page_view, mode, &entities) {
+                (_, Mode::Sounds, _) => (test.shown(sound.as_ref(), index), Vec::new()),
                 (Some(p), ..) => viewer::page(pages[p]),
                 (None, Mode::Entities, Some((models, sizes))) => {
                     let mut state = n3dsr_pose::state::State::default();
@@ -409,12 +476,15 @@ fn main() {
                     Mode::Blocks => "Block",
                     Mode::Items => "Item",
                     Mode::Entities => "Entity state",
+                    Mode::Sounds => "Sound event",
                 };
                 print!("\x1b[2J");
                 println!("{kind} {}/{}", index + 1, total);
                 println!("{}", shown.name);
                 println!("{}", shown.detail);
-                println!("{} quads", shown.quads);
+                if mode != Mode::Sounds {
+                    println!("{} quads", shown.quads);
+                }
                 if let Some(first) = &shown.first {
                     println!("first: {first}");
                 }
@@ -423,8 +493,10 @@ fn main() {
                 println!("SELECT Java's pick  ZL/ZR its x");
                 println!("Entities: ZR walk ({})", WALK_SPEEDS[walk]);
                 println!("  ZL + C-stick look");
-                println!("Y blocks/items/entities  X page view");
+                println!("Y blocks/items/entities/sounds  X page view");
                 println!("A spin");
+                println!("Sounds: A play  X play 40  B stop");
+                println!("  ▲▼ pitch  ZR turn your head");
                 println!("C-stick turn  START quit");
                 for line in skin_lines.iter().take(4) {
                     println!("{}", line.chars().take(76).collect::<String>());
@@ -494,6 +566,119 @@ fn main() {
         });
     }
     drop(console);
+}
+
+/// The sound test's source: straight ahead, far enough to hear the distance.
+const SOUND_TEST_AT: [f32; 3] = [0.0, 0.0, -4.0];
+
+/// The sound test's own settings.
+struct SoundTest {
+    pitch: f32,
+    /// The listener turning on the spot, so a sound goes round your head.
+    turning: bool,
+    angle: f32,
+}
+
+impl Default for SoundTest {
+    fn default() -> Self {
+        Self {
+            pitch: 1.0,
+            turning: false,
+            angle: 0.0,
+        }
+    }
+}
+
+impl SoundTest {
+    /// The bottom screen's lines.
+    fn shown(&self, sound: Option<&sound::Sound>, index: usize) -> viewer::Shown {
+        let (name, detail) = match sound {
+            Some(sound) => {
+                let event = &sound.bank().events[index];
+                let report = sound.report();
+                (
+                    event.name.clone(),
+                    format!(
+                        "pitch {:.1}{}  {} choices\nDSP {}  mixed {}  streams {}  dropped {}\ncore {}.{}%  {} KB cached  underruns {}",
+                        self.pitch,
+                        if self.turning { "  turning" } else { "" },
+                        event.choices.len(),
+                        report.effects,
+                        report.mixed,
+                        report.streams,
+                        report.dropped,
+                        report.load / 10,
+                        report.load % 10,
+                        report.cached_kb,
+                        report.underruns,
+                    ),
+                )
+            }
+            None => ("No sound".to_owned(), String::new()),
+        };
+        viewer::Shown {
+            name,
+            detail,
+            quads: 0,
+            first: None,
+            textures: Vec::new(),
+            atlases: Vec::new(),
+        }
+    }
+}
+
+/// How often the entity shown makes its noises, by `Mob`'s rule: a chance each tick that rises
+/// the longer it's been quiet. Steps are the viewer's guess until `core` has real movement.
+struct EntityVoices {
+    ambient_time: i32,
+    last_step: f32,
+}
+
+impl Default for EntityVoices {
+    fn default() -> Self {
+        Self {
+            ambient_time: -AMBIENT_INTERVAL,
+            last_step: 0.0,
+        }
+    }
+}
+
+/// `Mob.getAmbientSoundInterval`, as most mobs keep it.
+const AMBIENT_INTERVAL: i32 = 80;
+/// Where the viewer's entity is heard from.
+const ENTITY_AT: [f32; 3] = [0.0, 0.0, -3.0];
+/// The usual `playStepSound` volume.
+const STEP_VOLUME: f32 = 0.15;
+
+impl EntityVoices {
+    /// One game tick. Events are `entity.<id>.…`; a mob that names them otherwise stays quiet.
+    fn tick(&mut self, sound: &mut sound::Sound, entity: &str, baby: bool, walked: f32) {
+        let id = entity.strip_prefix("minecraft:").unwrap_or(entity);
+        let random = sound.random();
+        let quiet = random.next_int_bounded(1000) >= self.ambient_time;
+        self.ambient_time += 1;
+        if !quiet {
+            self.ambient_time = -AMBIENT_INTERVAL;
+            // `getVoicePitch`.
+            let spread = (random.next_float() - random.next_float()) * 0.2;
+            let pitch = spread + if baby { 1.5 } else { 1.0 };
+            sound.play(
+                &format!("minecraft:entity.{id}.ambient"),
+                1.0,
+                pitch,
+                Some(ENTITY_AT),
+            );
+        }
+        if walked.floor() > self.last_step.floor() {
+            sound.play(
+                &format!("minecraft:entity.{id}.step"),
+                STEP_VOLUME,
+                1.0,
+                Some(ENTITY_AT),
+            );
+        }
+        self.last_step = walked;
+    }
 }
 
 /// Each eye's projection, the eyes spread by the 3D slider (zero when it's down).

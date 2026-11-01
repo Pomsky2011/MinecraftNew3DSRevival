@@ -8,6 +8,7 @@ mod release;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
 use clap::Parser;
@@ -18,6 +19,7 @@ use n3dsr_assets::modeldata::{
     self, BakedModel, BlockStateData, Choice, ItemData, ModelData, SpriteRef,
 };
 use n3dsr_assets::pack::Pack;
+use n3dsr_assets::sound::{Clip, Registry, encode_effect};
 use n3dsr_assets::source::{AssetIndex, Layered, Zip};
 use n3dsr_assets::sprite::Sprite;
 use n3dsr_assets::stack::Stack;
@@ -538,6 +540,101 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
     Ok(())
 }
 
+/// Every sound event's list and files (DESIGN.md §8.3): effects encoded for the DSP into one file,
+/// streamed sounds copied as they are.
+fn sounds(stack: &Stack, out: &Path) -> Result<()> {
+    let registry = Registry::load(stack)?;
+    let files = registry.files();
+    let music = out.join("romfs/music");
+
+    let mut loaded = Vec::with_capacity(files.len());
+    for file in &files {
+        let (namespace, path) = file
+            .location
+            .split_once(':')
+            .context("a sound without a namespace")?;
+        let name = format!("sounds/{path}.ogg");
+        let found = stack
+            .read(namespace, &name)?
+            .with_context(|| format!("{name} went missing"))?;
+        loaded.push(found.bytes);
+    }
+
+    // The slow part, and each file's own, so one worker per core.
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()?.get();
+    let encoded: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut done = Vec::new();
+                    loop {
+                        let index = next.fetch_add(1, Ordering::Relaxed);
+                        let (Some(file), Some(bytes)) = (files.get(index), loaded.get(index))
+                        else {
+                            return done;
+                        };
+                        if !file.stream {
+                            done.push((index, encode_effect(bytes)));
+                        }
+                    }
+                })
+            })
+            .collect();
+        let mut all: Vec<_> = handles
+            .into_iter()
+            .flat_map(|handle| handle.join().expect("a sound worker panicked"))
+            .collect();
+        all.sort_by_key(|(index, _)| *index);
+        all
+    });
+
+    let mut encoded = encoded.into_iter().peekable();
+    let mut clips = Vec::with_capacity(files.len());
+    let mut effects = Vec::new();
+    let mut streamed = 0u64;
+    let mut stereo = 0;
+    for (index, file) in files.iter().enumerate() {
+        if file.stream {
+            let relative = format!("{}.ogg", file.location.replace(':', "/"));
+            let target = music.join(&relative);
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            fs::write(&target, &loaded[index])?;
+            streamed += loaded[index].len() as u64;
+            clips.push(Clip::Stream(relative));
+            continue;
+        }
+        let (_, result) = encoded.next().context("a sound was not encoded")?;
+        let (mut effect, bytes) = result.unwrap_or_else(|error| {
+            // Java plays nothing for such a file either.
+            println!("Sound {} can't be read: {error}", file.location);
+            (n3dsr_assets::sound::silence(), Vec::new())
+        });
+        effect.offset = effects.len() as u32;
+        stereo += usize::from(effect.channels.len() == 2);
+        effects.extend(bytes);
+        clips.push(Clip::Effect(effect));
+    }
+
+    let bank = registry.bank(clips);
+    fs::write(out.join("romfs/effects.bin"), &effects)?;
+    fs::write(
+        out.join("romfs/sounds.bin"),
+        postcard::to_stdvec(&bank).context("encoding the sound bank")?,
+    )?;
+    println!(
+        "Sounds: {} events, {} effects ({stereo} stereo) in {:.1} MB, {} streamed in {:.1} MB",
+        bank.events.len(),
+        files.iter().filter(|file| !file.stream).count(),
+        effects.len() as f64 / 1e6,
+        files.iter().filter(|file| file.stream).count(),
+        streamed as f64 / 1e6,
+    );
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let proof = Proof::read(&cli.proof)?;
@@ -573,6 +670,7 @@ fn main() -> Result<()> {
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
     entity_models(&proof, &out, &sprites)?;
+    sounds(&stack, &out)?;
     // Whose skin the app fetches, as the app reads it.
     fs::write(
         out.join("romfs/account.json"),
