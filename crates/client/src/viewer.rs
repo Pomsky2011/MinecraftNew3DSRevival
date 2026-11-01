@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use n3dsr_assets::entitymodel::EntityModels;
+use n3dsr_assets::entitymodel::{Draw, EntityModels};
 use n3dsr_assets::model::{Condition, Direction};
 use n3dsr_assets::modeldata::{
     BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
@@ -499,6 +499,38 @@ fn normal_shade([x, y, z]: [f32; 3]) -> f32 {
 /// An entity state's draws, each model's parts posed down the tree and the whole fitted to the
 /// view: a living entity's renderer turns it to face us and flips it upright (`scale(-1, -1, 1)`,
 /// then `translate(0, -1.501, 0)`), models being made upside down.
+/// Draws `texture`, `size` in pixels, as the cape on every player state, as `CapeLayer` does. The
+/// export's states have no cape: it's the account's, known only once it's fetched.
+pub fn add_cape(
+    models: &mut EntityModels,
+    sizes: &mut HashMap<String, TextureSize>,
+    texture: &str,
+    (width, height): (u32, u32),
+) -> Result<(), String> {
+    let Some(layer) = models
+        .layers
+        .iter()
+        .position(|l| l.id == "minecraft:player#cape")
+    else {
+        return Err("no cape layer".to_owned());
+    };
+    let (key, _) = data::texture_key(texture).ok_or("cape: not a texture path")?;
+    sizes.insert(key, TextureSize { width, height });
+    for state in &mut models.states {
+        if state.entity == "minecraft:player" {
+            state.draws.push(Draw {
+                layer: layer as u32,
+                part: 0,
+                render_type: "entity_solid".to_owned(),
+                texture: Some(texture.to_owned()),
+                colour: 0xFFFFFFFF,
+                atlas: None,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// The animations an entity state's layers have, by index in `models.animations`.
 pub fn animations_for(models: &EntityModels, index: usize) -> Vec<usize> {
     let layers: Vec<u32> = models.states[index].draws.iter().map(|d| d.layer).collect();

@@ -42,6 +42,8 @@ const LOOK: f32 = 2.0;
 /// The texture the player's states name (the mannequin's default skin), which the fetched skin
 /// stands in for.
 const PLAYER_SKIN: &str = "minecraft:textures/entity/player/slim/alex.png";
+/// The name the fetched cape goes by: no file has it, the game's capes being the accounts'.
+const PLAYER_CAPE: &str = "n3dsr:textures/entity/player/cape.png";
 
 fn main() {
     // The New 3DS's full clock (804 MHz instead of 268) and its L2 cache are off until asked for.
@@ -135,7 +137,7 @@ fn main() {
     // Entity models and the standalone textures' sizes; entity mode is left out without them.
     let entities = data::load_entity_models();
     let texture_sizes = data::load_texture_index();
-    let entities = match (entities, texture_sizes) {
+    let mut entities = match (entities, texture_sizes) {
         (Ok(models), Ok(sizes)) => Some((models, sizes)),
         (Err(e), _) | (_, Err(e)) => {
             println!("No entities: {e}");
@@ -182,6 +184,19 @@ fn main() {
                     Err(e) => skin_lines.push(format!("skin page: {e}")),
                 },
                 None => skin_lines.insert(0, "No skin".to_owned()),
+            }
+            // Mojang's cape first, by default (the setting choosing it isn't in yet).
+            let cape = found.mojang_cape.as_ref().or(found.optifine_cape.as_ref());
+            if let (Some(page), Some((models, sizes))) = (cape, &mut entities) {
+                match data::page_texture(page) {
+                    Ok((texture, size)) => {
+                        textures.insert(PLAYER_CAPE.to_owned(), texture);
+                        if let Err(e) = viewer::add_cape(models, sizes, PLAYER_CAPE, size) {
+                            skin_lines.push(e);
+                        }
+                    }
+                    Err(e) => skin_lines.push(format!("cape page: {e}")),
+                }
             }
             selection_changed = true;
         }
