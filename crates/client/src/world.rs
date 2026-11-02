@@ -53,12 +53,25 @@ pub fn load_assets() -> Result<Assets, String> {
 pub struct Built {
     /// Quads drawn in this order: solid, cutout, tripwire, translucent, each by page.
     pub batches: Vec<Batch>,
-    /// Whether each batch is of the translucent layer (blended; the rest are cut at half alpha).
-    pub translucent: Vec<bool>,
+    /// How each batch is drawn.
+    pub kinds: Vec<Kind>,
     pub quads: usize,
     /// Where to start, in blocks from the middle chunk's corner.
     pub start: [f32; 3],
     pub summary: String,
+}
+
+/// How a batch is drawn: what happens to its texels' alpha.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    /// Whole blocks: alpha doesn't matter.
+    Opaque,
+    /// Leaves: opaque, the holes fading to a dark leaf colour (so a canopy is thick, and distant
+    /// leaves don't vanish as the mip levels' alpha falls under the cut).
+    Leaves,
+    /// Plants and the like: texels under half alpha dropped.
+    Cutout,
+    Translucent,
 }
 
 /// Brightness of a face from its light, as a gentle curve (daylight is fixed for now).
@@ -153,13 +166,13 @@ pub fn build(
     };
 
     // Vertices by layer and page, in the order they're drawn.
-    let order = |layer: Layer| match layer {
-        Layer::Solid => 0,
-        Layer::Cutout => 1,
-        Layer::Tripwire => 2,
-        Layer::Translucent => 3,
+    let kind_of = |layer: Layer, leaves: bool| match (layer, leaves) {
+        (Layer::Translucent, _) => Kind::Translucent,
+        (_, true) => Kind::Leaves,
+        (Layer::Solid, false) => Kind::Opaque,
+        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
     };
-    let mut by_page: BTreeMap<(u8, usize), Vec<Vertex>> = BTreeMap::new();
+    let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
     let (mut quads, mut top) = (0usize, f32::MIN);
     for z in cz - radius..=cz + radius {
         for x in cx - radius..=cx + radius {
@@ -189,7 +202,7 @@ pub fn build(
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
                         by_page
-                            .entry((order(layer), page))
+                            .entry((kind_of(layer, quad.leaves), page))
                             .or_default()
                             .extend(vertices);
                         quads += 1;
@@ -211,7 +224,7 @@ pub fn build(
             BUDGET / 1_000_000
         ));
     }
-    let translucent = by_page.keys().map(|&(layer, _)| layer == 3).collect();
+    let kinds = by_page.keys().map(|&(kind, _)| kind).collect();
     let batches = by_page
         .into_iter()
         .map(|((_, page), vertices)| Batch {
@@ -222,7 +235,7 @@ pub fn build(
         .collect();
     Ok(Built {
         batches,
-        translucent,
+        kinds,
         quads,
         start: [8.0, top + 6.0, 8.0],
         summary: format!(

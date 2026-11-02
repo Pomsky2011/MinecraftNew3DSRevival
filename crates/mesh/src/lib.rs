@@ -49,6 +49,8 @@ pub struct Quad {
     /// The light in front of the face.
     pub sky: u8,
     pub block: u8,
+    /// The block is a kind of leaves, which the client may draw opaque (holes dark, not cut).
+    pub leaves: bool,
 }
 
 /// The quads of one section, by the pass that draws them.
@@ -137,6 +139,7 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                     continue;
                 }
                 let layer = blocks.layer(state);
+                let is_leaves = blocks.is_leaves(blocks.block_of(state));
                 let mut tints: [Option<[u8; 3]>; 4] = [None; 4];
                 for model in picked {
                     for quad in &assets.models.models[model as usize].quads {
@@ -188,6 +191,7 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                             colour: rgb.map(|c| c.round().clamp(0.0, 255.0) as u8),
                             sky,
                             block: block.max(quad.light_emission()),
+                            leaves: is_leaves,
                         });
                     }
                 }

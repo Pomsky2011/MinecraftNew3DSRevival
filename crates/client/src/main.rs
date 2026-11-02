@@ -120,6 +120,33 @@ fn main() {
         )
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
 
+    // Leaves: the texture's colour faded to a dark constant by its own alpha (so holes read as the
+    // shadowed inside of the canopy and nothing is cut), then times the vertex colour, alpha 1.
+    let leaf_fade = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::RGB,
+            texenv::Source::Texture0,
+            Some(texenv::Source::Constant),
+            Some(texenv::Source::Texture0),
+        )
+        .op_rgb(
+            texenv::RGBOp::SrcColor,
+            Some(texenv::RGBOp::SrcColor),
+            Some(texenv::RGBOp::SrcAlpha),
+        )
+        .func(texenv::Mode::RGB, texenv::CombineFunc::Interpolate)
+        .src(texenv::Mode::ALPHA, texenv::Source::Constant, None, None)
+        .func(texenv::Mode::ALPHA, texenv::CombineFunc::Replace)
+        .color(0xFF_22_22_22);
+    let leaf_tint = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::BOTH,
+            texenv::Source::Previous,
+            Some(texenv::Source::PrimaryColor),
+            None,
+        )
+        .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
+
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
     let mut pick = Pick::default();
@@ -245,9 +272,9 @@ fn main() {
                         let batches = built
                             .batches
                             .into_iter()
-                            .zip(built.translucent)
+                            .zip(built.kinds)
                             .filter(|(b, _)| !b.vertices.is_empty())
-                            .map(|(b, translucent)| {
+                            .map(|(b, kind)| {
                                 let count = b.vertices.len();
                                 let mut linear = Vec::with_capacity_in(count, LinearAllocator);
                                 linear.extend_from_slice(&b.vertices);
@@ -257,7 +284,7 @@ fn main() {
                                     attributes.permutation(),
                                 )
                                 .unwrap();
-                                (b.page, info, count, translucent)
+                                (b.page, info, count, kind)
                             })
                             .collect();
                         println!(
@@ -317,33 +344,42 @@ fn main() {
                     frame.select_render_target(target).unwrap();
                     frame.bind_vertex_uniform(transform, eye * camera);
                     frame.set_cull_face(CullMode::BackCounterClockwise);
-                    for (page, info, _, translucent) in &view.batches {
-                        // Opaque and cutout: texels under half alpha dropped, the rest replace what
-                        // is behind (no fringe from the half-transparent edge pixels); translucent
-                        // blends.
+                    for (page, info, _, kind) in &view.batches {
+                        // Everything but translucent replaces what is behind it (no fringe from
+                        // half-clear edge pixels); translucent blends.
                         // SAFETY: plain state calls within the frame.
                         unsafe {
-                            if *translucent {
-                                citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
-                                citro3d_sys::C3D_AlphaBlend(
-                                    ctru_sys::GPU_BLEND_ADD,
-                                    ctru_sys::GPU_BLEND_ADD,
-                                    ctru_sys::GPU_SRC_ALPHA,
-                                    ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
-                                    ctru_sys::GPU_SRC_ALPHA,
-                                    ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
-                                );
-                            } else {
-                                citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 127);
-                                citro3d_sys::C3D_AlphaBlend(
-                                    ctru_sys::GPU_BLEND_ADD,
-                                    ctru_sys::GPU_BLEND_ADD,
-                                    ctru_sys::GPU_ONE,
-                                    ctru_sys::GPU_ZERO,
-                                    ctru_sys::GPU_ONE,
-                                    ctru_sys::GPU_ZERO,
-                                );
+                            match kind {
+                                world::Kind::Translucent => {
+                                    citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
+                                    citro3d_sys::C3D_AlphaBlend(
+                                        ctru_sys::GPU_BLEND_ADD,
+                                        ctru_sys::GPU_BLEND_ADD,
+                                        ctru_sys::GPU_SRC_ALPHA,
+                                        ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                                        ctru_sys::GPU_SRC_ALPHA,
+                                        ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                                    );
+                                }
+                                other => {
+                                    // Leaves are opaque (alpha 1 from the stage): nothing to cut.
+                                    let leaves = *other == world::Kind::Leaves;
+                                    citro3d_sys::C3D_AlphaTest(!leaves, ctru_sys::GPU_GREATER, 127);
+                                    citro3d_sys::C3D_AlphaBlend(
+                                        ctru_sys::GPU_BLEND_ADD,
+                                        ctru_sys::GPU_BLEND_ADD,
+                                        ctru_sys::GPU_ONE,
+                                        ctru_sys::GPU_ZERO,
+                                        ctru_sys::GPU_ONE,
+                                        ctru_sys::GPU_ZERO,
+                                    );
+                                }
                             }
+                        }
+                        if *kind == world::Kind::Leaves {
+                            frame.set_texenvs(&[leaf_fade.clone(), leaf_tint.clone()]);
+                        } else {
+                            frame.set_texenvs(&[textured.clone()]);
                         }
                         frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
                         frame
@@ -831,8 +867,8 @@ impl EntityVoices {
 /// Each eye's projection, the eyes spread by the 3D slider (zero when it's down).
 /// A built world and the camera flying through it.
 struct WorldView {
-    /// Page, vertices, their count, and whether the batch is translucent.
-    batches: Vec<(usize, buffer::Info, usize, bool)>,
+    /// Page, vertices, their count, and how the batch is drawn.
+    batches: Vec<(usize, buffer::Info, usize, world::Kind)>,
     pos: [f32; 3],
     yaw: f32,
     pitch: f32,
