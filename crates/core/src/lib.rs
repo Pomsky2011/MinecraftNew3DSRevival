@@ -2,5 +2,8 @@
 //! generation and saves. Nothing here knows the 3DS: it builds and tests on a PC.
 
 pub mod block;
+pub mod chunk;
 pub mod mth;
+pub mod nbt;
 pub mod random;
+pub mod region;

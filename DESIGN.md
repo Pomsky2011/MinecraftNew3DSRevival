@@ -565,6 +565,14 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   numbers states by its own dense internal IDs, mapping to Java's global state IDs at the edges
   (saves, protocol, parity tests); the table carries both. The first slice is every block of
   1.21.11, not a handful.
+- 2026-11-01 (user): chunks in `core` hold each section's blocks paletted as Java's (a single value
+  costs nothing, then a palette of `StateId`s with bit-packed indices, no entry spanning longs),
+  so memory stays low and the save format is the memory format. A chunk keeps the NBT of what it
+  doesn't model yet (biomes, light, heightmaps, block entities, structures) and writes it back
+  untouched, so a loaded and saved vanilla world loses nothing; that data goes stale where blocks
+  change until each part is modelled. The first slice is the whole round trip: NBT, sections,
+  region files (zlib, gzip, uncompressed and LZ4 read; zlib written; `.mcc` both ways), tested
+  against the player's own vanilla worlds (gitignored, via `N3DSR_TEST_WORLD`).
 
 ## 14. Steps
 

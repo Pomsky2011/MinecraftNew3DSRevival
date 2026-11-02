@@ -22,7 +22,12 @@ out; the panorama halved). 2d is done: block and item models baked bit-for-bit a
 them (checked against vanilla's own baker on every model), written with blockstate selectors and
 item definitions to `romfs/models.bin` (postcard). 2e is written: `sounds.bin` and `effects.bin` (DSPADPCM at the DSP's rate), Vorbis music copied to `music/`, played by `crates/client/src/sound.rs` with software overflow (`DESIGN.md` §8.3); not yet heard on hardware. `core::block` holds the block and state table (`blocks.bin`, written by `n3dsr-build` from a
 helper in the mod jar that walks the registry; dense internal state ids, Java's mapped at the edges).
-Next: pre-matching states to models at build time, and `core`'s chunks. `n3dsr-core` has `JavaRandom`
+`state_models.bin` pre-matches every state to its models. `core` reads and writes chunks:
+`nbt`, `chunk` (paletted sections; what isn't modelled yet is kept as NBT and written back), `region`
+(Anvil, `.mcc`); `N3DSR_TEST_WORLD=<a vanilla world folder> cargo test -p n3dsr-core --release --test
+vanilla_world -- --nocapture` loads and re-saves every chunk of one (add `N3DSR_TEST_OUT=<dir>` to
+write the re-saved regions out, to open in the game). Next: world generation inputs, light, and
+the block behaviours. `n3dsr-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
 wording); `PARITY.md` lists deliberate deviations from Java Edition.
 
