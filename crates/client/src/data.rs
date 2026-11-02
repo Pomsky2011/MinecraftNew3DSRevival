@@ -179,7 +179,17 @@ pub fn page_texture_in(bytes: &[u8], on_vram: bool) -> Result<(Texture, (u32, u3
         on_vram,
     })
     .map_err(|e| format!("{e:?}"))?;
-    let data = &bytes[10..];
+    // A VRAM texture is filled by a DMA copy, which reads linear memory only: stage the page there.
+    // (Main memory textures are copied by the CPU from anywhere, so those skip it.)
+    let staged;
+    let data: &[u8] = if on_vram {
+        let mut linear = Vec::with_capacity_in(bytes.len() - 10, ctru::linear::LinearAllocator);
+        linear.extend_from_slice(&bytes[10..]);
+        staged = linear;
+        &staged
+    } else {
+        &bytes[10..]
+    };
     // Level 0 takes the whole chain (citro3d checks for it); then each smaller level from its offset.
     texture
         .load_image_at_mipmap_level(data, Face::default(), 0)
