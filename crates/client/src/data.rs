@@ -126,8 +126,18 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
         let Ok(bytes) = fs::read(format!("{dir}{name}-{page}.bin")) else {
             break;
         };
-        let (texture, size) =
-            page_texture(&bytes).map_err(|e| format!("{name}-{page}.bin: {e}"))?;
+        // The blocks atlas is what the world's pixels read most: in the GPU's own memory it reads
+        // far faster than from main memory. It may not all fit beside the render targets, so a
+        // page that doesn't goes to main memory.
+        let (texture, size) = (if name == "blocks" {
+            page_texture_in(&bytes, true).or_else(|_| page_texture_in(&bytes, false))
+        } else {
+            page_texture(&bytes)
+        })
+        .map_err(|e| format!("{name}-{page}.bin: {e}"))?;
+        if name == "blocks" {
+            println!("blocks-{page}: {} bytes", bytes.len() - 10);
+        }
         pages.push(texture);
         sizes.push(size);
     }
@@ -143,6 +153,11 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
 
 /// An `N3TX` page (`n3dsr_assets::stitch::Page::to_bytes`) as a GPU texture, its levels as built.
 pub fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
+    page_texture_in(bytes, false)
+}
+
+/// As `page_texture`, in the GPU's own memory (VRAM) or main memory.
+pub fn page_texture_in(bytes: &[u8], on_vram: bool) -> Result<(Texture, (u32, u32)), String> {
     if bytes.len() < 10 || &bytes[..4] != b"N3TX" {
         return Err("not an N3TX page".into());
     }
@@ -161,7 +176,7 @@ pub fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
         max_level: levels - 1,
         format,
         mode: Mode::Tex2D,
-        on_vram: false,
+        on_vram,
     })
     .map_err(|e| format!("{e:?}"))?;
     let data = &bytes[10..];
