@@ -19,6 +19,7 @@ use citro3d::macros::include_shader;
 use citro3d::math::{AspectRatio, ClipPlanes, Matrix4, Projection, StereoDisplacement};
 use citro3d::render::{ClearFlags, DepthFormat, Target};
 use std::collections::HashMap;
+use std::time::Instant;
 
 use citro3d::render::effect::CullMode;
 use citro3d::texture::{Index as TextureIndex, Texture};
@@ -26,6 +27,7 @@ use citro3d::{attrib, buffer, shader, texenv};
 use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
+use n3dsr_core::clock::TickClock;
 
 use n3dsr_assets::mixer::Listener;
 use viewer::{Mode, Pick, Sheet};
@@ -313,8 +315,10 @@ fn main() {
                         world_view = Some(WorldView {
                             sections,
                             pos: built.start,
+                            prev_pos: built.start,
                             yaw: 0.0,
                             pitch: -0.4,
+                            clock: Clock::new(),
                         });
                     }
                     Err(e) => {
@@ -328,11 +332,12 @@ fn main() {
             }
             let held = hid.keys_held();
             let view = world_view.as_mut().unwrap();
-            view.fly(held);
+            view.advance(held);
+            let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
             // relies on): the world moves to the camera, then turns about it.
             let mut camera = Matrix4::identity();
-            camera.translate(-view.pos[0], -view.pos[1], -view.pos[2]);
+            camera.translate(-eye[0], -eye[1], -eye[2]);
             camera.rotate_y(-view.yaw);
             camera.rotate_x(-view.pitch);
             let visible: Vec<&SectionView> = view
@@ -350,7 +355,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -359,7 +364,10 @@ fn main() {
                     quads,
                     drawn,
                     view.sections.len(),
-                    world_spread()
+                    world_spread(),
+                    view.clock.fps,
+                    view.clock.tps,
+                    view.clock.worst_ms
                 );
             }
             let (left_eye, right_eye) = world_eyes();
@@ -918,15 +926,86 @@ struct SectionView {
 /// A built world and the camera flying through it.
 struct WorldView {
     sections: Vec<SectionView>,
+    /// Where the camera is at the latest tick, and at the one before (the picture is drawn between).
     pos: [f32; 3],
+    prev_pos: [f32; 3],
     yaw: f32,
     pitch: f32,
+    clock: Clock,
+}
+
+/// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
+/// spent in whole ticks, and what is left over is how far between ticks the picture is drawn. A
+/// frame that took too long is spent in at most a few ticks (the game slows rather than the loop
+/// spiralling), as Java's does. Also what the framerate and tick rate actually are.
+struct Clock {
+    last: Instant,
+    ticker: TickClock,
+    window: Instant,
+    frames: u32,
+    ticks: u32,
+    worst: f32,
+    /// The last whole second's: frames, ticks, and the slowest frame (ms).
+    fps: f32,
+    tps: f32,
+    worst_ms: f32,
+}
+
+impl Clock {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            last: now,
+            ticker: TickClock::new(),
+            window: now,
+            frames: 0,
+            ticks: 0,
+            worst: 0.0,
+            fps: 0.0,
+            tps: 0.0,
+            worst_ms: 0.0,
+        }
+    }
+
+    /// Time since the last frame, in seconds; banks it, and keeps the once-a-second measurements.
+    fn frame(&mut self) -> f32 {
+        let now = Instant::now();
+        let dt = now.duration_since(self.last).as_secs_f32();
+        self.last = now;
+        self.ticker.add(f64::from(dt));
+        self.frames += 1;
+        self.worst = self.worst.max(dt);
+        let span = now.duration_since(self.window).as_secs_f32();
+        if span >= 1.0 {
+            self.fps = self.frames as f32 / span;
+            self.tps = self.ticks as f32 / span;
+            self.worst_ms = self.worst * 1000.0;
+            self.frames = 0;
+            self.ticks = 0;
+            self.worst = 0.0;
+            self.window = now;
+        }
+        dt
+    }
+
+    /// Spends the banked time in whole ticks, returning how many.
+    fn ticks_due(&mut self) -> u32 {
+        let n = self.ticker.take_ticks();
+        self.ticks += n;
+        n
+    }
+
+    /// How far between the last tick and the next the picture is, 0 to 1.
+    fn partial(&self) -> f32 {
+        self.ticker.partial()
+    }
 }
 
 impl WorldView {
     /// Whether a section (its centre; it reaches 15 blocks out) is anywhere near the view, tested
     /// against a cone wider than the screen's and its stereo shift, so nothing pops in at the edge.
     fn sees(&self, centre: [f32; 3]) -> bool {
+        let eye = self.eye();
         let (sin_y, cos_y) = self.yaw.sin_cos();
         let (sin_p, cos_p) = self.pitch.sin_cos();
         let forward = [-cos_p * sin_y, sin_p, -cos_p * cos_y];
@@ -936,11 +1015,7 @@ impl WorldView {
             right[2] * forward[0] - right[0] * forward[2],
             right[0] * forward[1] - right[1] * forward[0],
         ];
-        let d = [
-            centre[0] - self.pos[0],
-            centre[1] - self.pos[1],
-            centre[2] - self.pos[2],
-        ];
+        let d = [centre[0] - eye[0], centre[1] - eye[1], centre[2] - eye[2]];
         let dot = |a: [f32; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
         let (z, x, y) = (dot(forward), dot(right), dot(up));
         const REACH: f32 = 16.0;
@@ -949,10 +1024,43 @@ impl WorldView {
         z > -REACH && x.abs() < z.max(0.0) * 1.5 + REACH && y.abs() < z.max(0.0) * 1.0 + REACH
     }
 
-    /// D-pad moves on the level (the circle pad is left out: the user's D-pad drives it too), A and
-    /// B up and down, R quickens, the C-stick looks.
-    fn fly(&mut self, held: KeyPad) {
-        let speed = if held.contains(KeyPad::R) { 0.8 } else { 0.2 };
+    /// Where the camera is drawn: between the last two ticks.
+    fn eye(&self) -> [f32; 3] {
+        let t = self.clock.partial();
+        [0, 1, 2].map(|i| self.prev_pos[i] + (self.pos[i] - self.prev_pos[i]) * t)
+    }
+
+    /// A frame: the look, which follows real time, then the ticks the time banked pays for.
+    fn advance(&mut self, held: KeyPad) {
+        let dt = self.clock.frame();
+        // A very long frame (a stall) doesn't whip the view round.
+        self.look(held, dt.min(0.25));
+        for _ in 0..self.clock.ticks_due() {
+            self.prev_pos = self.pos;
+            self.tick(held);
+        }
+    }
+
+    /// The C-stick turns the view, in radians a second (so not by the frame).
+    fn look(&mut self, held: KeyPad, dt: f32) {
+        if held.contains(KeyPad::CSTICK_RIGHT) {
+            self.yaw -= 2.4 * dt;
+        }
+        if held.contains(KeyPad::CSTICK_LEFT) {
+            self.yaw += 2.4 * dt;
+        }
+        if held.contains(KeyPad::CSTICK_UP) {
+            self.pitch = (self.pitch + 1.8 * dt).min(1.5);
+        }
+        if held.contains(KeyPad::CSTICK_DOWN) {
+            self.pitch = (self.pitch - 1.8 * dt).max(-1.5);
+        }
+    }
+
+    /// One game tick of movement: the D-pad on the level (the circle pad is left out: the user's
+    /// D-pad drives it too), A and B up and down, R quickens. Blocks a tick, 20 ticks a second.
+    fn tick(&mut self, held: KeyPad) {
+        let speed = if held.contains(KeyPad::R) { 2.4 } else { 0.6 };
         let forward = [-self.yaw.sin(), -self.yaw.cos()];
         let right = [self.yaw.cos(), -self.yaw.sin()];
         let mut by = |along: [f32; 2], sign: f32| {
@@ -976,18 +1084,6 @@ impl WorldView {
         }
         if held.contains(KeyPad::B) {
             self.pos[1] -= speed;
-        }
-        if held.contains(KeyPad::CSTICK_RIGHT) {
-            self.yaw -= 0.04;
-        }
-        if held.contains(KeyPad::CSTICK_LEFT) {
-            self.yaw += 0.04;
-        }
-        if held.contains(KeyPad::CSTICK_UP) {
-            self.pitch = (self.pitch + 0.03).min(1.5);
-        }
-        if held.contains(KeyPad::CSTICK_DOWN) {
-            self.pitch = (self.pitch - 0.03).max(-1.5);
         }
     }
 }

@@ -4,6 +4,7 @@
 pub mod biome;
 pub mod block;
 pub mod chunk;
+pub mod clock;
 pub mod light;
 pub mod mth;
 pub mod nbt;
