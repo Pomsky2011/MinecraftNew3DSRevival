@@ -163,6 +163,17 @@ impl BlockTable {
         BlockId((after - 1) as u16)
     }
 
+    /// How many states `block` has.
+    pub fn states_in(&self, block: BlockId) -> usize {
+        let i = block.0 as usize;
+        (self.first[i + 1] - self.first[i]) as usize
+    }
+
+    /// The default state's offset into the block's states.
+    pub fn default_offset(&self, block: BlockId) -> usize {
+        self.data.blocks[block.0 as usize].default as usize
+    }
+
     pub fn default_state(&self, block: BlockId) -> StateId {
         let i = block.0 as usize;
         StateId((self.first[i] + self.data.blocks[i].default) as u16)

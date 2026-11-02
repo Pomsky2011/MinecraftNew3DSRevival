@@ -49,7 +49,7 @@ pub enum SpriteRef {
 }
 
 /// A weighted choice of baked model.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct Choice {
     pub model: u32,
     pub weight: u32,

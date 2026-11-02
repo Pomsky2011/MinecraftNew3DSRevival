@@ -501,6 +501,25 @@ fn blocks(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Every state matched to the models it draws, from the two tables just written (DESIGN.md §3.7),
+/// as `state_models.bin`.
+fn state_models(out: &Path) -> Result<()> {
+    let models = ModelData::from_bytes(&fs::read(out.join("romfs/models.bin"))?)
+        .map_err(|e| anyhow::anyhow!("models.bin: {e}"))?;
+    let table = n3dsr_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
+        .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
+    let matched = n3dsr_assets::statemodels::StateModels::build(&table, &models);
+    let bytes = matched.to_bytes();
+    fs::write(out.join("romfs/state_models.bin"), &bytes)?;
+    println!(
+        "State models: {} states, {} distinct shapes, {:.1} KB",
+        matched.states.len(),
+        matched.shapes.len(),
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()> {
     let text = out.join("entity_geometry.txt");
     let renders = out.join("entity_renders.txt");
@@ -699,6 +718,7 @@ fn main() -> Result<()> {
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
     blocks(&proof, &out)?;
+    state_models(&out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;
     // Whose skin the app fetches, as the app reads it.

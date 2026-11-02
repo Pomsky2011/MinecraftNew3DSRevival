@@ -23,4 +23,5 @@ pub mod sprite;
 mod srgb_tables;
 pub mod stack;
 pub mod standalone;
+pub mod statemodels;
 pub mod stitch;
