@@ -245,8 +245,9 @@ fn main() {
                         let batches = built
                             .batches
                             .into_iter()
-                            .filter(|b| !b.vertices.is_empty())
-                            .map(|b| {
+                            .zip(built.translucent)
+                            .filter(|(b, _)| !b.vertices.is_empty())
+                            .map(|(b, translucent)| {
                                 let count = b.vertices.len();
                                 let mut linear = Vec::with_capacity_in(count, LinearAllocator);
                                 linear.extend_from_slice(&b.vertices);
@@ -256,7 +257,7 @@ fn main() {
                                     attributes.permutation(),
                                 )
                                 .unwrap();
-                                (b.page, info, count)
+                                (b.page, info, count, translucent)
                             })
                             .collect();
                         println!(
@@ -301,14 +302,13 @@ fn main() {
                     view.batches.len()
                 );
             }
-            let (left_eye, right_eye) = eyes();
+            let (left_eye, right_eye) = world_eyes();
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
                 frame.set_texenvs(&[textured]);
                 // SAFETY: plain state calls within the frame, as the viewer's.
                 unsafe {
-                    citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
                 };
                 for (target, eye) in [(&mut left, &left_eye), (&mut right, &right_eye)] {
@@ -316,7 +316,34 @@ fn main() {
                     frame.select_render_target(target).unwrap();
                     frame.bind_vertex_uniform(transform, eye * camera);
                     frame.set_cull_face(CullMode::BackCounterClockwise);
-                    for (page, info, _) in &view.batches {
+                    for (page, info, _, translucent) in &view.batches {
+                        // Opaque and cutout: texels under half alpha dropped, the rest replace what
+                        // is behind (no fringe from the half-transparent edge pixels); translucent
+                        // blends.
+                        // SAFETY: plain state calls within the frame.
+                        unsafe {
+                            if *translucent {
+                                citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
+                                citro3d_sys::C3D_AlphaBlend(
+                                    ctru_sys::GPU_BLEND_ADD,
+                                    ctru_sys::GPU_BLEND_ADD,
+                                    ctru_sys::GPU_SRC_ALPHA,
+                                    ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                                    ctru_sys::GPU_SRC_ALPHA,
+                                    ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                                );
+                            } else {
+                                citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 127);
+                                citro3d_sys::C3D_AlphaBlend(
+                                    ctru_sys::GPU_BLEND_ADD,
+                                    ctru_sys::GPU_BLEND_ADD,
+                                    ctru_sys::GPU_ONE,
+                                    ctru_sys::GPU_ZERO,
+                                    ctru_sys::GPU_ONE,
+                                    ctru_sys::GPU_ZERO,
+                                );
+                            }
+                        }
                         frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
                         frame
                             .draw_arrays(buffer::Primitive::Triangles, info, None)
@@ -803,7 +830,8 @@ impl EntityVoices {
 /// Each eye's projection, the eyes spread by the 3D slider (zero when it's down).
 /// A built world and the camera flying through it.
 struct WorldView {
-    batches: Vec<(usize, buffer::Info, usize)>,
+    /// Page, vertices, their count, and whether the batch is translucent.
+    batches: Vec<(usize, buffer::Info, usize, bool)>,
     pos: [f32; 3],
     yaw: f32,
     pitch: f32,
@@ -851,6 +879,23 @@ impl WorldView {
             self.pitch = (self.pitch - 0.03).max(-1.5);
         }
     }
+}
+
+/// The eyes for the world, where a block is a metre: the screen plane 8 blocks off and the eyes
+/// close together, so a block at arm's length doesn't split the picture (the viewer's, for a model
+/// 2 units away, does).
+fn world_eyes() -> (Matrix4, Matrix4) {
+    let spread = ctru::os::current_3d_slider_state() * 0.12;
+    let (left, right) = StereoDisplacement::new(spread, 8.0);
+    Projection::perspective(
+        70.0_f32.to_radians(),
+        AspectRatio::TopScreen,
+        ClipPlanes {
+            near: 0.1,
+            far: 200.0,
+        },
+    )
+    .stereo_matrices(left, right)
 }
 
 fn eyes() -> (Matrix4, Matrix4) {

@@ -53,6 +53,8 @@ pub fn load_assets() -> Result<Assets, String> {
 pub struct Built {
     /// Quads drawn in this order: solid, cutout, tripwire, translucent, each by page.
     pub batches: Vec<Batch>,
+    /// Whether each batch is of the translucent layer (blended; the rest are cut at half alpha).
+    pub translucent: Vec<bool>,
     pub quads: usize,
     /// Where to start, in blocks from the middle chunk's corner.
     pub start: [f32; 3],
@@ -209,6 +211,7 @@ pub fn build(
             BUDGET / 1_000_000
         ));
     }
+    let translucent = by_page.keys().map(|&(layer, _)| layer == 3).collect();
     let batches = by_page
         .into_iter()
         .map(|((_, page), vertices)| Batch {
@@ -219,6 +222,7 @@ pub fn build(
         .collect();
     Ok(Built {
         batches,
+        translucent,
         quads,
         start: [8.0, top + 6.0, 8.0],
         summary: format!(
