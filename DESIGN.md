@@ -453,6 +453,18 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   (`aka.ms/mce-reviewappid`); whether to apply, and when.
 - Which releases after 1.21.11 to follow, and how quickly; in what order the older build bases
   (1.13–1.21.10) are added.
+- `asaneevee` (raised 2026-11-01): the user's own mod, used by their skyblock and "eevee" worlds.
+  It adds no blocks or items: it changes entity behaviour and adds a few gamerules and controls.
+  So converting those worlds needs no new block names; it needs the extra gamerules kept in the
+  level data, and (if wanted in the game) its entity behaviour and controls reimplemented. The user
+  wants all of it supported, but only when turned on, in a private branch or behind a switch (a
+  Cargo feature?); open: which, and where its behaviour is specified (§3.5 leaves mod packs out of
+  the resource stack).
+- Our native world format (decided 2026-11-01, §13; not designed): chunk and section layout,
+  compression, how a world is split into files, how much of Minecraft's model it assumes, and how
+  the Anvil edge's NBT is kept for what isn't modelled. Reading the New Nintendo 3DS Edition's saves
+  needs its block-id table (not found in the community's documentation), its `cdb` compression
+  (unidentified) and its chunk and world bounds.
 - Small-world options (raised 2026-11-01, not designed yet): a limited world size, and a skyblock
   world option that swaps the overworld for an empty, Protosky-style world and makes every
   advancement, block and item obtainable inside a small area, for the console's sake (the inverse
@@ -573,6 +585,18 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   change until each part is modelled. The first slice is the whole round trip: NBT, sections,
   region files (zlib, gzip, uncompressed and LZ4 read; zlib written; `.mcc` both ways), tested
   against the player's own vanilla worlds (gitignored, via `N3DSR_TEST_WORLD`).
+
+- 2026-11-01 (user): the game's native world format is our own, not Anvil, and Anvil (Java
+  worlds) and the New Nintendo 3DS Edition's saves are converted at the edges. This amends §6.1
+  and the architecture note that a world folder copies unchanged between PC Java and the 3DS: it
+  no longer does, only through the converter. Priority: reading the 3DS Edition's saves into our
+  format and Anvil (reading can't damage the original; the community's documentation of its
+  `cdb`/`.vdb` chunk files is preliminary). **Never the other way**: nothing is written into the
+  3DS Edition's format, since it is pre-flattening (numeric block ids and data values), like the
+  pre-1.13 Java releases the project doesn't support. Wherever
+  possible the world storage and converters stay free of Minecraft's rules, so they are reusable.
+  The format itself is open (§12) until designed. The `core::nbt`, `chunk` and `region` modules
+  are the Anvil edge.
 
 ## 14. Steps
 

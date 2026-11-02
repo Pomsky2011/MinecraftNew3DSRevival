@@ -183,8 +183,11 @@ in-memory queue (as Java does). Multiplayer swaps the queue for a socket; nothin
 so client↔server communication must always go through `protocol` types, even in singleplayer.
 Worldgen and lighting run as background jobs a chunk at a time, never inside a tick.
 
-Worlds are saved in Java's Anvil format (region `.mca` files, NBT, `level.dat`) under
-`/3ds/n3dsr/saves/` so a world folder copies between PC and 3DS unchanged.
+Worlds are saved in our own format (decided 2026-11-01; `DESIGN.md` §13, not designed yet) under
+`/3ds/n3dsr/saves/`; Java's Anvil worlds (region `.mca` files, NBT, `level.dat`) and the New
+Nintendo 3DS Edition's saves are converted at the edges (the 3DS Edition one way only, in: it is
+pre-flattening, so we never write it). Until the format exists, `core`'s `chunk`
+and `region` read and write Anvil.
 
 ## Testing (`DESIGN.md` §11)
 
