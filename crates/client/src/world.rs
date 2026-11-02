@@ -20,9 +20,6 @@ use n3dsr_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, Quad, mesh_sectio
 use crate::data::{self, Atlas};
 use crate::viewer::{Batch, Sheet, Vertex};
 
-/// The most vertex data to put on the GPU side, in bytes.
-const BUDGET: usize = 16_000_000;
-
 pub const WORLD: &str = "sdmc:/3ds/n3dsr/saves/test/";
 
 /// What meshing reads, beside the models and the blocks atlas.
@@ -66,9 +63,6 @@ pub struct Built {
 pub enum Kind {
     /// Whole blocks: alpha doesn't matter.
     Opaque,
-    /// Leaves: opaque, the holes fading to a dark leaf colour (so a canopy is thick, and distant
-    /// leaves don't vanish as the mip levels' alpha falls under the cut).
-    Leaves,
     /// Plants and the like: texels under half alpha dropped.
     Cutout,
     Translucent,
@@ -84,6 +78,7 @@ pub fn build(
     models: &ModelData,
     assets: &Assets,
     atlas: &Atlas,
+    budget: usize,
     progress: &mut dyn FnMut(&str),
 ) -> Result<Built, String> {
     let started = Instant::now();
@@ -163,14 +158,14 @@ pub fn build(
         biomes: &assets.biomes,
         colormaps: &assets.colormaps,
         blend_radius: 1,
+        leaf_depth: 0.35,
     };
 
     // Vertices by layer and page, in the order they're drawn.
-    let kind_of = |layer: Layer, leaves: bool| match (layer, leaves) {
-        (Layer::Translucent, _) => Kind::Translucent,
-        (_, true) => Kind::Leaves,
-        (Layer::Solid, false) => Kind::Opaque,
-        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
+    let kind_of = |layer: Layer| match layer {
+        Layer::Translucent => Kind::Translucent,
+        Layer::Solid => Kind::Opaque,
+        Layer::Cutout | Layer::Tripwire => Kind::Cutout,
     };
     let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
     let (mut quads, mut top) = (0usize, f32::MIN);
@@ -202,7 +197,7 @@ pub fn build(
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
                         by_page
-                            .entry((kind_of(layer, quad.leaves), page))
+                            .entry((kind_of(layer), page))
                             .or_default()
                             .extend(vertices);
                         quads += 1;
@@ -217,11 +212,11 @@ pub fn build(
     }
     // The GPU buffers come out of linear memory, which is small: stop here rather than run it out.
     let bytes = quads * 6 * std::mem::size_of::<Vertex>();
-    if bytes > BUDGET {
+    if bytes > budget {
         return Err(format!(
-            "{quads} quads is {:.0} MB of vertices (over {} MB): use a smaller radius in view.txt",
+            "{quads} quads is {:.0} MB of vertices, over the {:.0} MB of linear memory free: use a smaller radius in view.txt",
             bytes as f64 / 1e6,
-            BUDGET / 1_000_000
+            budget as f64 / 1e6
         ));
     }
     let kinds = by_page.keys().map(|&(kind, _)| kind).collect();

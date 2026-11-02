@@ -9,6 +9,7 @@ use n3dsr_core::biome::{
 use n3dsr_core::block::*;
 use n3dsr_mesh::{Assets, Colormaps, World, mesh_section};
 
+const LEAF_DEPTH: f32 = 0.0;
 const AIR: StateId = StateId(0);
 const STONE: StateId = StateId(1);
 const GLASS: StateId = StateId(2);
@@ -149,6 +150,7 @@ fn mesh(world: &Grid) -> n3dsr_mesh::SectionMesh {
         biomes: &biomes,
         colormaps: &maps,
         blend_radius: 1,
+        leaf_depth: LEAF_DEPTH,
     };
     mesh_section(world, &assets, 0, 0, 0)
 }
@@ -249,4 +251,39 @@ fn leaves_beside_leaves_lose_the_faces_between_but_not_beside_other_blocks() {
     // Beside glass (which hides nothing of them) a leaf keeps its face.
     let m = mesh(&Grid::new(&[((3, 3, 3), LEAVES), ((4, 3, 3), GLASS)]));
     assert_eq!(m.solid.len(), 6);
+}
+
+#[test]
+fn the_leaf_depth_trick_adds_a_darker_copy_inside_each_exposed_face_but_the_bottom() {
+    let (blocks, models, states, biomes) = (blocks(), cube_models(), states(), biomes());
+    let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
+    let assets = Assets {
+        blocks: &blocks,
+        models: &models,
+        states: &states,
+        biomes: &biomes,
+        colormaps: &maps,
+        blend_radius: 1,
+        leaf_depth: 0.4,
+    };
+    let world = Grid::new(&[((3, 3, 3), LEAVES)]);
+    let m = mesh_section(&world, &assets, 0, 0, 0);
+    // Six faces and five copies (none for the bottom).
+    assert_eq!(m.solid.len(), 11);
+    let max_x = |q: &n3dsr_mesh::Quad| q.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+    // The east face is at x = 4; its copy 0.4 inside, darker.
+    let east: Vec<_> = m
+        .solid
+        .iter()
+        .filter(|q| q.sprite == SpriteRef::Blocks(Direction::East as u16))
+        .collect();
+    assert_eq!(east.len(), 2);
+    assert!(
+        east.iter()
+            .any(|q| (max_x(q) - 3.6).abs() < 1e-4 && q.colour[0] < 160)
+    );
+    assert!(east.iter().any(|q| (max_x(q) - 4.0).abs() < 1e-4));
+    // Leaves beside other leaves still lose the faces between, and their copies.
+    let two = Grid::new(&[((3, 3, 3), LEAVES), ((4, 3, 3), LEAVES)]);
+    assert_eq!(mesh_section(&two, &assets, 0, 0, 0).solid.len(), 10 + 8);
 }

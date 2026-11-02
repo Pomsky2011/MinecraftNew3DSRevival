@@ -35,6 +35,9 @@ pub struct Assets<'a> {
     pub colormaps: &'a Colormaps,
     /// Biome colours are averaged over (2r+1)^2 columns; the game's default is 2.
     pub blend_radius: i32,
+    /// Each exposed leaf face (but a bottom one) gets a darker copy this far inside the block, so
+    /// a canopy looks dense through the holes in the leaf texture; 0 for none.
+    pub leaf_depth: f32,
 }
 
 /// One quad, with positions in blocks from the section's corner.
@@ -49,8 +52,6 @@ pub struct Quad {
     /// The light in front of the face.
     pub sky: u8,
     pub block: u8,
-    /// The block is a kind of leaves, which the client may draw opaque (holes dark, not cut).
-    pub leaves: bool,
 }
 
 /// The quads of one section, by the pass that draws them.
@@ -184,15 +185,26 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                                 origin[2] + f32::from(p[2]) / FIXED_ONE,
                             ]
                         });
-                        mesh.layer_mut(layer).push(Quad {
+                        let quad = Quad {
                             positions,
                             uvs: quad.uvs,
                             sprite: quad.sprite,
                             colour: rgb.map(|c| c.round().clamp(0.0, 255.0) as u8),
                             sky,
                             block: block.max(quad.light_emission()),
-                            leaves: is_leaves,
-                        });
+                        };
+                        mesh.layer_mut(layer).push(quad);
+                        if is_leaves && assets.leaf_depth > 0.0 && facing != Face::Down {
+                            let (dx, dy, dz) = facing.offset();
+                            let inward = [-dx, -dy, -dz].map(|d| d as f32 * assets.leaf_depth);
+                            mesh.layer_mut(layer).push(Quad {
+                                positions: quad
+                                    .positions
+                                    .map(|p| [0, 1, 2].map(|i| p[i] + inward[i])),
+                                colour: quad.colour.map(|c| (f32::from(c) * 0.7) as u8),
+                                ..quad
+                            });
+                        }
                     }
                 }
             }

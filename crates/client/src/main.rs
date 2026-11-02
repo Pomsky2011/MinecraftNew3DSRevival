@@ -120,33 +120,6 @@ fn main() {
         )
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
 
-    // Leaves: the texture's colour faded to a dark constant by its own alpha (so holes read as the
-    // shadowed inside of the canopy and nothing is cut), then times the vertex colour, alpha 1.
-    let leaf_fade = texenv::TexEnv::new()
-        .src(
-            texenv::Mode::RGB,
-            texenv::Source::Texture0,
-            Some(texenv::Source::Constant),
-            Some(texenv::Source::Texture0),
-        )
-        .op_rgb(
-            texenv::RGBOp::SrcColor,
-            Some(texenv::RGBOp::SrcColor),
-            Some(texenv::RGBOp::SrcAlpha),
-        )
-        .func(texenv::Mode::RGB, texenv::CombineFunc::Interpolate)
-        .src(texenv::Mode::ALPHA, texenv::Source::Constant, None, None)
-        .func(texenv::Mode::ALPHA, texenv::CombineFunc::Replace)
-        .color(0xFF_22_22_22);
-    let leaf_tint = texenv::TexEnv::new()
-        .src(
-            texenv::Mode::BOTH,
-            texenv::Source::Previous,
-            Some(texenv::Source::PrimaryColor),
-            None,
-        )
-        .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
-
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
     let mut pick = Pick::default();
@@ -266,7 +239,15 @@ fn main() {
             if world_view.is_none() {
                 print!("\x1b[2J");
                 let assets = world_assets.as_ref().unwrap();
-                match world::build(&models, assets, &blocks, &mut |line| println!("{line}")) {
+                // The vertices go to linear memory, which the textures and everything else share: leave
+                // what's free less a margin.
+                // SAFETY: a plain query.
+                let free = unsafe { ctru_sys::linearSpaceFree() } as usize;
+                println!("linear memory free: {:.1} MB", free as f64 / 1e6);
+                let budget = free.saturating_sub(6_000_000);
+                match world::build(&models, assets, &blocks, budget, &mut |line| {
+                    println!("{line}")
+                }) {
                     Ok(built) => {
                         println!("{}", built.summary);
                         let batches = built
@@ -361,10 +342,8 @@ fn main() {
                                         ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
                                     );
                                 }
-                                other => {
-                                    // Leaves are opaque (alpha 1 from the stage): nothing to cut.
-                                    let leaves = *other == world::Kind::Leaves;
-                                    citro3d_sys::C3D_AlphaTest(!leaves, ctru_sys::GPU_GREATER, 127);
+                                _ => {
+                                    citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 127);
                                     citro3d_sys::C3D_AlphaBlend(
                                         ctru_sys::GPU_BLEND_ADD,
                                         ctru_sys::GPU_BLEND_ADD,
@@ -375,11 +354,6 @@ fn main() {
                                     );
                                 }
                             }
-                        }
-                        if *kind == world::Kind::Leaves {
-                            frame.set_texenvs(&[leaf_fade.clone(), leaf_tint.clone()]);
-                        } else {
-                            frame.set_texenvs(&[textured.clone()]);
                         }
                         frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
                         frame

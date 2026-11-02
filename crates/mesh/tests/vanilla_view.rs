@@ -18,6 +18,9 @@ use n3dsr_core::light::Light;
 use n3dsr_core::region::Region;
 use n3dsr_mesh::{Assets, ChunkWindow, Colormaps, Quad, SectionMesh, mesh_section};
 
+/// How far inside the block the leaf trick puts its second layer.
+const LEAF_DEPTH: f32 = 0.35;
+
 const ROMFS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11/romfs");
 const PREVIEW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11/preview");
 
@@ -284,6 +287,7 @@ fn a_real_world_is_meshed_and_drawn() {
         biomes: &biomes,
         colormaps: &colormaps,
         blend_radius: 2,
+        leaf_depth: LEAF_DEPTH,
     };
 
     let mut meshes: Vec<([f32; 3], SectionMesh)> = Vec::new();
