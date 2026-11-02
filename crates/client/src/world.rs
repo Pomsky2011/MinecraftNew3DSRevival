@@ -74,6 +74,9 @@ pub struct Built {
 pub enum Kind {
     /// Whole blocks: alpha doesn't matter.
     Opaque,
+    /// A fringe on a block's face (the grass side's), drawn over the block by its alpha: blended,
+    /// not cut, so at a distance, where the mip levels thin it, it fades and doesn't vanish.
+    Overlay,
     /// Plants and the like: texels under half alpha dropped.
     Cutout,
     /// Leaves: one layer, its holes a dark veil at half opacity (see the client's texenv stages).
@@ -177,10 +180,11 @@ pub fn build(
     let kind_of = |layer: Layer, leaves: bool, overlay: bool| match (layer, leaves) {
         (Layer::Translucent, _) => Kind::Translucent,
         (_, true) => Kind::Leaves,
-        // An overlay (grass side fringe) is cut at its alpha and drawn after the whole blocks, so
-        // it lands over its base whatever the pages' order.
-        (Layer::Solid, false) if !overlay => Kind::Opaque,
-        (Layer::Solid | Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
+        // An overlay is drawn after the whole blocks, so it lands over its base whatever the pages'
+        // order.
+        (Layer::Solid | Layer::Cutout, false) if overlay => Kind::Overlay,
+        (Layer::Solid, false) => Kind::Opaque,
+        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
     };
     // One draw call takes at most this many vertices (the wrapper's range is a u16, and the first
     // radius-1 test lost whole trees from the tail of a bigger one). A multiple of 6.

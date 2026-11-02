@@ -388,6 +388,7 @@ fn main() {
                     // last; each kind over the sections in view.
                     for wanted in [
                         world::Kind::Opaque,
+                        world::Kind::Overlay,
                         world::Kind::Cutout,
                         world::Kind::Leaves,
                         world::Kind::Translucent,
@@ -395,8 +396,10 @@ fn main() {
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             match wanted {
-                                // Blended: translucent by its alpha, the leaves' holes at half.
-                                world::Kind::Translucent | world::Kind::Leaves => {
+                                // Blended: translucent by its alpha, the leaves' holes by theirs, an overlay over its base.
+                                world::Kind::Translucent
+                                | world::Kind::Leaves
+                                | world::Kind::Overlay => {
                                     citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
                                     citro3d_sys::C3D_AlphaBlend(
                                         ctru_sys::GPU_BLEND_ADD,
