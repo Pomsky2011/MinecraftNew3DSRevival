@@ -24,4 +24,5 @@ default = ["mc1_21_11"]
 mc1_21_11 = []
 
 [dev-dependencies]
+png = "0.18"
 tempfile = "3.27.0"

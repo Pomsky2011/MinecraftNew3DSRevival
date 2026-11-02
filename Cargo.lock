@@ -1052,6 +1052,7 @@ dependencies = [
  "flate2",
  "libm",
  "lz4_flex",
+ "png",
  "postcard",
  "serde",
  "tempfile",

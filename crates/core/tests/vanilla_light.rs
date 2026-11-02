@@ -103,8 +103,10 @@ fn our_light_matches_the_games() {
 
     let (mut cells, mut sky_bad, mut block_bad) = (0u64, 0u64, 0u64);
     let mut shown = 0;
+    let (mut previewed_clean, mut previewed_bad) = (0, 0);
     for &(cx, cz) in &targets {
         let mut here = 0;
+        let mut first_bad = None;
         let light = Light::compute(
             &table,
             |x, z| chunks.get(&(x, z)),
@@ -162,6 +164,9 @@ fn our_light_matches_the_games() {
                         if got_block != want_block {
                             block_bad += 1;
                         }
+                        if (sky_wrong || got_block != want_block) && first_bad.is_none() {
+                            first_bad = Some((ax, ay, az));
+                        }
                         if (sky_wrong || got_block != want_block) && shown < 24 && here < 2 {
                             shown += 1;
                             here += 1;
@@ -175,7 +180,41 @@ fn our_light_matches_the_games() {
                 }
             }
         }
+        let clean = first_bad.is_none();
+        if (clean && previewed_clean < 2) || (!clean && previewed_bad < 8) {
+            let (px, py, pz) = first_bad.unwrap_or((cx * 16 + 8, 70, cz * 16 + 8));
+            let tag = format!("chunk_{cx}_{cz}{}", if clean { "_clean" } else { "" });
+            let dir = Path::new(PREVIEW);
+            // Looking down at the level of the first difference; and from the side through it.
+            preview(
+                &dir.join(format!("{tag}_top.png")),
+                &table,
+                chunk,
+                &light,
+                16,
+                16,
+                12,
+                |u, v| (cx * 16 + u as i32, py, cz * 16 + v as i32),
+            );
+            preview(
+                &dir.join(format!("{tag}_side.png")),
+                &table,
+                chunk,
+                &light,
+                16,
+                48,
+                8,
+                |u, v| (cx * 16 + u as i32, py - 24 + v as i32, pz),
+            );
+            let _ = px;
+            if clean {
+                previewed_clean += 1;
+            } else {
+                previewed_bad += 1;
+            }
+        }
     }
+
     eprintln!(
         "{} chunks, {cells} cells: sky differs in {sky_bad} ({:.4}%), block in {block_bad} ({:.4}%)",
         targets.len(),
@@ -188,4 +227,100 @@ fn our_light_matches_the_games() {
         (sky_bad + block_bad) as f64 / (2.0 * cells as f64) < 0.0005,
         "light drifted from the game's"
     );
+}
+
+const PREVIEW: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/1.21.11/preview/light"
+);
+
+/// What the game stored at a block: `None` where it left the array out (uniform 0 or 15).
+fn game_level(chunk: &Chunk, key: &str, x: i32, y: i32, z: i32) -> Option<u8> {
+    let i = index(x as usize & 15, (y & 15) as usize, z as usize & 15);
+    stored(chunk, (y >> 4) as i8, key).map(|a| nibble(a, i))
+}
+
+/// A preview image: a plane of the chunk (`at(u, v)` gives a block's absolute x, y, z; `w` x `h`
+/// of them), as sky light then block light (rows) in ours, the game's and the difference
+/// (columns). Opaque blocks are brown; red is where ours is darker than the game's, blue brighter.
+#[allow(clippy::too_many_arguments)]
+fn preview(
+    path: &Path,
+    table: &BlockTable,
+    chunk: &Chunk,
+    light: &Light,
+    w: usize,
+    h: usize,
+    scale: usize,
+    at: impl Fn(usize, usize) -> (i32, i32, i32),
+) {
+    let (pw, ph) = (w * scale, h * scale);
+    let (width, height) = (pw * 3 + 8, ph * 2 + 4);
+    let mut pixels = vec![24u8; width * height * 3];
+    for (row, key) in ["SkyLight", "BlockLight"].into_iter().enumerate() {
+        let sky = row == 0;
+        for v in 0..h {
+            for u in 0..w {
+                let (x, y, z) = at(u, h - 1 - v);
+                let ours = if sky {
+                    light.sky(x, y, z)
+                } else {
+                    light.block(x, y, z)
+                }
+                .unwrap_or(0);
+                let section = chunk.sections.iter().find(|s| i32::from(s.y) == y >> 4);
+                let state = section.map(|s| {
+                    s.blocks
+                        .get(index(x as usize & 15, (y & 15) as usize, z as usize & 15))
+                });
+                let opaque = state.is_some_and(|st| table.light_block(st) == 15);
+                let theirs =
+                    game_level(chunk, key, x, y, z).unwrap_or(if sky { ours.min(15) } else { 0 });
+                let shade = |l: u8| -> [u8; 3] {
+                    let g = u32::from(l) * 17;
+                    if sky {
+                        [(g * 6 / 10) as u8, (g * 85 / 100) as u8, g as u8]
+                    } else {
+                        [g as u8, (g * 8 / 10) as u8, (g * 3 / 10) as u8]
+                    }
+                };
+                let brown = [70, 52, 40];
+                let colours = [
+                    if opaque { brown } else { shade(ours) },
+                    if opaque { brown } else { shade(theirs) },
+                    if opaque || ours == theirs {
+                        [0, 0, 0]
+                    } else {
+                        let d = (u32::from(ours.abs_diff(theirs)) * 60 + 100).min(255) as u8;
+                        if ours < theirs { [d, 0, 0] } else { [0, 0, d] }
+                    },
+                ];
+                for (col, rgb) in colours.iter().enumerate() {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let (px, py) = (
+                                col * (pw + 4) + u * scale + dx,
+                                row * (ph + 4) + v * scale + dy,
+                            );
+                            let o = (py * width + px) * 3;
+                            pixels[o..o + 3].copy_from_slice(rgb);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut encoder = png::Encoder::new(
+        std::io::BufWriter::new(fs::File::create(path).unwrap()),
+        width as u32,
+        height as u32,
+    );
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .unwrap()
+        .write_image_data(&pixels)
+        .unwrap();
 }
