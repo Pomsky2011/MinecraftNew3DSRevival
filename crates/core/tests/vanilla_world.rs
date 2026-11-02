@@ -8,10 +8,15 @@ use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
+use n3dsr_core::biome::{BiomeTable, decode_section};
 use n3dsr_core::block::BlockTable;
 use n3dsr_core::chunk::{Chunk, SECTION_VOLUME};
 use n3dsr_core::region::Region;
 
+const BIOMES: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/1.21.11/romfs/biomes.bin"
+);
 const BLOCKS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../assets/1.21.11/romfs/blocks.bin"
@@ -50,6 +55,10 @@ fn a_vanilla_world_loads_and_saves_without_loss() {
         return;
     };
     let table = BlockTable::from_bytes(&blocks).unwrap();
+    // The biomes too, when the table is there: every section's must decode to biomes the game has.
+    let biomes = fs::read(BIOMES)
+        .ok()
+        .map(|b| BiomeTable::from_bytes(&b).unwrap());
     let out = std::env::var_os("N3DSR_TEST_OUT").map(PathBuf::from);
 
     let (mut chunks, mut sections, mut single) = (0, 0, 0);
@@ -77,6 +86,10 @@ fn a_vanilla_world_loads_and_saves_without_loss() {
                 assert_eq!((a.y, &a.rest), (b.y, &b.rest), "{name} chunk {cx},{cz}");
                 assert!((0..SECTION_VOLUME).all(|i| a.blocks.get(i) == b.blocks.get(i)));
                 sections += 1;
+                if let Some(biomes) = &biomes {
+                    decode_section(&a.rest, biomes)
+                        .unwrap_or_else(|e| panic!("{name} chunk {cx},{cz} section {}: {e}", a.y));
+                }
                 single += (a.blocks.used().len() == 1) as usize;
             }
             // And through a region file, as it would be saved.

@@ -1,6 +1,7 @@
 //! `n3dsr-build`: converts the game files a proof names into the 3DS app's assets (DESIGN.md
 //! §3.2–3.4). The player runs it on the proof the mod wrote.
 
+mod biome;
 mod block;
 mod icon;
 mod proof;
@@ -501,6 +502,22 @@ fn blocks(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The biomes' colours and climate, from the jar's data, as `biomes.bin`.
+fn biomes(proof: &Proof, out: &Path) -> Result<()> {
+    let jar = Zip::open(&proof.client_jar.path)?;
+    let table = biome::read(&jar).map_err(|e| anyhow::anyhow!("biomes: {e}"))?;
+    let bytes = postcard::to_stdvec(&table)?;
+    n3dsr_core::biome::BiomeTable::from_bytes(&bytes)
+        .map_err(|e| anyhow::anyhow!("biomes.bin: {e}"))?;
+    fs::write(out.join("romfs/biomes.bin"), &bytes)?;
+    println!(
+        "Biomes: {}, {:.1} KB",
+        table.biomes.len(),
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 /// Every state matched to the models it draws, from the two tables just written (DESIGN.md §3.7),
 /// as `state_models.bin`.
 fn state_models(out: &Path) -> Result<()> {
@@ -719,6 +736,7 @@ fn main() -> Result<()> {
     models(&stack, &out, &sprites)?;
     blocks(&proof, &out)?;
     state_models(&out)?;
+    biomes(&proof, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;
     // Whose skin the app fetches, as the app reads it.
