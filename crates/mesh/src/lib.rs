@@ -54,6 +54,9 @@ pub struct Quad {
     pub block: u8,
     /// The block is a kind of leaves, which the client draws as a semi-opaque layer.
     pub leaves: bool,
+    /// Another quad of its model lies exactly under it (a grass block's side fringe over its dirt):
+    /// it must be drawn after that one, which the client's grouping by atlas page doesn't keep.
+    pub overlay: bool,
 }
 
 /// The quads of one section, by the pass that draws them.
@@ -145,7 +148,8 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                 let is_leaves = blocks.is_leaves(blocks.block_of(state));
                 let mut tints: [Option<[u8; 3]>; 4] = [None; 4];
                 for model in picked {
-                    for quad in &assets.models.models[model as usize].quads {
+                    let quads = &assets.models.models[model as usize].quads;
+                    for (index, quad) in quads.iter().enumerate() {
                         let cull = quad.cull().map(face_of);
                         if let Some(face) = cull {
                             let (dx, dy, dz) = face.offset();
@@ -195,6 +199,9 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                             sky,
                             block: block.max(quad.light_emission()),
                             leaves: is_leaves,
+                            overlay: quads[..index]
+                                .iter()
+                                .any(|under| under.positions == quad.positions),
                         };
                         mesh.layer_mut(layer).push(quad);
                         if is_leaves && assets.leaf_depth > 0.0 && facing != Face::Down {

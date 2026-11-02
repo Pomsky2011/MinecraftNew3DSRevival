@@ -174,11 +174,13 @@ pub fn build(
         leaf_depth: 0.0,
     };
 
-    let kind_of = |layer: Layer, leaves: bool| match (layer, leaves) {
+    let kind_of = |layer: Layer, leaves: bool, overlay: bool| match (layer, leaves) {
         (Layer::Translucent, _) => Kind::Translucent,
         (_, true) => Kind::Leaves,
-        (Layer::Solid, false) => Kind::Opaque,
-        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
+        // An overlay (grass side fringe) is cut at its alpha and drawn after the whole blocks, so
+        // it lands over its base whatever the pages' order.
+        (Layer::Solid, false) if !overlay => Kind::Opaque,
+        (Layer::Solid | Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
     };
     // One draw call takes at most this many vertices (the wrapper's range is a u16, and the first
     // radius-1 test lost whole trees from the tail of a bigger one). A multiple of 6.
@@ -214,7 +216,7 @@ pub fn build(
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
                         by_page
-                            .entry((kind_of(layer, quad.leaves && !bush), page))
+                            .entry((kind_of(layer, quad.leaves && !bush, quad.overlay), page))
                             .or_default()
                             .extend(vertices);
                         quads += 1;

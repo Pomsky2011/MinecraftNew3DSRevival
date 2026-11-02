@@ -287,3 +287,58 @@ fn the_leaf_depth_trick_adds_a_darker_copy_inside_each_exposed_face_but_the_bott
     let two = Grid::new(&[((3, 3, 3), LEAVES), ((4, 3, 3), LEAVES)]);
     assert_eq!(mesh_section(&two, &assets, 0, 0, 0).solid.len(), 10 + 8);
 }
+
+#[test]
+fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
+    // One model: a base quad and, on the same plane, an overlay; both culled by their side.
+    let one = 4096i16;
+    let quad = |sprite: u16, tint: i8| PackedQuad {
+        positions: [[0, 0, 0], [one, 0, 0], [one, one, 0], [0, one, 0]],
+        uvs: [[0, 0], [one, 0], [one, one], [0, one]],
+        sprite: SpriteRef::Blocks(sprite),
+        tint,
+        flags: Direction::North as u16 | (Direction::North as u16) << 3 | 1 << 6,
+    };
+    let models = ModelData {
+        format: 1,
+        models: vec![BakedModel {
+            ambient_occlusion: true,
+            quads: vec![quad(1, -1), quad(2, 0)],
+        }],
+        ..Default::default()
+    };
+    let cube = Shape {
+        multipart: false,
+        parts: vec![vec![Choice {
+            model: 0,
+            weight: 1,
+        }]],
+    };
+    let states = StateModels {
+        format: FORMAT,
+        states: vec![0, 1, 1, 1, 1],
+        shapes: vec![Shape::default(), cube],
+    };
+    let (blocks, biomes) = (blocks(), biomes());
+    let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
+    let assets = Assets {
+        blocks: &blocks,
+        models: &models,
+        states: &states,
+        biomes: &biomes,
+        colormaps: &maps,
+        blend_radius: 1,
+        leaf_depth: 0.0,
+    };
+    let m = mesh_section(&Grid::new(&[((3, 3, 3), STONE)]), &assets, 0, 0, 0);
+    assert_eq!(m.solid.len(), 2);
+    let overlay = |sprite: u16| {
+        m.solid
+            .iter()
+            .find(|q| q.sprite == SpriteRef::Blocks(sprite))
+            .unwrap()
+            .overlay
+    };
+    assert!(!overlay(1));
+    assert!(overlay(2));
+}
