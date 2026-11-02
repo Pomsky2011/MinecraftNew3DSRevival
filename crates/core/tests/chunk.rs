@@ -226,3 +226,28 @@ fn set_block_makes_a_section_when_the_chunk_has_none() {
     assert_eq!(chunk.block(3, -64, 4), Some(StateId(9)));
     assert_eq!(chunk.block(3, -63, 4), Some(air));
 }
+
+#[test]
+fn a_light_only_section_is_written_back_without_blocks() {
+    let table = table();
+    let light_only = Tag::Compound(compound(vec![
+        ("Y", Tag::Byte(-5)),
+        ("SkyLight", Tag::ByteArray(vec![0; 4])),
+    ]));
+    let mut chunk = Chunk::from_nbt(root(vec![light_only]), &table).unwrap();
+    assert!(!chunk.sections[0].has_blocks);
+    let out = chunk.to_nbt(&table);
+    let Some(Tag::List(_, sections)) = out.get("sections") else {
+        panic!()
+    };
+    assert!(
+        sections[0]
+            .as_compound()
+            .unwrap()
+            .get("block_states")
+            .is_none()
+    );
+    // Placing a block there gives it some.
+    chunk.set_block(0, -80, 0, StateId(2), StateId(0));
+    assert!(chunk.sections[0].has_blocks);
+}

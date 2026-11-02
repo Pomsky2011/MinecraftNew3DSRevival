@@ -86,7 +86,8 @@ fn a_vanilla_world_loads_and_saves_without_loss() {
                 assert_eq!((a.y, &a.rest), (b.y, &b.rest), "{name} chunk {cx},{cz}");
                 assert!((0..SECTION_VOLUME).all(|i| a.blocks.get(i) == b.blocks.get(i)));
                 sections += 1;
-                if let Some(biomes) = &biomes {
+                // Sections outside the world's height hold only light, no biomes.
+                if let Some(biomes) = biomes.as_ref().filter(|_| a.has_blocks) {
                     decode_section(&a.rest, biomes)
                         .unwrap_or_else(|e| panic!("{name} chunk {cx},{cz} section {}: {e}", a.y));
                 }

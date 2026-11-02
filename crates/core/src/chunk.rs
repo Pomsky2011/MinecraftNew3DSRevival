@@ -177,6 +177,9 @@ pub struct Section {
     /// The section's height in sections: block y 0..16 is 0, -64..-48 is -4.
     pub y: i8,
     pub blocks: Blocks,
+    /// Whether the section stored blocks: the game's sections just outside the world's height hold
+    /// only light, and are written back so.
+    pub has_blocks: bool,
     /// Everything else the section's compound held (biomes, light).
     pub rest: Compound,
 }
@@ -232,12 +235,17 @@ impl Chunk {
                 Some(Tag::Byte(y)) => y,
                 _ => return Err(ChunkError::Invalid("a section without Y")),
             };
-            let blocks = match c.remove("block_states") {
-                Some(Tag::Compound(states)) => blocks_from_nbt(&states, table)?,
+            let (blocks, has_blocks) = match c.remove("block_states") {
+                Some(Tag::Compound(states)) => (blocks_from_nbt(&states, table)?, true),
                 Some(_) => return Err(ChunkError::Invalid("block_states that isn't a compound")),
-                None => Blocks::filled(air(table)?),
+                None => (Blocks::filled(air(table)?), false),
             };
-            sections.push(Section { y, blocks, rest: c });
+            sections.push(Section {
+                y,
+                blocks,
+                has_blocks,
+                rest: c,
+            });
         }
         sections.sort_by_key(|s| s.y);
         if sections.windows(2).any(|w| w[0].y == w[1].y) {
@@ -263,10 +271,12 @@ impl Chunk {
             .map(|s| {
                 let mut c = Compound(vec![("Y".into(), Tag::Byte(s.y))]);
                 c.0.extend(s.rest.0.iter().cloned());
-                c.insert(
-                    "block_states",
-                    Tag::Compound(blocks_to_nbt(&s.blocks, table)),
-                );
+                if s.has_blocks {
+                    c.insert(
+                        "block_states",
+                        Tag::Compound(blocks_to_nbt(&s.blocks, table)),
+                    );
+                }
                 Tag::Compound(c)
             })
             .collect();
@@ -307,12 +317,14 @@ impl Chunk {
                     Section {
                         y: sy,
                         blocks: Blocks::filled(air),
+                        has_blocks: true,
                         rest: Compound::default(),
                     },
                 );
                 at
             }
         };
+        self.sections[at].has_blocks = true;
         Some(
             self.sections[at]
                 .blocks
