@@ -17,6 +17,7 @@ fn table() -> BlockTable {
     // (emission, light_block)
     let attrs = [(0, 0), (0, 15), (15, 0), (0, 1)];
     BlockTable::new(TableData {
+        tints: vec![],
         blocks: ["air", "stone", "lamp", "water"].map(block).to_vec(),
         states: attrs
             .iter()
@@ -26,6 +27,8 @@ fn table() -> BlockTable {
                 light,
                 light_block,
                 flags: 0,
+                face_full: 0,
+                skips_same: 0,
             })
             .collect(),
     })

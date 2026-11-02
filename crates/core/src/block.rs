@@ -33,6 +33,65 @@ pub mod flags {
     pub const SHAPE_LIGHT: u8 = 32;
 }
 
+/// A side of a block, in the game's order (its bit in a state's `face_full` and `skips_same`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[repr(u8)]
+pub enum Face {
+    Down,
+    Up,
+    North,
+    South,
+    West,
+    East,
+}
+
+impl Face {
+    pub const ALL: [Face; 6] = [
+        Face::Down,
+        Face::Up,
+        Face::North,
+        Face::South,
+        Face::West,
+        Face::East,
+    ];
+
+    pub fn opposite(self) -> Face {
+        Face::ALL[self as usize ^ 1]
+    }
+
+    /// One block over that way: (x, y, z). North is -z, east +x, as the game's.
+    pub fn offset(self) -> (i32, i32, i32) {
+        match self {
+            Face::Down => (0, -1, 0),
+            Face::Up => (0, 1, 0),
+            Face::North => (0, 0, -1),
+            Face::South => (0, 0, 1),
+            Face::West => (-1, 0, 0),
+            Face::East => (1, 0, 0),
+        }
+    }
+}
+
+/// What colours a block's tinted quads: from the biome's colour, or one the state fixes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Tint {
+    Grass,
+    Foliage,
+    DryFoliage,
+    Water,
+    /// 0xRRGGBB.
+    Fixed(u32),
+}
+
+/// One provider result: `state` (dense index) tints quads of the tint indices in `mask` (bit i for
+/// index i) this way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct TintData {
+    pub state: u32,
+    pub mask: u8,
+    pub tint: Tint,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct PropertyData {
     pub name: String,
@@ -56,6 +115,11 @@ pub struct StateData {
     /// How much the block dims light passing through it, 0..=15.
     pub light_block: u8,
     pub flags: u8,
+    /// Bit `Face as u8` set when the state's side that way is a full square, which hides a face
+    /// of a block against it.
+    pub face_full: u8,
+    /// Bit set when a state of its own kind beside it that way hides its face (glass against glass).
+    pub skips_same: u8,
 }
 
 /// The table as `n3dsr-build` writes it (postcard): the blocks, and all their states in the same
@@ -64,6 +128,8 @@ pub struct StateData {
 pub struct TableData {
     pub blocks: Vec<BlockData>,
     pub states: Vec<StateData>,
+    /// By state, then mask.
+    pub tints: Vec<TintData>,
 }
 
 #[derive(Debug)]
@@ -104,6 +170,14 @@ impl BlockTable {
         }
         if total > u32::from(u16::MAX) {
             return Err(format!("{total} states don't fit a StateId"));
+        }
+        if data.tints.windows(2).any(|w| w[0].state > w[1].state)
+            || data
+                .tints
+                .iter()
+                .any(|t| t.state as usize >= data.states.len())
+        {
+            return Err("tints out of order or out of range".into());
         }
         let top = data
             .states
@@ -240,6 +314,26 @@ impl BlockTable {
 
     pub fn light_block(&self, state: StateId) -> u8 {
         self.data.states[state.0 as usize].light_block
+    }
+
+    /// Whether `state`'s side `face` is a full square.
+    pub fn face_full(&self, state: StateId, face: Face) -> bool {
+        self.data.states[state.0 as usize].face_full >> face as u8 & 1 != 0
+    }
+
+    pub fn skips_same(&self, state: StateId, face: Face) -> bool {
+        self.data.states[state.0 as usize].skips_same >> face as u8 & 1 != 0
+    }
+
+    /// How the quads of tint `index` on `state` are coloured; none if untinted.
+    pub fn tint(&self, state: StateId, index: u8) -> Option<Tint> {
+        let at = u32::from(state.0);
+        let from = self.data.tints.partition_point(|t| t.state < at);
+        self.data.tints[from..]
+            .iter()
+            .take_while(|t| t.state == at)
+            .find(|t| t.mask >> index & 1 != 0)
+            .map(|t| t.tint)
     }
 
     pub fn has_flag(&self, state: StateId, flag: u8) -> bool {

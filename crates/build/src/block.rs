@@ -1,6 +1,6 @@
 //! Reads the block state helper's text (`BlockStates.java`) into the table `core` loads.
 
-use n3dsr_core::block::{BlockData, PropertyData, StateData, TableData};
+use n3dsr_core::block::{BlockData, PropertyData, StateData, TableData, Tint, TintData};
 
 /// One record a line: `block <name> <states> <default id>`, `prop <name> <value>...`, and
 /// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape light>`.
@@ -10,6 +10,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
     let mut default_id = 0u32;
     let mut first_state = 0usize;
     let mut declared = 0usize;
+    let mut tints: Vec<(u32, u8, Tint)> = Vec::new();
     for (n, line) in text.lines().enumerate() {
         let at = |e: String| format!("line {}: {e}", n + 1);
         let mut words = line.split(' ');
@@ -79,9 +80,11 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     replaceable,
                     light_block,
                     shape_light,
+                    face_full,
+                    skips_same,
                 ] = a[..]
                 else {
-                    return Err(at("expected eight attributes".into()));
+                    return Err(at("expected ten attributes".into()));
                 };
                 use n3dsr_core::block::flags::*;
                 let flags = [
@@ -99,13 +102,45 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     java_id,
                     light: light as u8,
                     light_block: light_block as u8,
+                    face_full: face_full as u8,
+                    skips_same: skips_same as u8,
                     flags,
                 });
+            }
+            Some("tint") => {
+                let java_id = number(words.next()).map_err(&at)?;
+                let mask = number(words.next()).map_err(&at)?;
+                let tint = match (words.next(), words.next()) {
+                    (Some("grass"), None) => Tint::Grass,
+                    (Some("foliage"), None) => Tint::Foliage,
+                    (Some("dry_foliage"), None) => Tint::DryFoliage,
+                    (Some("water"), None) => Tint::Water,
+                    (Some("fixed"), rgb) => Tint::Fixed(number(rgb).map_err(&at)?),
+                    _ => return Err(at(format!("unknown tint in {line:?}"))),
+                };
+                if mask > 15 {
+                    return Err(at(format!("tint mask {mask}")));
+                }
+                tints.push((java_id, mask as u8, tint));
             }
             _ => return Err(at(format!("unknown record {line:?}"))),
         }
     }
     close(&mut table, default_id, first_state, declared)?;
+    // Tints name states by Java's id; ours are dense.
+    let dense: std::collections::HashMap<u32, u32> = table
+        .states
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (s.java_id, i as u32))
+        .collect();
+    for (java_id, mask, tint) in tints {
+        let state = *dense
+            .get(&java_id)
+            .ok_or_else(|| format!("a tint on state {java_id}, which isn't one"))?;
+        table.tints.push(TintData { state, mask, tint });
+    }
+    table.tints.sort_by_key(|t| t.state);
     Ok(table)
 }
 
@@ -147,9 +182,9 @@ fn number(word: Option<&str>) -> Result<u32, String> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0\n\
+    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0 0 0\n\
         block minecraft:slab 4 3\nprop type top bottom double\nprop waterlogged true false\n\
-        state 1 0 0 | 0 1 0 0 0 0 15 0\nstate 2 0 1 | 0 1 0 0 0 0 15 0\nstate 3 1 0 | 0 1 0 0 0 0 15 0\nstate 4 1 1 | 0 1 0 1 0 0 1 0\n";
+        state 1 0 0 | 0 1 0 0 0 0 15 0 63 0\nstate 2 0 1 | 0 1 0 0 0 0 15 0 63 0\nstate 3 1 0 | 0 1 0 0 0 0 15 0 63 0\nstate 4 1 1 | 0 1 0 1 0 0 1 0 0 63\ntint 4 3 water\ntint 1 15 fixed 6396257\n";
 
     #[test]
     fn reads_blocks_properties_defaults_and_flags() {
@@ -192,6 +227,32 @@ mod tests {
         let default = table.default_state(stairs);
         // Java's ids are dense and in registry order, so ours coincide with them for this release.
         assert_eq!(table.from_java_id(table.java_id(default)), Some(default));
+        // What the mesher relies on.
+        use n3dsr_core::block::{Face, Tint};
+        let state = |name: &str| table.default_state(table.block_by_name(name).unwrap());
+        assert!(
+            Face::ALL
+                .iter()
+                .all(|&f| table.face_full(state("minecraft:stone"), f))
+        );
+        assert!(!table.face_full(state("minecraft:glass"), Face::Up));
+        assert!(table.skips_same(state("minecraft:glass"), Face::Up));
+        assert!(!table.skips_same(state("minecraft:stone"), Face::Up));
+        assert!(
+            Face::ALL
+                .iter()
+                .any(|&f| !table.face_full(state("minecraft:oak_stairs"), f))
+        );
+        assert_eq!(
+            table.tint(state("minecraft:grass_block"), 0),
+            Some(Tint::Grass)
+        );
+        assert_eq!(
+            table.tint(state("minecraft:oak_leaves"), 0),
+            Some(Tint::Foliage)
+        );
+        assert_eq!(table.tint(state("minecraft:water"), 0), Some(Tint::Water));
+        assert_eq!(table.tint(state("minecraft:stone"), 0), None);
         let air = table.block_by_name("minecraft:air").unwrap();
         assert!(table.has_flag(table.default_state(air), n3dsr_core::block::flags::AIR));
     }
