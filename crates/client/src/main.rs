@@ -120,6 +120,39 @@ fn main() {
         )
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
 
+    // Leaves, one layer: the texture's colour faded to a dark constant by its own alpha, and the
+    // alpha lifted by half (so a hole is a half-opaque dark veil, a leaf texel opaque), then
+    // times the vertex colour.
+    let leaf_fade = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::RGB,
+            texenv::Source::Texture0,
+            Some(texenv::Source::Constant),
+            Some(texenv::Source::Texture0),
+        )
+        .op_rgb(
+            texenv::RGBOp::SrcColor,
+            Some(texenv::RGBOp::SrcColor),
+            Some(texenv::RGBOp::SrcAlpha),
+        )
+        .func(texenv::Mode::RGB, texenv::CombineFunc::Interpolate)
+        .src(
+            texenv::Mode::ALPHA,
+            texenv::Source::Texture0,
+            Some(texenv::Source::Constant),
+            None,
+        )
+        .func(texenv::Mode::ALPHA, texenv::CombineFunc::Add)
+        .color(0x80_22_22_22);
+    let leaf_tint = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::BOTH,
+            texenv::Source::Previous,
+            Some(texenv::Source::PrimaryColor),
+            None,
+        )
+        .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
+
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
     let mut pick = Pick::default();
@@ -250,29 +283,35 @@ fn main() {
                 }) {
                     Ok(built) => {
                         println!("{}", built.summary);
-                        let batches = built
-                            .batches
+                        let sections = built
+                            .sections
                             .into_iter()
-                            .zip(built.kinds)
-                            .filter(|(b, _)| !b.vertices.is_empty())
-                            .map(|(b, kind)| {
-                                let count = b.vertices.len();
-                                let mut linear = Vec::with_capacity_in(count, LinearAllocator);
-                                linear.extend_from_slice(&b.vertices);
-                                let mut info = buffer::Info::new();
-                                info.add(
-                                    buffer::Buffer::new_in_linear(linear),
-                                    attributes.permutation(),
-                                )
-                                .unwrap();
-                                (b.page, info, count, kind)
+                            .map(|section| SectionView {
+                                centre: section.centre,
+                                draws: section
+                                    .draws
+                                    .into_iter()
+                                    .map(|d| {
+                                        let count = d.vertices.len();
+                                        let mut linear =
+                                            Vec::with_capacity_in(count, LinearAllocator);
+                                        linear.extend_from_slice(&d.vertices);
+                                        let mut info = buffer::Info::new();
+                                        info.add(
+                                            buffer::Buffer::new_in_linear(linear),
+                                            attributes.permutation(),
+                                        )
+                                        .unwrap();
+                                        (d.page, info, count, d.kind)
+                                    })
+                                    .collect(),
                             })
                             .collect();
                         println!(
                             "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  Y back  START quit"
                         );
                         world_view = Some(WorldView {
-                            batches,
+                            sections,
                             pos: built.start,
                             yaw: 0.0,
                             pitch: -0.4,
@@ -296,18 +335,30 @@ fn main() {
             camera.translate(-view.pos[0], -view.pos[1], -view.pos[2]);
             camera.rotate_y(-view.yaw);
             camera.rotate_x(-view.pitch);
+            let visible: Vec<&SectionView> = view
+                .sections
+                .iter()
+                .filter(|s| view.sees(s.centre))
+                .collect();
+            let drawn = visible.len();
             frame_count += 1;
             if frame_count % 15 == 0 {
-                let quads: usize = view.batches.iter().map(|b| b.2 / 6).sum();
+                let quads: usize = view
+                    .sections
+                    .iter()
+                    .flat_map(|s| &s.draws)
+                    .map(|d| d.2 / 6)
+                    .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {} batches   \n3D {:.2} (slider)  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
                     view.yaw,
                     view.pitch,
                     quads,
-                    view.batches.len(),
+                    drawn,
+                    view.sections.len(),
                     world_spread()
                 );
             }
@@ -315,7 +366,7 @@ fn main() {
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
-                frame.set_texenvs(&[textured]);
+                frame.set_texenvs(&[textured.clone()]);
                 // SAFETY: plain state calls within the frame, as the viewer's.
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
@@ -325,13 +376,19 @@ fn main() {
                     frame.select_render_target(target).unwrap();
                     frame.bind_vertex_uniform(transform, eye * camera);
                     frame.set_cull_face(CullMode::BackCounterClockwise);
-                    for (page, info, _, kind) in &view.batches {
-                        // Everything but translucent replaces what is behind it (no fringe from
-                        // half-clear edge pixels); translucent blends.
+                    // Everything opaque first, then the cutouts, the leaves' veil, and the translucent
+                    // last; each kind over the sections in view.
+                    for wanted in [
+                        world::Kind::Opaque,
+                        world::Kind::Cutout,
+                        world::Kind::Leaves,
+                        world::Kind::Translucent,
+                    ] {
                         // SAFETY: plain state calls within the frame.
                         unsafe {
-                            match kind {
-                                world::Kind::Translucent => {
+                            match wanted {
+                                // Blended: translucent by its alpha, the leaves' holes at half.
+                                world::Kind::Translucent | world::Kind::Leaves => {
                                     citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
                                     citro3d_sys::C3D_AlphaBlend(
                                         ctru_sys::GPU_BLEND_ADD,
@@ -342,6 +399,7 @@ fn main() {
                                         ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
                                     );
                                 }
+                                // Replacing what is behind: no fringe from half-clear edge pixels.
                                 _ => {
                                     citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 127);
                                     citro3d_sys::C3D_AlphaBlend(
@@ -355,10 +413,22 @@ fn main() {
                                 }
                             }
                         }
-                        frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
-                        frame
-                            .draw_arrays(buffer::Primitive::Triangles, info, None)
-                            .unwrap();
+                        if wanted == world::Kind::Leaves {
+                            frame.set_texenvs(&[leaf_fade.clone(), leaf_tint.clone()]);
+                        } else {
+                            frame.set_texenvs(&[textured.clone()]);
+                        }
+                        for section in &visible {
+                            for (page, info, _, kind) in &section.draws {
+                                if *kind != wanted {
+                                    continue;
+                                }
+                                frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
+                                frame
+                                    .draw_arrays(buffer::Primitive::Triangles, info, None)
+                                    .unwrap();
+                            }
+                        }
                     }
                 }
                 frame
@@ -839,16 +909,46 @@ impl EntityVoices {
 }
 
 /// Each eye's projection, the eyes spread by the 3D slider (zero when it's down).
+/// One chunk section's draws: page, vertices, their count, and how each is drawn.
+struct SectionView {
+    centre: [f32; 3],
+    draws: Vec<(usize, buffer::Info, usize, world::Kind)>,
+}
+
 /// A built world and the camera flying through it.
 struct WorldView {
-    /// Page, vertices, their count, and how the batch is drawn.
-    batches: Vec<(usize, buffer::Info, usize, world::Kind)>,
+    sections: Vec<SectionView>,
     pos: [f32; 3],
     yaw: f32,
     pitch: f32,
 }
 
 impl WorldView {
+    /// Whether a section (its centre; it reaches 15 blocks out) is anywhere near the view, tested
+    /// against a cone wider than the screen's and its stereo shift, so nothing pops in at the edge.
+    fn sees(&self, centre: [f32; 3]) -> bool {
+        let (sin_y, cos_y) = self.yaw.sin_cos();
+        let (sin_p, cos_p) = self.pitch.sin_cos();
+        let forward = [-cos_p * sin_y, sin_p, -cos_p * cos_y];
+        let right = [cos_y, 0.0, -sin_y];
+        let up = [
+            right[1] * forward[2] - right[2] * forward[1],
+            right[2] * forward[0] - right[0] * forward[2],
+            right[0] * forward[1] - right[1] * forward[0],
+        ];
+        let d = [
+            centre[0] - self.pos[0],
+            centre[1] - self.pos[1],
+            centre[2] - self.pos[2],
+        ];
+        let dot = |a: [f32; 3]| a[0] * d[0] + a[1] * d[1] + a[2] * d[2];
+        let (z, x, y) = (dot(forward), dot(right), dot(up));
+        const REACH: f32 = 16.0;
+        // Vertical field 70 degrees, the screen 400 x 240: half-width tan is about 1.17 of the
+        // distance; a margin on both.
+        z > -REACH && x.abs() < z.max(0.0) * 1.5 + REACH && y.abs() < z.max(0.0) * 1.0 + REACH
+    }
+
     /// D-pad moves on the level (the circle pad is left out: the user's D-pad drives it too), A and
     /// B up and down, R quickens, the C-stick looks.
     fn fly(&mut self, held: KeyPad) {

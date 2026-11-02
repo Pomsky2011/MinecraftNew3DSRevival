@@ -52,6 +52,8 @@ pub struct Quad {
     /// The light in front of the face.
     pub sky: u8,
     pub block: u8,
+    /// The block is a kind of leaves, which the client draws as a semi-opaque layer.
+    pub leaves: bool,
 }
 
 /// The quads of one section, by the pass that draws them.
@@ -192,6 +194,7 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                             colour: rgb.map(|c| c.round().clamp(0.0, 255.0) as u8),
                             sky,
                             block: block.max(quad.light_emission()),
+                            leaves: is_leaves,
                         };
                         mesh.layer_mut(layer).push(quad);
                         if is_leaves && assets.leaf_depth > 0.0 && facing != Face::Down {

@@ -18,7 +18,7 @@ use n3dsr_core::region::Region;
 use n3dsr_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, Quad, mesh_section};
 
 use crate::data::{self, Atlas};
-use crate::viewer::{Batch, Sheet, Vertex};
+use crate::viewer::Vertex;
 
 pub const WORLD: &str = "sdmc:/3ds/n3dsr/saves/test/";
 
@@ -47,11 +47,22 @@ pub fn load_assets() -> Result<Assets, String> {
     })
 }
 
+/// One draw: vertices on one atlas page, drawn a certain way.
+pub struct Draw {
+    pub kind: Kind,
+    pub page: usize,
+    pub vertices: Vec<Vertex>,
+}
+
+/// What one chunk section draws, and where it is (for skipping it when it's out of view).
+pub struct SectionDraws {
+    /// In blocks from the middle chunk's corner.
+    pub centre: [f32; 3],
+    pub draws: Vec<Draw>,
+}
+
 pub struct Built {
-    /// Quads drawn in this order: solid, cutout, tripwire, translucent, each by page.
-    pub batches: Vec<Batch>,
-    /// How each batch is drawn.
-    pub kinds: Vec<Kind>,
+    pub sections: Vec<SectionDraws>,
     pub quads: usize,
     /// Where to start, in blocks from the middle chunk's corner.
     pub start: [f32; 3],
@@ -65,6 +76,8 @@ pub enum Kind {
     Opaque,
     /// Plants and the like: texels under half alpha dropped.
     Cutout,
+    /// Leaves: one layer, its holes a dark veil at half opacity (see the client's texenv stages).
+    Leaves,
     Translucent,
 }
 
@@ -158,16 +171,19 @@ pub fn build(
         biomes: &assets.biomes,
         colormaps: &assets.colormaps,
         blend_radius: 1,
-        leaf_depth: 0.35,
+        leaf_depth: 0.0,
     };
 
-    // Vertices by layer and page, in the order they're drawn.
-    let kind_of = |layer: Layer| match layer {
-        Layer::Translucent => Kind::Translucent,
-        Layer::Solid => Kind::Opaque,
-        Layer::Cutout | Layer::Tripwire => Kind::Cutout,
+    let kind_of = |layer: Layer, leaves: bool| match (layer, leaves) {
+        (Layer::Translucent, _) => Kind::Translucent,
+        (_, true) => Kind::Leaves,
+        (Layer::Solid, false) => Kind::Opaque,
+        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
     };
-    let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
+    // One draw call takes at most this many vertices (the wrapper's range is a u16, and the first
+    // radius-1 test lost whole trees from the tail of a bigger one). A multiple of 6.
+    const PER_DRAW: usize = 30_000;
+    let mut sections: Vec<SectionDraws> = Vec::new();
     let (mut quads, mut top) = (0usize, f32::MIN);
     for z in cz - radius..=cz + radius {
         for x in cx - radius..=cx + radius {
@@ -181,6 +197,7 @@ pub fn build(
                     f32::from(section.y) * 16.0,
                     ((z - cz) * 16) as f32,
                 ];
+                let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
                 for layer in [
                     Layer::Solid,
                     Layer::Cutout,
@@ -197,11 +214,27 @@ pub fn build(
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
                         by_page
-                            .entry((kind_of(layer), page))
+                            .entry((kind_of(layer, quad.leaves), page))
                             .or_default()
                             .extend(vertices);
                         quads += 1;
                     }
+                }
+                let mut draws = Vec::new();
+                for ((kind, page), vertices) in by_page {
+                    for part in vertices.chunks(PER_DRAW) {
+                        draws.push(Draw {
+                            kind,
+                            page,
+                            vertices: part.to_vec(),
+                        });
+                    }
+                }
+                if !draws.is_empty() {
+                    sections.push(SectionDraws {
+                        centre: [origin[0] + 8.0, origin[1] + 8.0, origin[2] + 8.0],
+                        draws,
+                    });
                 }
             }
         }
@@ -219,26 +252,9 @@ pub fn build(
             budget as f64 / 1e6
         ));
     }
-    // One draw call takes at most this many vertices: the first radius-1 test lost whole trees from
-    // the tail of its biggest batch (dark oak's leaves), which fits a count limit in a draw. A
-    // multiple of 6, so no quad is split.
-    const PER_DRAW: usize = 30_000;
-    let mut batches = Vec::new();
-    let mut kinds = Vec::new();
-    for ((kind, page), vertices) in by_page {
-        for part in vertices.chunks(PER_DRAW) {
-            kinds.push(kind);
-            batches.push(Batch {
-                sheet: Sheet::Blocks,
-                page,
-                vertices: part.to_vec(),
-            });
-        }
-    }
-    let draws = batches.len();
+    let draws: usize = sections.iter().map(|s| s.draws.len()).sum();
     Ok(Built {
-        batches,
-        kinds,
+        sections,
         quads,
         start: [8.0, top + 6.0, 8.0],
         summary: format!(
