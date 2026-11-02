@@ -623,7 +623,14 @@ fn colormaps(stack: &Stack, out: &Path) -> Result<()> {
             image.width,
             image.height
         );
-        bytes.extend(image.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+        bytes.extend(
+            image
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .flat_map(|p| [p[0], p[1], p[2]]),
+        );
     }
     fs::write(out.join("romfs/colormaps.bin"), &bytes)?;
     println!(
