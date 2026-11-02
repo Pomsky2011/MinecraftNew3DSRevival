@@ -281,10 +281,26 @@ fn main() {
             let held = hid.keys_held();
             let view = world_view.as_mut().unwrap();
             view.fly(held);
+            // Each call applies after the one before it (as the viewer's spin then push back
+            // relies on): the world moves to the camera, then turns about it.
             let mut camera = Matrix4::identity();
-            camera.rotate_x(-view.pitch);
-            camera.rotate_y(-view.yaw);
             camera.translate(-view.pos[0], -view.pos[1], -view.pos[2]);
+            camera.rotate_y(-view.yaw);
+            camera.rotate_x(-view.pitch);
+            frame_count += 1;
+            if frame_count % 15 == 0 {
+                let quads: usize = view.batches.iter().map(|b| b.2 / 6).sum();
+                print!(
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {} batches   ",
+                    view.pos[0],
+                    view.pos[1],
+                    view.pos[2],
+                    view.yaw,
+                    view.pitch,
+                    quads,
+                    view.batches.len()
+                );
+            }
             let (left_eye, right_eye) = eyes();
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
