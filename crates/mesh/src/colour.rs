@@ -32,6 +32,23 @@ impl Colormaps {
         })
     }
 
+    /// From `n3dsr-build`'s `colormaps.bin`: the three maps one after another.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let size = Self::SIDE * Self::SIDE * 3;
+        if bytes.len() != 3 * size {
+            return Err(format!(
+                "colormaps.bin is {} bytes, not {}",
+                bytes.len(),
+                3 * size
+            ));
+        }
+        Self::new(
+            bytes[..size].to_vec(),
+            bytes[size..2 * size].to_vec(),
+            bytes[2 * size..].to_vec(),
+        )
+    }
+
     /// `GrassColor.get` and its twins: temperature along x, downfall scaled by it along y.
     fn look_up(map: &[u8], temperature: f32, downfall: f32) -> u32 {
         let temperature = temperature.clamp(0.0, 1.0);

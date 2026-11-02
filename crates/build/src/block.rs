@@ -223,12 +223,25 @@ mod tests {
     /// with a note when it's absent.
     #[test]
     fn reads_the_games_own_table() {
-        let path = concat!(
+        check_games_table(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../mod/build/block-states/blocks.txt"
-        );
+        ));
+    }
+
+    /// The same facts of what `n3dsr-build` itself got from the helper, which runs on another Java
+    /// against Fabric's intermediary names (where reflection by name breaks).
+    #[test]
+    fn reads_the_builds_own_table() {
+        check_games_table(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/1.21.11/blocks.txt"
+        ));
+    }
+
+    fn check_games_table(path: &str) {
         let Ok(text) = std::fs::read_to_string(path) else {
-            eprintln!("note: {path} is absent; run ./gradlew blockStates in mod/");
+            eprintln!("note: {path} is absent");
             return;
         };
         let table = n3dsr_core::block::BlockTable::new(parse(&text).unwrap()).unwrap();

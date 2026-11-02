@@ -1064,6 +1064,8 @@ version = "0.0.0"
 dependencies = [
  "n3dsr-assets",
  "n3dsr-core",
+ "png",
+ "serde_json",
 ]
 
 [[package]]

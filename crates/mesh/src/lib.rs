@@ -6,6 +6,7 @@
 //! aren't meshed yet.
 
 mod colour;
+mod window;
 
 use n3dsr_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
 use n3dsr_assets::statemodels::StateModels;
@@ -14,6 +15,7 @@ use n3dsr_core::block::{BlockTable, Face, Layer, StateId, flags};
 use n3dsr_core::random::{JavaRandom, position_seed};
 
 pub use colour::Colormaps;
+pub use window::ChunkWindow;
 
 /// What the mesher asks of the world around a section, in absolute block coordinates. Anything
 /// outside what's loaded answers as open air, fully lit by the sky.

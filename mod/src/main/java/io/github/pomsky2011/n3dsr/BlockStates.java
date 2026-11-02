@@ -117,7 +117,9 @@ public final class BlockStates {
 		int[] asked = {-1};
 		BlockAndTintGetter level = (BlockAndTintGetter) Proxy.newProxyInstance(
 			BlockStates.class.getClassLoader(), new Class<?>[] {BlockAndTintGetter.class}, (proxy, method, a) -> {
-				if (method.getName().equals("getBlockTint")) {
+				// getBlockTint(pos, resolver), found by its shape: n3dsr-build runs this against Fabric's
+				// intermediary names, which rename the method.
+				if (method.getParameterCount() == 2 && method.getParameterTypes()[1] == ColorResolver.class) {
 					for (int i = 0; i < resolvers.length; i++) {
 						if (a[1] == resolvers[i]) {
 							asked[0] = i;

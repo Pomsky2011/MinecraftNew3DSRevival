@@ -607,6 +607,32 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
 
 /// Every sound event's list and files (DESIGN.md §8.3): effects encoded for the DSP into one file,
 /// streamed sounds copied as they are.
+/// The three biome colour maps (256 x 256 each, from the pack stack), as `colormaps.bin`: grass,
+/// foliage, dry foliage, RGB, row by row.
+fn colormaps(stack: &Stack, out: &Path) -> Result<()> {
+    let mut bytes = Vec::with_capacity(3 * 256 * 256 * 3);
+    for name in ["grass", "foliage", "dry_foliage"] {
+        let path = format!("textures/colormap/{name}.png");
+        let found = stack
+            .read("minecraft", &path)?
+            .with_context(|| format!("no {path} in the pack stack"))?;
+        let image = n3dsr_assets::image::Image::decode_png(found.bytes.as_slice())?;
+        anyhow::ensure!(
+            (image.width, image.height) == (256, 256),
+            "{path} is {} x {}, not 256 x 256",
+            image.width,
+            image.height
+        );
+        bytes.extend(image.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]));
+    }
+    fs::write(out.join("romfs/colormaps.bin"), &bytes)?;
+    println!(
+        "Colour maps: grass, foliage, dry foliage, {} KB",
+        bytes.len() / 1000
+    );
+    Ok(())
+}
+
 fn sounds(stack: &Stack, out: &Path) -> Result<()> {
     let registry = Registry::load(stack)?;
     let files = registry.files();
@@ -737,6 +763,7 @@ fn main() -> Result<()> {
     blocks(&proof, &out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
+    colormaps(&stack, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;
     // Whose skin the app fetches, as the app reads it.
