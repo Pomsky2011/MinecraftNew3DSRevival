@@ -26,8 +26,10 @@ helper in the mod jar that walks the registry; dense internal state ids, Java's 
 `nbt`, `chunk` (paletted sections; what isn't modelled yet is kept as NBT and written back), `region`
 (Anvil, `.mcc`); `N3DSR_TEST_WORLD=<a vanilla world folder> cargo test -p n3dsr-core --release --test
 vanilla_world -- --nocapture` loads and re-saves every chunk of one (add `N3DSR_TEST_OUT=<dir>` to
-write the re-saved regions out, to open in the game). Next: world generation inputs, light, and
-the block behaviours. `n3dsr-core` has `JavaRandom`
+write the re-saved regions out, to open in the game). `core::light` computes sky and block light; `N3DSR_TEST_WORLD=... cargo test -p n3dsr-core --release
+--test vanilla_light -- --nocapture` compares it with a world's saved light (0.008% of cells differ,
+mostly around thin plants and leaves; cause open). Next: biomes and tints, the chunk mesher, then the
+client drawing a world (`DESIGN.md` §14 step 3). `n3dsr-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
 wording); `PARITY.md` lists deliberate deviations from Java Edition.
 

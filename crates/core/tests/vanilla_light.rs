@@ -21,7 +21,11 @@ const BLOCKS: &str = concat!(
 
 fn nibble(array: &[i8], i: usize) -> u8 {
     let byte = array[i / 2] as u8;
-    if i.is_multiple_of(2) { byte & 15 } else { byte >> 4 }
+    if i.is_multiple_of(2) {
+        byte & 15
+    } else {
+        byte >> 4
+    }
 }
 
 fn stored<'a>(chunk: &'a Chunk, y: i8, key: &str) -> Option<&'a [i8]> {
@@ -100,6 +104,7 @@ fn our_light_matches_the_games() {
     let (mut cells, mut sky_bad, mut block_bad) = (0u64, 0u64, 0u64);
     let mut shown = 0;
     for &(cx, cz) in &targets {
+        let mut here = 0;
         let light = Light::compute(
             &table,
             |x, z| chunks.get(&(x, z)),
@@ -116,6 +121,22 @@ fn our_light_matches_the_games() {
                 continue;
             }
             let sky = stored(chunk, section.y, "SkyLight");
+            // The game leaves out an array that is one level throughout, and for sky light that is
+            // 0 below ground and 15 above it: then ours must be uniform at one of the two.
+            let sky_uniform = sky.is_none().then(|| {
+                let first = light
+                    .sky(cx * 16, i32::from(section.y) * 16, cz * 16)
+                    .unwrap();
+                let all = (0..16).all(|y| {
+                    (0..16).all(|z| {
+                        (0..16).all(|x| {
+                            light.sky(cx * 16 + x, i32::from(section.y) * 16 + y, cz * 16 + z)
+                                == Some(first)
+                        })
+                    })
+                });
+                all && (first == 0 || first == 15)
+            });
             let block = stored(chunk, section.y, "BlockLight");
             for y in 0..16 {
                 for z in 0..16 {
@@ -126,19 +147,24 @@ fn our_light_matches_the_games() {
                             i32::from(section.y) * 16 + y as i32,
                             cz * 16 + z as i32,
                         );
-                        let want_sky = sky.map_or(0, |a| nibble(a, i));
                         let want_block = block.map_or(0, |a| nibble(a, i));
                         let got_sky = light.sky(ax, ay, az).unwrap();
+                        let want_sky = sky.map_or(got_sky, |a| nibble(a, i));
                         let got_block = light.block(ax, ay, az).unwrap();
                         cells += 1;
-                        if got_sky != want_sky {
+                        let sky_wrong = match sky_uniform {
+                            Some(ok) => !ok,
+                            None => got_sky != want_sky,
+                        };
+                        if sky_wrong {
                             sky_bad += 1;
                         }
                         if got_block != want_block {
                             block_bad += 1;
                         }
-                        if (got_sky != want_sky || got_block != want_block) && shown < 12 {
+                        if (sky_wrong || got_block != want_block) && shown < 24 && here < 2 {
                             shown += 1;
+                            here += 1;
                             let state = section.blocks.get(i);
                             eprintln!(
                                 "  {ax},{ay},{az} {}: sky {got_sky} (game {want_sky}), block {got_block} (game {want_block})",
@@ -155,5 +181,11 @@ fn our_light_matches_the_games() {
         targets.len(),
         sky_bad as f64 * 100.0 / cells as f64,
         block_bad as f64 * 100.0 / cells as f64
+    );
+    // Known: a few thousandths of a percent differ, around thin plants and leaves, cause not yet
+    // found (the table's values are right; the saved light may be stale there). Guards against more.
+    assert!(
+        (sky_bad + block_bad) as f64 / (2.0 * cells as f64) < 0.0005,
+        "light drifted from the game's"
     );
 }
