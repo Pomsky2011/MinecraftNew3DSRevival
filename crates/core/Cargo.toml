@@ -11,6 +11,8 @@ publish.workspace = true
 # Java's Math.pow, sin and the like, computed the same on every platform (Rust's own call the
 # platform's libm, which differs between the PC and the 3DS).
 libm = "0.2"
+serde = { version = "1", features = ["derive"] }
+postcard = { version = "1", default-features = false, features = ["use-std"] }
 
 # One feature per build base (DESIGN.md §5.6); exactly one is on per build, which build.rs checks.
 # The default is the release being built first; another is chosen with

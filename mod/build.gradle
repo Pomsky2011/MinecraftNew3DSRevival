@@ -137,6 +137,17 @@ tasks.register('poseVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('blockStates', JavaExec) {
+	group = 'verification'
+	description = "Runs the block state helper n3dsr-build runs, on the dev classpath, into build/block-states/."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.n3dsr.BlockStates'
+	def out = layout.buildDirectory.dir('block-states').get().asFile
+	doFirst { out.mkdirs() }
+	workingDir = out
+	args "$out/blocks.txt"
+}
+
 tasks.register('entityModels', JavaExec) {
 	group = 'verification'
 	description = "Runs the entity model helper n3dsr-build runs, on the dev classpath, into build/entity-models/."

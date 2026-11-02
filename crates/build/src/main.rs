@@ -1,6 +1,7 @@
 //! `n3dsr-build`: converts the game files a proof names into the 3DS app's assets (DESIGN.md
 //! §3.2–3.4). The player runs it on the proof the mod wrote.
 
+mod block;
 mod icon;
 mod proof;
 mod release;
@@ -428,10 +429,13 @@ const MIP_LEVELS: u32 = 4;
 
 /// The helper in the mod's jar that writes the game's entity model geometry (DESIGN.md §3.8).
 const ENTITY_GEOMETRY: &str = "io.github.pomsky2011.n3dsr.EntityGeometry";
+const BLOCK_STATES: &str = "io.github.pomsky2011.n3dsr.BlockStates";
 
 /// Every entity model layer, from the game's own code run on the game's own Java against Fabric's
 /// intermediary copy of the game (DESIGN.md §3.8).
-fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()> {
+/// Runs one of the mod jar's helpers on a JVM, outside Fabric, against Fabric's intermediary copy of
+/// the game, in `out`: the game's logging writes logs/latest.log where it starts.
+fn run_helper(proof: &Proof, out: &Path, class: &str, what: &str, files: &[&Path]) -> Result<()> {
     // The original client jar stays off: its classes and resources would shadow the remapped ones.
     let classpath = std::env::join_paths(
         std::iter::once(&proof.mod_jar)
@@ -444,22 +448,13 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
             )
             .map(|f| &f.path),
     )?;
-    let text = out.join("entity_geometry.txt");
-    let renders = out.join("entity_renders.txt");
-    let animations = out.join("entity_animations.txt");
-    // Run in the output folder: the game's logging writes logs/latest.log where it starts.
-    println!(
-        "Running the entity model helper on Java {}",
-        proof.java.version
-    );
+    println!("Running the {what} helper on Java {}", proof.java.version);
     let mut helper = std::process::Command::new(proof.java())
         .current_dir(out)
         .arg("-cp")
         .arg(&classpath)
-        .arg(ENTITY_GEOMETRY)
-        .arg(&text)
-        .arg(&renders)
-        .arg(&animations)
+        .arg(class)
+        .args(files)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .spawn()
@@ -479,10 +474,44 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
     let status = helper.wait()?;
     if !status.success() {
         anyhow::bail!(
-            "the entity model helper failed ({status}):\n{logged}{}",
+            "the {what} helper failed ({status}):\n{logged}{}",
             errors.join().unwrap_or_default()
         );
     }
+    Ok(())
+}
+
+/// Every block and state, from the game's registry (DESIGN.md §13, 2026-11-01), as `blocks.bin`.
+fn blocks(proof: &Proof, out: &Path) -> Result<()> {
+    let text = out.join("blocks.txt");
+    run_helper(proof, out, BLOCK_STATES, "block state", &[&text])?;
+    let table = block::parse(&fs::read_to_string(&text)?)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
+    let bytes = postcard::to_stdvec(&table)?;
+    n3dsr_core::block::BlockTable::from_bytes(&bytes)
+        .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
+    fs::write(out.join("romfs/blocks.bin"), &bytes)?;
+    println!(
+        "Blocks: {} blocks, {} states, {:.1} KB, on Java {}",
+        table.blocks.len(),
+        table.states.len(),
+        bytes.len() as f64 / 1e3,
+        proof.java.version
+    );
+    Ok(())
+}
+
+fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()> {
+    let text = out.join("entity_geometry.txt");
+    let renders = out.join("entity_renders.txt");
+    let animations = out.join("entity_animations.txt");
+    run_helper(
+        proof,
+        out,
+        ENTITY_GEOMETRY,
+        "entity model",
+        &[&text, &renders, &animations],
+    )?;
     let mut models = EntityModels::parse(&fs::read_to_string(&text)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
     let mut notes = models
@@ -669,6 +698,7 @@ fn main() -> Result<()> {
     let (in_atlases, sprites) = atlases(&stack, &out)?;
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
+    blocks(&proof, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;
     // Whose skin the app fetches, as the app reads it.

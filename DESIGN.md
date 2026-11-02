@@ -453,6 +453,13 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   (`aka.ms/mce-reviewappid`); whether to apply, and when.
 - Which releases after 1.21.11 to follow, and how quickly; in what order the older build bases
   (1.13–1.21.10) are added.
+- Small-world options (raised 2026-11-01, not designed yet): a limited world size, and a skyblock
+  world option that swaps the overworld for an empty, Protosky-style world and makes every
+  advancement, block and item obtainable inside a small area, for the console's sake (the inverse
+  of vanilla, where reaching things needs a big world). Needs: how size is bounded (border,
+  generation limit); how each unobtainable item gets a source (sky-island structures, recipes,
+  trades?); whether it is a new world type or a rule layered on the existing generators; and the
+  `PARITY.md` entries it adds as a deliberate deviation from Java.
 
 ## 13. Decisions
 
@@ -551,6 +558,13 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   count. IMA-ADPCM, the earlier plan, isn't something the DSP plays. The first pass includes the
   viewer's sound test and its entities' ambient and step sounds. Category volumes wait for the
   options menu (§8.2): everything plays at 1.0 until there is one.
+- 2026-11-01 (user): block and block-state definitions come from the game, read at build time:
+  a helper in the mod jar (as the entity model helper) walks the registry and writes a table
+  (every block, its properties, every state with its attributes) that `n3dsr-build` turns into
+  `blocks.bin`; `core` loads it. Behaviour (ticks, interactions) stays written in `core`. `core`
+  numbers states by its own dense internal IDs, mapping to Java's global state IDs at the edges
+  (saves, protocol, parity tests); the table carries both. The first slice is every block of
+  1.21.11, not a handful.
 
 ## 14. Steps
 

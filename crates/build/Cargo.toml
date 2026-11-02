@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 n3dsr-assets = { path = "../assets" }
+n3dsr-core = { path = "../core", default-features = false }
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
@@ -19,3 +20,7 @@ postcard = { version = "1", default-features = false, features = ["use-std"] }
 
 [dev-dependencies]
 tempfile = "3"
+
+[features]
+default = ["mc1_21_11"]
+mc1_21_11 = ["n3dsr-assets/mc1_21_11", "n3dsr-core/mc1_21_11"]

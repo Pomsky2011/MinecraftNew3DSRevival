@@ -1,0 +1,186 @@
+//! Reads the block state helper's text (`BlockStates.java`) into the table `core` loads.
+
+use n3dsr_core::block::{BlockData, PropertyData, StateData, TableData};
+
+/// One record a line: `block <name> <states> <default id>`, `prop <name> <value>...`, and
+/// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable>`.
+pub fn parse(text: &str) -> Result<TableData, String> {
+    let mut table = TableData::default();
+    // The current block's Java id for its default state, and the states read for it.
+    let mut default_id = 0u32;
+    let mut first_state = 0usize;
+    let mut declared = 0usize;
+    for (n, line) in text.lines().enumerate() {
+        let at = |e: String| format!("line {}: {e}", n + 1);
+        let mut words = line.split(' ');
+        match words.next() {
+            Some("block") => {
+                close(&mut table, default_id, first_state, declared).map_err(&at)?;
+                let name = words
+                    .next()
+                    .ok_or_else(|| at("block without a name".into()))?;
+                declared = number(words.next()).map_err(&at)? as usize;
+                default_id = number(words.next()).map_err(&at)?;
+                first_state = table.states.len();
+                table.blocks.push(BlockData {
+                    name: name.into(),
+                    properties: vec![],
+                    default: 0,
+                });
+            }
+            Some("prop") => {
+                let name = words
+                    .next()
+                    .ok_or_else(|| at("property without a name".into()))?;
+                let values = words.map(String::from).collect();
+                let block = table
+                    .blocks
+                    .last_mut()
+                    .ok_or_else(|| at("property before a block".into()))?;
+                block.properties.push(PropertyData {
+                    name: name.into(),
+                    values,
+                });
+            }
+            Some("state") => {
+                let (head, tail) = line[6..]
+                    .split_once(" | ")
+                    .ok_or_else(|| at("state without attributes".into()))?;
+                let mut head = head.split(' ');
+                let java_id = number(head.next()).map_err(&at)?;
+                let block = table
+                    .blocks
+                    .last()
+                    .ok_or_else(|| at("state before a block".into()))?;
+                // The layout core relies on: the offset in the block is these values, mixed radix,
+                // the last property fastest.
+                let mut offset = 0usize;
+                for property in &block.properties {
+                    let value = number(head.next()).map_err(&at)? as usize;
+                    if value >= property.values.len() {
+                        return Err(at(format!("{} has no value {value}", property.name)));
+                    }
+                    offset = offset * property.values.len() + value;
+                }
+                if offset != table.states.len() - first_state {
+                    return Err(at(format!("state {java_id} is out of the expected order")));
+                }
+                let a: Vec<u32> = tail
+                    .split(' ')
+                    .map(|w| number(Some(w)))
+                    .collect::<Result<_, _>>()
+                    .map_err(&at)?;
+                let [light, occludes, air, fluid, random, replaceable] = a[..] else {
+                    return Err(at("expected six attributes".into()));
+                };
+                use n3dsr_core::block::flags::*;
+                let flags = [
+                    (occludes, OCCLUDES),
+                    (air, AIR),
+                    (fluid, HAS_FLUID),
+                    (random, RANDOM_TICKS),
+                    (replaceable, REPLACEABLE),
+                ]
+                .iter()
+                .filter(|(on, _)| *on != 0)
+                .fold(0, |f, (_, bit)| f | bit);
+                table.states.push(StateData {
+                    java_id,
+                    light: light as u8,
+                    flags,
+                });
+            }
+            _ => return Err(at(format!("unknown record {line:?}"))),
+        }
+    }
+    close(&mut table, default_id, first_state, declared)?;
+    Ok(table)
+}
+
+/// Finishes the block before: its state count, and its default as an offset.
+fn close(
+    table: &mut TableData,
+    default_id: u32,
+    first: usize,
+    declared: usize,
+) -> Result<(), String> {
+    let Some(block) = table.blocks.last_mut() else {
+        return Ok(());
+    };
+    let read = table.states.len() - first;
+    if read != declared {
+        return Err(format!(
+            "{}: {declared} states declared, {read} listed",
+            block.name
+        ));
+    }
+    block.default = table.states[first..]
+        .iter()
+        .position(|s| s.java_id == default_id)
+        .ok_or_else(|| {
+            format!(
+                "{}: default state {default_id} isn't one of its states",
+                block.name
+            )
+        })? as u32;
+    Ok(())
+}
+
+fn number(word: Option<&str>) -> Result<u32, String> {
+    let word = word.ok_or("a number is missing")?;
+    word.parse().map_err(|_| format!("{word:?} isn't a number"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1\n\
+        block minecraft:slab 4 3\nprop type top bottom double\nprop waterlogged true false\n\
+        state 1 0 0 | 0 1 0 0 0 0\nstate 2 0 1 | 0 1 0 0 0 0\nstate 3 1 0 | 0 1 0 0 0 0\nstate 4 1 1 | 0 1 0 1 0 0\n";
+
+    #[test]
+    fn reads_blocks_properties_defaults_and_flags() {
+        let table = parse(SAMPLE).unwrap();
+        assert_eq!(table.blocks.len(), 2);
+        assert_eq!(table.blocks[1].properties[1].values, ["true", "false"]);
+        assert_eq!(table.blocks[1].default, 2);
+        assert_eq!(table.states[0].flags, 2 | 16);
+        assert_eq!(table.states[4].flags, 1 | 4);
+    }
+
+    #[test]
+    fn refuses_states_out_of_order() {
+        let swapped = SAMPLE
+            .replace("state 2 0 1", "state 2 1 0")
+            .replace("state 3 1 0", "state 3 0 1");
+        assert!(
+            parse(&swapped)
+                .unwrap_err()
+                .contains("out of the expected order")
+        );
+    }
+
+    /// The game's own table (`./gradlew blockStates` in mod/; Mojang-derived, so gitignored): passes
+    /// with a note when it's absent.
+    #[test]
+    fn reads_the_games_own_table() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../mod/build/block-states/blocks.txt"
+        );
+        let Ok(text) = std::fs::read_to_string(path) else {
+            eprintln!("note: {path} is absent; run ./gradlew blockStates in mod/");
+            return;
+        };
+        let table = n3dsr_core::block::BlockTable::new(parse(&text).unwrap()).unwrap();
+        assert_eq!((table.block_count(), table.state_count()), (1166, 29671));
+        let stairs = table.block_by_name("minecraft:oak_stairs").unwrap();
+        assert_eq!(table.properties(stairs).len(), 4);
+        let default = table.default_state(stairs);
+        // Java's ids are dense and in registry order, so ours coincide with them for this release.
+        assert_eq!(table.from_java_id(table.java_id(default)), Some(default));
+        let air = table.block_by_name("minecraft:air").unwrap();
+        assert!(table.has_flag(table.default_state(air), n3dsr_core::block::flags::AIR));
+    }
+}

@@ -14,8 +14,9 @@ Java gathers them, Java's mipmaps verified identical, packed into RGB565/RGBA555
 the textures outside them (one GPU texture each, padded; tall font sheets in strips; Realms left
 out; the panorama halved). 2d is done: block and item models baked bit-for-bit as vanilla bakes
 them (checked against vanilla's own baker on every model), written with blockstate selectors and
-item definitions to `romfs/models.bin` (postcard). 2e is written: `sounds.bin` and `effects.bin` (DSPADPCM at the DSP's rate), Vorbis music copied to `music/`, played by `crates/client/src/sound.rs` with software overflow (`DESIGN.md` §8.3); not yet heard on hardware. Next: once `core` defines
-blocks, pre-matching states to models at build time. `n3dsr-core` has `JavaRandom`
+item definitions to `romfs/models.bin` (postcard). 2e is written: `sounds.bin` and `effects.bin` (DSPADPCM at the DSP's rate), Vorbis music copied to `music/`, played by `crates/client/src/sound.rs` with software overflow (`DESIGN.md` §8.3); not yet heard on hardware. `core::block` holds the block and state table (`blocks.bin`, written by `n3dsr-build` from a
+helper in the mod jar that walks the registry; dense internal state ids, Java's mapped at the edges).
+Next: pre-matching states to models at build time, and `core`'s chunks. `n3dsr-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
 wording); `PARITY.md` lists deliberate deviations from Java Edition.
 
@@ -33,6 +34,7 @@ java tools/vectors/MthSin.java > crates/core/tests/data/mth_sin.txt  # digest of
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew mipmapVectors  # vanilla's mip levels → assets/<release>/vectors/
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew blockModelVectors  # vanilla's baked quads (bake_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew itemModelVectors   # vanilla's item models (bake_items_vanilla.rs)
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew blockStates         # the registry's blocks/states → mod/build/block-states/blocks.txt (build/src/block.rs tests read it)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew animationVectors   # keyframe animations played (pose/tests/animation_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # every model's setupAnim on sampled states (pose_vanilla.rs)
 ```

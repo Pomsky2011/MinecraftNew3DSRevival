@@ -1,0 +1,229 @@
+//! Blocks and their states (DESIGN.md §5, §13 2026-11-01). What exists, and every state's
+//! attributes, is data the game has only as code: `n3dsr-build` has a helper walk the registry and
+//! writes a [`TableData`], which [`BlockTable`] indexes. What blocks do stays written here.
+//!
+//! The game numbers states with Java's global ids; we number them densely in table order
+//! ([`StateId`]) and map at the edges ([`BlockTable::java_id`], [`BlockTable::from_java_id`]) for
+//! saves, the protocol and the parity tests.
+//!
+//! A block's states are laid out one after another, the first property varying slowest and the
+//! last fastest, as the game's own state list is, so a state's property values are arithmetic on
+//! its offset in the block; none are stored per state.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+/// A state, numbered densely in table order. Not Java's global id.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct StateId(pub u16);
+
+/// A block, numbered in registry order.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+pub struct BlockId(pub u16);
+
+/// Bits of [`StateData::flags`].
+pub mod flags {
+    pub const OCCLUDES: u8 = 1;
+    pub const AIR: u8 = 2;
+    pub const HAS_FLUID: u8 = 4;
+    pub const RANDOM_TICKS: u8 = 8;
+    pub const REPLACEABLE: u8 = 16;
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct PropertyData {
+    pub name: String,
+    /// In the game's order.
+    pub values: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct BlockData {
+    /// With its namespace: `minecraft:stone`.
+    pub name: String,
+    pub properties: Vec<PropertyData>,
+    /// The default state, as an offset into the block's states.
+    pub default: u32,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct StateData {
+    pub java_id: u32,
+    pub light: u8,
+    pub flags: u8,
+}
+
+/// The table as `n3dsr-build` writes it (postcard): the blocks, and all their states in the same
+/// order.
+#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub struct TableData {
+    pub blocks: Vec<BlockData>,
+    pub states: Vec<StateData>,
+}
+
+#[derive(Debug)]
+pub struct BlockTable {
+    data: TableData,
+    /// Each block's first state, plus the total at the end.
+    first: Vec<u32>,
+    by_name: HashMap<String, BlockId>,
+    /// Java's global id to our state; `u16::MAX` where Java has no state.
+    from_java: Vec<u16>,
+}
+
+impl BlockTable {
+    pub fn new(data: TableData) -> Result<Self, String> {
+        let mut first = Vec::with_capacity(data.blocks.len() + 1);
+        let mut total = 0u32;
+        for block in &data.blocks {
+            first.push(total);
+            let count = block
+                .properties
+                .iter()
+                .try_fold(1u32, |n, p| n.checked_mul(p.values.len() as u32))
+                .ok_or_else(|| format!("{}: too many states", block.name))?;
+            if block.default >= count {
+                return Err(format!(
+                    "{}: default state {} of {count}",
+                    block.name, block.default
+                ));
+            }
+            total += count;
+        }
+        first.push(total);
+        if total as usize != data.states.len() {
+            return Err(format!(
+                "{total} states from the properties, {} listed",
+                data.states.len()
+            ));
+        }
+        if total > u32::from(u16::MAX) {
+            return Err(format!("{total} states don't fit a StateId"));
+        }
+        let top = data
+            .states
+            .iter()
+            .map(|s| s.java_id)
+            .max()
+            .map_or(0, |m| m as usize + 1);
+        let mut from_java = vec![u16::MAX; top];
+        for (i, state) in data.states.iter().enumerate() {
+            if from_java[state.java_id as usize] != u16::MAX {
+                return Err(format!("Java state id {} twice", state.java_id));
+            }
+            from_java[state.java_id as usize] = i as u16;
+        }
+        let mut by_name = HashMap::with_capacity(data.blocks.len());
+        for (i, block) in data.blocks.iter().enumerate() {
+            if by_name
+                .insert(block.name.clone(), BlockId(i as u16))
+                .is_some()
+            {
+                return Err(format!("block {} twice", block.name));
+            }
+        }
+        Ok(Self {
+            data,
+            first,
+            by_name,
+            from_java,
+        })
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        Self::new(postcard::from_bytes(bytes).map_err(|e| e.to_string())?)
+    }
+
+    pub fn block_count(&self) -> usize {
+        self.data.blocks.len()
+    }
+
+    pub fn state_count(&self) -> usize {
+        self.data.states.len()
+    }
+
+    pub fn block_by_name(&self, name: &str) -> Option<BlockId> {
+        self.by_name.get(name).copied()
+    }
+
+    pub fn name(&self, block: BlockId) -> &str {
+        &self.data.blocks[block.0 as usize].name
+    }
+
+    pub fn properties(&self, block: BlockId) -> &[PropertyData] {
+        &self.data.blocks[block.0 as usize].properties
+    }
+
+    pub fn block_of(&self, state: StateId) -> BlockId {
+        // The last block that starts at or before the state.
+        let after = self
+            .first
+            .partition_point(|&start| start <= u32::from(state.0));
+        BlockId((after - 1) as u16)
+    }
+
+    pub fn default_state(&self, block: BlockId) -> StateId {
+        let i = block.0 as usize;
+        StateId((self.first[i] + self.data.blocks[i].default) as u16)
+    }
+
+    /// The state of `block` with each property at the given value index.
+    pub fn state(&self, block: BlockId, values: &[usize]) -> Option<StateId> {
+        let properties = self.properties(block);
+        if values.len() != properties.len() {
+            return None;
+        }
+        let mut offset = 0usize;
+        for (property, &value) in properties.iter().zip(values) {
+            if value >= property.values.len() {
+                return None;
+            }
+            offset = offset * property.values.len() + value;
+        }
+        Some(StateId(
+            (self.first[block.0 as usize] as usize + offset) as u16,
+        ))
+    }
+
+    /// The value index property `property` of `block` has in `state`.
+    pub fn value(&self, state: StateId, property: usize) -> usize {
+        let block = self.block_of(state);
+        let properties = self.properties(block);
+        let mut offset = (u32::from(state.0) - self.first[block.0 as usize]) as usize;
+        // Peel the faster properties off the end.
+        for p in properties[property + 1..].iter().rev() {
+            offset /= p.values.len();
+        }
+        offset % properties[property].values.len()
+    }
+
+    /// `state` with one property changed.
+    pub fn with(&self, state: StateId, property: usize, value: usize) -> Option<StateId> {
+        let block = self.block_of(state);
+        let mut values: Vec<usize> = (0..self.properties(block).len())
+            .map(|p| self.value(state, p))
+            .collect();
+        *values.get_mut(property)? = value;
+        self.state(block, &values)
+    }
+
+    pub fn java_id(&self, state: StateId) -> u32 {
+        self.data.states[state.0 as usize].java_id
+    }
+
+    pub fn from_java_id(&self, java_id: u32) -> Option<StateId> {
+        match self.from_java.get(java_id as usize) {
+            Some(&u16::MAX) | None => None,
+            Some(&i) => Some(StateId(i)),
+        }
+    }
+
+    pub fn light_emission(&self, state: StateId) -> u8 {
+        self.data.states[state.0 as usize].light
+    }
+
+    pub fn has_flag(&self, state: StateId, flag: u8) -> bool {
+        self.data.states[state.0 as usize].flags & flag != 0
+    }
+}
