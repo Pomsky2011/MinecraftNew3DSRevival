@@ -72,6 +72,16 @@ impl Face {
     }
 }
 
+/// Which pass draws a state's quads, as the game's chunk section layers.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+pub enum Layer {
+    Solid,
+    /// Fully opaque or fully clear texels.
+    Cutout,
+    Translucent,
+    Tripwire,
+}
+
 /// What colours a block's tinted quads: from the biome's colour, or one the state fixes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Tint {
@@ -120,6 +130,7 @@ pub struct StateData {
     pub face_full: u8,
     /// Bit set when a state of its own kind beside it that way hides its face (glass against glass).
     pub skips_same: u8,
+    pub layer: Layer,
 }
 
 /// The table as `n3dsr-build` writes it (postcard): the blocks, and all their states in the same
@@ -334,6 +345,10 @@ impl BlockTable {
             .take_while(|t| t.state == at)
             .find(|t| t.mask >> index & 1 != 0)
             .map(|t| t.tint)
+    }
+
+    pub fn layer(&self, state: StateId) -> Layer {
+        self.data.states[state.0 as usize].layer
     }
 
     pub fn has_flag(&self, state: StateId, flag: u8) -> bool {

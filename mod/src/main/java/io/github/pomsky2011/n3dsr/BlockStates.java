@@ -9,6 +9,7 @@ import java.util.List;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.color.block.BlockColors;
 import net.minecraft.client.renderer.BiomeColors;
+import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -27,7 +28,7 @@ import net.minecraft.world.level.block.state.properties.Property;
  *
  * Output, one record a line: {@code block <name> <states> <default id>}; {@code prop <name>
  * <value>...} for each property, values in the game's order; and {@code state <id> <value
- * index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape occludes light> <full faces> <skips same>} for each state, indices
+ * index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape occludes light> <full faces> <skips same> <render layer name>} for each state, indices
  * into that property's values, in the order of the block's own state list.
  */
 public final class BlockStates {
@@ -63,7 +64,8 @@ public final class BlockStates {
 						.append(' ').append(state.getLightBlock())
 						.append(' ').append(state.useShapeForLightOcclusion() ? 1 : 0)
 						.append(' ').append(faceFull(state))
-						.append(' ').append(skipsSame(state));
+						.append(' ').append(skipsSame(state))
+						.append(' ').append(ItemBlockRenderTypes.getChunkRenderType(state).name());
 					out.println(line);
 					states++;
 				}

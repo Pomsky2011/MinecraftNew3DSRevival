@@ -40,6 +40,7 @@ fn table() -> BlockTable {
             flags: 0,
             face_full: 0,
             skips_same: 0,
+            layer: Layer::Solid,
         })
         .collect();
     BlockTable::new(TableData {

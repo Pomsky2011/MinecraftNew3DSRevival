@@ -1,6 +1,6 @@
 //! Reads the block state helper's text (`BlockStates.java`) into the table `core` loads.
 
-use n3dsr_core::block::{BlockData, PropertyData, StateData, TableData, Tint, TintData};
+use n3dsr_core::block::{BlockData, Layer, PropertyData, StateData, TableData, Tint, TintData};
 
 /// One record a line: `block <name> <states> <default id>`, `prop <name> <value>...`, and
 /// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape light>`.
@@ -66,7 +66,17 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                 if offset != table.states.len() - first_state {
                     return Err(at(format!("state {java_id} is out of the expected order")));
                 }
-                let a: Vec<u32> = tail
+                let (numbers, layer) = tail
+                    .rsplit_once(' ')
+                    .ok_or_else(|| at("no render layer".into()))?;
+                let layer = match layer {
+                    "SOLID" => Layer::Solid,
+                    "CUTOUT" => Layer::Cutout,
+                    "TRANSLUCENT" => Layer::Translucent,
+                    "TRIPWIRE" => Layer::Tripwire,
+                    other => return Err(at(format!("render layer {other:?}"))),
+                };
+                let a: Vec<u32> = numbers
                     .split(' ')
                     .map(|w| number(Some(w)))
                     .collect::<Result<_, _>>()
@@ -104,6 +114,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     light_block: light_block as u8,
                     face_full: face_full as u8,
                     skips_same: skips_same as u8,
+                    layer,
                     flags,
                 });
             }
@@ -182,9 +193,9 @@ fn number(word: Option<&str>) -> Result<u32, String> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0 0 0\n\
+    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0 0 0 SOLID\n\
         block minecraft:slab 4 3\nprop type top bottom double\nprop waterlogged true false\n\
-        state 1 0 0 | 0 1 0 0 0 0 15 0 63 0\nstate 2 0 1 | 0 1 0 0 0 0 15 0 63 0\nstate 3 1 0 | 0 1 0 0 0 0 15 0 63 0\nstate 4 1 1 | 0 1 0 1 0 0 1 0 0 63\ntint 4 3 water\ntint 1 15 fixed 6396257\n";
+        state 1 0 0 | 0 1 0 0 0 0 15 0 63 0 SOLID\nstate 2 0 1 | 0 1 0 0 0 0 15 0 63 0 SOLID\nstate 3 1 0 | 0 1 0 0 0 0 15 0 63 0 SOLID\nstate 4 1 1 | 0 1 0 1 0 0 1 0 0 63 TRANSLUCENT\ntint 4 3 water\ntint 1 15 fixed 6396257\n";
 
     #[test]
     fn reads_blocks_properties_defaults_and_flags() {
@@ -253,6 +264,18 @@ mod tests {
         );
         assert_eq!(table.tint(state("minecraft:water"), 0), Some(Tint::Water));
         assert_eq!(table.tint(state("minecraft:stone"), 0), None);
+        assert_eq!(
+            table.layer(state("minecraft:stone")),
+            n3dsr_core::block::Layer::Solid
+        );
+        assert_eq!(
+            table.layer(state("minecraft:glass")),
+            n3dsr_core::block::Layer::Translucent
+        );
+        assert_eq!(
+            table.layer(state("minecraft:short_grass")),
+            n3dsr_core::block::Layer::Cutout
+        );
         let air = table.block_by_name("minecraft:air").unwrap();
         assert!(table.has_flag(table.default_state(air), n3dsr_core::block::flags::AIR));
     }
