@@ -3,7 +3,7 @@
 use n3dsr_core::block::{BlockData, PropertyData, StateData, TableData};
 
 /// One record a line: `block <name> <states> <default id>`, `prop <name> <value>...`, and
-/// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable>`.
+/// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape light>`.
 pub fn parse(text: &str) -> Result<TableData, String> {
     let mut table = TableData::default();
     // The current block's Java id for its default state, and the states read for it.
@@ -70,8 +70,18 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     .map(|w| number(Some(w)))
                     .collect::<Result<_, _>>()
                     .map_err(&at)?;
-                let [light, occludes, air, fluid, random, replaceable] = a[..] else {
-                    return Err(at("expected six attributes".into()));
+                let [
+                    light,
+                    occludes,
+                    air,
+                    fluid,
+                    random,
+                    replaceable,
+                    light_block,
+                    shape_light,
+                ] = a[..]
+                else {
+                    return Err(at("expected eight attributes".into()));
                 };
                 use n3dsr_core::block::flags::*;
                 let flags = [
@@ -80,6 +90,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     (fluid, HAS_FLUID),
                     (random, RANDOM_TICKS),
                     (replaceable, REPLACEABLE),
+                    (shape_light, SHAPE_LIGHT),
                 ]
                 .iter()
                 .filter(|(on, _)| *on != 0)
@@ -87,6 +98,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                 table.states.push(StateData {
                     java_id,
                     light: light as u8,
+                    light_block: light_block as u8,
                     flags,
                 });
             }
@@ -135,9 +147,9 @@ fn number(word: Option<&str>) -> Result<u32, String> {
 mod tests {
     use super::*;
 
-    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1\n\
+    const SAMPLE: &str = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0\n\
         block minecraft:slab 4 3\nprop type top bottom double\nprop waterlogged true false\n\
-        state 1 0 0 | 0 1 0 0 0 0\nstate 2 0 1 | 0 1 0 0 0 0\nstate 3 1 0 | 0 1 0 0 0 0\nstate 4 1 1 | 0 1 0 1 0 0\n";
+        state 1 0 0 | 0 1 0 0 0 0 15 0\nstate 2 0 1 | 0 1 0 0 0 0 15 0\nstate 3 1 0 | 0 1 0 0 0 0 15 0\nstate 4 1 1 | 0 1 0 1 0 0 1 0\n";
 
     #[test]
     fn reads_blocks_properties_defaults_and_flags() {

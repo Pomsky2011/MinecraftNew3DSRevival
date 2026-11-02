@@ -3,6 +3,7 @@
 
 pub mod block;
 pub mod chunk;
+pub mod light;
 pub mod mth;
 pub mod nbt;
 pub mod random;

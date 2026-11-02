@@ -20,7 +20,7 @@ import net.minecraft.world.level.block.state.properties.Property;
  *
  * Output, one record a line: {@code block <name> <states> <default id>}; {@code prop <name>
  * <value>...} for each property, values in the game's order; and {@code state <id> <value
- * index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable>} for each state, indices
+ * index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape occludes light>} for each state, indices
  * into that property's values, in the order of the block's own state list.
  */
 public final class BlockStates {
@@ -52,7 +52,9 @@ public final class BlockStates {
 						.append(' ').append(state.isAir() ? 1 : 0)
 						.append(' ').append(state.getFluidState().isEmpty() ? 0 : 1)
 						.append(' ').append(state.isRandomlyTicking() ? 1 : 0)
-						.append(' ').append(state.canBeReplaced() ? 1 : 0);
+						.append(' ').append(state.canBeReplaced() ? 1 : 0)
+						.append(' ').append(state.getLightBlock())
+						.append(' ').append(state.useShapeForLightOcclusion() ? 1 : 0);
 					out.println(line);
 					states++;
 				}

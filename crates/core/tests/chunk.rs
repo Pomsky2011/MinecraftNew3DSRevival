@@ -36,6 +36,7 @@ fn table() -> BlockTable {
         .map(|java_id| StateData {
             java_id,
             light: 0,
+            light_block: 0,
             flags: 0,
         })
         .collect();

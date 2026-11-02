@@ -29,6 +29,8 @@ pub mod flags {
     pub const HAS_FLUID: u8 = 4;
     pub const RANDOM_TICKS: u8 = 8;
     pub const REPLACEABLE: u8 = 16;
+    /// Light passing the block depends on its shape (stairs, slabs), not only `light_block`.
+    pub const SHAPE_LIGHT: u8 = 32;
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
@@ -51,6 +53,8 @@ pub struct BlockData {
 pub struct StateData {
     pub java_id: u32,
     pub light: u8,
+    /// How much the block dims light passing through it, 0..=15.
+    pub light_block: u8,
     pub flags: u8,
 }
 
@@ -232,6 +236,10 @@ impl BlockTable {
 
     pub fn light_emission(&self, state: StateId) -> u8 {
         self.data.states[state.0 as usize].light
+    }
+
+    pub fn light_block(&self, state: StateId) -> u8 {
+        self.data.states[state.0 as usize].light_block
     }
 
     pub fn has_flag(&self, state: StateId, flag: u8) -> bool {
