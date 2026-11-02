@@ -123,7 +123,7 @@ fn main() {
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
 
     // Leaves, one layer: the texture's colour faded to a dark constant by its own alpha, and the
-    // alpha lifted by half (so a hole is a half-opaque dark veil, a leaf texel opaque), then
+    // alpha lifted by three quarters (so a hole is a mostly opaque dark veil, a leaf texel opaque), then
     // times the vertex colour.
     let leaf_fade = texenv::TexEnv::new()
         .src(
@@ -145,7 +145,7 @@ fn main() {
             None,
         )
         .func(texenv::Mode::ALPHA, texenv::CombineFunc::Add)
-        .color(0x80_22_22_22);
+        .color(0xC0_22_22_22);
     let leaf_tint = texenv::TexEnv::new()
         .src(
             texenv::Mode::BOTH,

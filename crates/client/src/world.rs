@@ -209,12 +209,12 @@ pub fn build(
                         if quad.sky == 0 && quad.block == 0 {
                             continue;
                         }
-                        let Some((page, vertices)) = vertices(quad, origin, atlas) else {
+                        let Some((page, bush, vertices)) = vertices(quad, origin, atlas) else {
                             continue;
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
                         by_page
-                            .entry((kind_of(layer, quad.leaves), page))
+                            .entry((kind_of(layer, quad.leaves && !bush), page))
                             .or_default()
                             .extend(vertices);
                         quads += 1;
@@ -266,8 +266,9 @@ pub fn build(
     })
 }
 
-/// A quad's six vertices (two triangles) on its atlas page, and the page.
-fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, [Vertex; 6])> {
+/// A quad's six vertices (two triangles) on its atlas page, the page, and whether its sprite is one
+/// of a leaf model's bush pieces (`*_bush*`), which are drawn as plain cutouts, without the veil.
+fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, bool, [Vertex; 6])> {
     let sprite = match quad.sprite {
         SpriteRef::Blocks(i) => i as usize,
         // The missing texture is the atlas's first sprite; items aren't in a block mesh.
@@ -291,5 +292,6 @@ fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, [Ver
             colour,
         }
     };
-    Some((placement.page, [0, 1, 2, 0, 2, 3].map(corner)))
+    let bush = placement.id.contains("_bush");
+    Some((placement.page, bush, [0, 1, 2, 0, 2, 3].map(corner)))
 }
