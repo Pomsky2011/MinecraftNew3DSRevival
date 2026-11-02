@@ -196,7 +196,8 @@ fn draw_quad(
                 }
                 let depth = w0 * a.2 + w1 * b.2 + w2 * c.2;
                 let at = py * canvas.width + px;
-                if depth <= canvas.depth[at] {
+                // Equal depth passes, as the game's depth test does (a grass side's fringe lies on its dirt).
+                if depth < canvas.depth[at] {
                     continue;
                 }
                 let corner = |i: usize, w: f32, axis: usize| f32::from(quad.uvs[i][axis]) * w;

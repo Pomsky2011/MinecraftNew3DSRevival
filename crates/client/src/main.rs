@@ -155,6 +155,13 @@ fn main() {
         )
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
 
+    // Debugging the grass sides: SELECT cycles how overlays draw (0 as normal, 1 flat magenta, 2 the
+    // whole texture uncut).
+    let overlay_marker = texenv::TexEnv::new()
+        .src(texenv::Mode::BOTH, texenv::Source::Constant, None, None)
+        .func(texenv::Mode::BOTH, texenv::CombineFunc::Replace)
+        .color(0xFF_FF_00_FF);
+
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
     let mut pick = Pick::default();
@@ -319,6 +326,7 @@ fn main() {
                             yaw: 0.0,
                             pitch: -0.4,
                             clock: Clock::new(),
+                            debug: 0,
                         });
                     }
                     Err(e) => {
@@ -332,6 +340,9 @@ fn main() {
             }
             let held = hid.keys_held();
             let view = world_view.as_mut().unwrap();
+            if down.contains(KeyPad::SELECT) {
+                view.debug = (view.debug + 1) % 3;
+            }
             view.advance(held);
             let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
@@ -355,7 +366,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -367,7 +378,8 @@ fn main() {
                     world_spread(),
                     view.clock.fps,
                     view.clock.tps,
-                    view.clock.worst_ms
+                    view.clock.worst_ms,
+                    view.debug
                 );
             }
             let (left_eye, right_eye) = world_eyes();
@@ -426,8 +438,25 @@ fn main() {
                         }
                         if wanted == world::Kind::Leaves {
                             frame.set_texenvs(&[leaf_fade.clone(), leaf_tint.clone()]);
+                        } else if wanted == world::Kind::Overlay && view.debug == 1 {
+                            frame.set_texenvs(&[overlay_marker.clone()]);
                         } else {
                             frame.set_texenvs(&[textured.clone()]);
+                        }
+                        if wanted == world::Kind::Overlay && view.debug != 0 {
+                            // No cut and nothing blended: whatever the overlay draws, in full.
+                            // SAFETY: plain state calls within the frame.
+                            unsafe {
+                                citro3d_sys::C3D_AlphaTest(false, ctru_sys::GPU_GREATER, 0);
+                                citro3d_sys::C3D_AlphaBlend(
+                                    ctru_sys::GPU_BLEND_ADD,
+                                    ctru_sys::GPU_BLEND_ADD,
+                                    ctru_sys::GPU_ONE,
+                                    ctru_sys::GPU_ZERO,
+                                    ctru_sys::GPU_ONE,
+                                    ctru_sys::GPU_ZERO,
+                                );
+                            }
                         }
                         for section in &visible {
                             for (page, info, _, kind) in &section.draws {
@@ -935,6 +964,8 @@ struct WorldView {
     yaw: f32,
     pitch: f32,
     clock: Clock,
+    /// How overlays draw, for debugging (SELECT changes it).
+    debug: u8,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
