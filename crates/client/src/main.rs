@@ -408,10 +408,8 @@ fn main() {
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             match wanted {
-                                // Blended: translucent by its alpha, the leaves' holes by theirs, an overlay over its base.
-                                world::Kind::Translucent
-                                | world::Kind::Leaves
-                                | world::Kind::Overlay => {
+                                // Blended: translucent by its alpha, the leaves' holes by theirs.
+                                world::Kind::Translucent | world::Kind::Leaves => {
                                     citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
                                     citro3d_sys::C3D_AlphaBlend(
                                         ctru_sys::GPU_BLEND_ADD,
@@ -422,7 +420,8 @@ fn main() {
                                         ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
                                     );
                                 }
-                                // Replacing what is behind: no fringe from half-clear edge pixels.
+                                // Replacing what is behind, cut at half alpha (an overlay too, lifted off its base): no halo
+                                // from the half-clear edge pixels.
                                 _ => {
                                     citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 127);
                                     citro3d_sys::C3D_AlphaBlend(

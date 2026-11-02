@@ -74,8 +74,8 @@ pub struct Built {
 pub enum Kind {
     /// Whole blocks: alpha doesn't matter.
     Opaque,
-    /// A fringe on a block's face (the grass side's), drawn over the block by its alpha: blended,
-    /// not cut, so at a distance, where the mip levels thin it, it fades and doesn't vanish.
+    /// A fringe on a block's face (the grass side's), drawn over the block after the whole blocks,
+    /// cut at half alpha like a cutout.
     Overlay,
     /// Plants and the like: texels under half alpha dropped.
     Cutout,
