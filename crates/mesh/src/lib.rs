@@ -110,6 +110,11 @@ fn hidden(blocks: &BlockTable, state: StateId, neighbour: StateId, face: Face) -
     if same_kind && blocks.skips_same(state, face) {
         return true;
     }
+    // Leaves beside leaves: none of the faces between are seen through the one in front, but each
+    // costs the GPU its pixels, many layers deep; Fast graphics leaves them out, and so do we.
+    if same_kind && blocks.is_leaves(blocks.block_of(state)) {
+        return true;
+    }
     blocks.has_flag(neighbour, flags::OCCLUDES) && blocks.face_full(neighbour, face.opposite())
 }
 

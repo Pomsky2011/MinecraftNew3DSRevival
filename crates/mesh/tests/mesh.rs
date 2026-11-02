@@ -13,6 +13,7 @@ const AIR: StateId = StateId(0);
 const STONE: StateId = StateId(1);
 const GLASS: StateId = StateId(2);
 const GRASS: StateId = StateId(3);
+const LEAVES: StateId = StateId(4);
 
 fn blocks() -> BlockTable {
     let attrs = [
@@ -21,9 +22,11 @@ fn blocks() -> BlockTable {
         (flags::OCCLUDES, 63, 0, Layer::Solid),
         (0, 0, 63, Layer::Translucent),
         (flags::OCCLUDES, 63, 0, Layer::Cutout),
+        // Leaves: solid layer, nothing hidden by them.
+        (0, 0, 0, Layer::Solid),
     ];
     BlockTable::new(TableData {
-        blocks: ["air", "stone", "glass", "grass"]
+        blocks: ["air", "stone", "glass", "grass", "oak_leaves"]
             .map(|n| BlockData {
                 name: format!("minecraft:{n}"),
                 properties: vec![],
@@ -88,7 +91,7 @@ fn states() -> StateModels {
     };
     StateModels {
         format: FORMAT,
-        states: vec![0, 1, 1, 1],
+        states: vec![0, 1, 1, 1, 1],
         shapes: vec![Shape::default(), cube],
     }
 }
@@ -237,4 +240,13 @@ fn positions_are_in_blocks_from_the_sections_corner() {
             .flat_map(|q| q.positions)
             .all(|p| (7.0..=8.0).contains(&p[2]))
     );
+}
+
+#[test]
+fn leaves_beside_leaves_lose_the_faces_between_but_not_beside_other_blocks() {
+    let m = mesh(&Grid::new(&[((3, 3, 3), LEAVES), ((4, 3, 3), LEAVES)]));
+    assert_eq!(m.solid.len(), 10);
+    // Beside glass (which hides nothing of them) a leaf keeps its face.
+    let m = mesh(&Grid::new(&[((3, 3, 3), LEAVES), ((4, 3, 3), GLASS)]));
+    assert_eq!(m.solid.len(), 6);
 }

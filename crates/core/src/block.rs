@@ -151,6 +151,8 @@ pub struct BlockTable {
     by_name: HashMap<String, BlockId>,
     /// Java's global id to our state; `u16::MAX` where Java has no state.
     from_java: Vec<u16>,
+    /// Which blocks are leaves (named `*_leaves`).
+    leaves: Vec<bool>,
 }
 
 impl BlockTable {
@@ -212,11 +214,17 @@ impl BlockTable {
                 return Err(format!("block {} twice", block.name));
             }
         }
+        let leaves = data
+            .blocks
+            .iter()
+            .map(|b| b.name.ends_with("_leaves"))
+            .collect();
         Ok(Self {
             data,
             first,
             by_name,
             from_java,
+            leaves,
         })
     }
 
@@ -242,6 +250,12 @@ impl BlockTable {
 
     pub fn properties(&self, block: BlockId) -> &[PropertyData] {
         &self.data.blocks[block.0 as usize].properties
+    }
+
+    /// Whether `block` is a kind of leaves, which the game draws with every face of a canopy (and
+    /// the mesher can leave the ones between two leaves out, as Fast graphics does).
+    pub fn is_leaves(&self, block: BlockId) -> bool {
+        self.leaves[block.0 as usize]
     }
 
     pub fn block_of(&self, state: StateId) -> BlockId {
