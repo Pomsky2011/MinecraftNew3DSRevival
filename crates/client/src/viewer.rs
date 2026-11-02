@@ -30,6 +30,8 @@ pub enum Mode {
     Entities,
     /// The sound test: nothing to draw.
     Sounds,
+    /// A world from the SD card (`world.rs`), flown through.
+    World,
 }
 
 /// What a batch draws from: the blocks or items atlas, another atlas (an index into
@@ -85,7 +87,7 @@ pub fn count(data: &ModelData, entities: &EntityModels, mode: Mode) -> usize {
         Mode::Blocks => data.blockstates.len(),
         Mode::Items => data.items.len(),
         Mode::Entities => entities.states.len(),
-        Mode::Sounds => 0,
+        Mode::Sounds | Mode::World => 0,
     }
 }
 
@@ -181,7 +183,7 @@ fn state_at(block: &BlockStateData, index: usize) -> Vec<(String, String)> {
 /// variant or part at its chosen or drawn choice; an item's first model.
 fn models(data: &ModelData, mode: Mode, index: usize, pick: Pick) -> (Shown, Vec<u32>) {
     let block = match mode {
-        Mode::Blocks | Mode::Entities | Mode::Sounds => &data.blockstates[index],
+        Mode::Blocks | Mode::Entities | Mode::Sounds | Mode::World => &data.blockstates[index],
         Mode::Items => {
             let item = &data.items[index];
             let shown = Shown {

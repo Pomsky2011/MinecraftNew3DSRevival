@@ -82,6 +82,22 @@ impl Region<std::fs::File> {
     }
 }
 
+impl Region<std::fs::File> {
+    /// Opens `path` if it exists (never making one), with `.mcc` files in its folder.
+    pub fn open_existing(path: &Path) -> Result<Option<Self>, Error> {
+        let file = match std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+        {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        Self::open(file, path.parent().map(Path::to_path_buf)).map(Some)
+    }
+}
+
 impl<F: Read + Write + Seek> Region<F> {
     pub fn open(mut file: F, directory: Option<PathBuf>) -> Result<Self, Error> {
         let length = file.seek(SeekFrom::End(0))? as usize;

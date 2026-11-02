@@ -1035,6 +1035,7 @@ dependencies = [
  "lewton",
  "n3dsr-assets",
  "n3dsr-core",
+ "n3dsr-mesh",
  "n3dsr-pose",
  "n3dsr-protocol",
  "n3dsr-server",

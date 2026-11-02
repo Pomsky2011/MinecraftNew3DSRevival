@@ -1,0 +1,258 @@
+//! The world mode (DESIGN.md §14 step 3): chunks of a world on the SD card read, lit and meshed,
+//! and made into the batches the viewer draws. For now the whole thing is built at once on the
+//! main thread, around one chunk; `sdmc:/3ds/n3dsr/saves/test/` holds the world (its `region/`
+//! folder) and `view.txt`, "cx cz radius".
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::Path;
+use std::time::Instant;
+
+use n3dsr_assets::modeldata::{ModelData, SpriteRef};
+use n3dsr_assets::statemodels::StateModels;
+use n3dsr_core::biome::BiomeTable;
+use n3dsr_core::block::{BlockTable, Layer};
+use n3dsr_core::chunk::Chunk;
+use n3dsr_core::light::Light;
+use n3dsr_core::region::Region;
+use n3dsr_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, Quad, mesh_section};
+
+use crate::data::{self, Atlas};
+use crate::viewer::{Batch, Sheet, Vertex};
+
+/// The most vertex data to put on the GPU side, in bytes.
+const BUDGET: usize = 16_000_000;
+
+pub const WORLD: &str = "sdmc:/3ds/n3dsr/saves/test/";
+
+/// What meshing reads, beside the models and the blocks atlas.
+pub struct Assets {
+    blocks: BlockTable,
+    states: StateModels,
+    biomes: BiomeTable,
+    colormaps: Colormaps,
+}
+
+pub fn load_assets() -> Result<Assets, String> {
+    let read = |name: &str| {
+        let path = format!("{}{name}", data::root());
+        fs::read(&path).map_err(|e| format!("{path}: {e}"))
+    };
+    Ok(Assets {
+        blocks: BlockTable::from_bytes(&read("blocks.bin")?)
+            .map_err(|e| format!("blocks.bin: {e}"))?,
+        states: StateModels::from_bytes(&read("state_models.bin")?)
+            .map_err(|e| format!("state_models.bin: {e}"))?,
+        biomes: BiomeTable::from_bytes(&read("biomes.bin")?)
+            .map_err(|e| format!("biomes.bin: {e}"))?,
+        colormaps: Colormaps::from_bytes(&read("colormaps.bin")?)
+            .map_err(|e| format!("colormaps.bin: {e}"))?,
+    })
+}
+
+pub struct Built {
+    /// Quads drawn in this order: solid, cutout, tripwire, translucent, each by page.
+    pub batches: Vec<Batch>,
+    pub quads: usize,
+    /// Where to start, in blocks from the middle chunk's corner.
+    pub start: [f32; 3],
+    pub summary: String,
+}
+
+/// Brightness of a face from its light, as a gentle curve (daylight is fixed for now).
+fn brightness(sky: u8, block: u8) -> f32 {
+    let level = f32::from(sky.max(block)) / 15.0;
+    0.04 + 0.96 * level * level.sqrt()
+}
+
+pub fn build(
+    models: &ModelData,
+    assets: &Assets,
+    atlas: &Atlas,
+    progress: &mut dyn FnMut(&str),
+) -> Result<Built, String> {
+    let started = Instant::now();
+    let view = fs::read_to_string(format!("{WORLD}view.txt"))
+        .map_err(|e| format!("{WORLD}view.txt: {e} (write \"cx cz radius\")"))?;
+    let numbers: Vec<i32> = view
+        .split_whitespace()
+        .map(|w| {
+            w.parse()
+                .map_err(|_| format!("view.txt: {w:?} isn't a number"))
+        })
+        .collect::<Result<_, _>>()?;
+    let [cx, cz, radius] = numbers[..] else {
+        return Err("view.txt: expected \"cx cz radius\"".into());
+    };
+    let radius = radius.clamp(0, 4);
+
+    // The chunks to mesh, and a ring more for what lies beside them.
+    progress("Reading chunks…");
+    let mut chunks: HashMap<(i32, i32), Chunk> = HashMap::new();
+    let mut regions: HashMap<(i32, i32), Option<Region<fs::File>>> = HashMap::new();
+    for z in cz - radius - 1..=cz + radius + 1 {
+        for x in cx - radius - 1..=cx + radius + 1 {
+            let region = regions.entry((x >> 5, z >> 5)).or_insert_with(|| {
+                let path = format!("{WORLD}region/r.{}.{}.mca", x >> 5, z >> 5);
+                Region::open_existing(Path::new(&path)).ok().flatten()
+            });
+            let Some(region) = region else { continue };
+            let Some(root) = region
+                .read_nbt(x, z)
+                .map_err(|e| format!("chunk {x},{z}: {e}"))?
+            else {
+                continue;
+            };
+            let chunk =
+                Chunk::from_nbt(root, &assets.blocks).map_err(|e| format!("chunk {x},{z}: {e}"))?;
+            chunks.insert((x, z), chunk);
+        }
+    }
+    if !chunks.contains_key(&(cx, cz)) {
+        return Err(format!("no chunk {cx},{cz} in {WORLD}region/"));
+    }
+    progress(&format!(
+        "{} chunks read, {:.1} s",
+        chunks.len(),
+        started.elapsed().as_secs_f32()
+    ));
+
+    // The light only needs the layers there are blocks in, and a section of sky above.
+    let (low, high) = chunks
+        .values()
+        .flat_map(|c| c.sections.iter().filter(|s| s.has_blocks))
+        .fold((i32::MAX, i32::MIN), |(lo, hi), s| {
+            (lo.min(i32::from(s.y)), hi.max(i32::from(s.y)))
+        });
+    let (min_y, height) = (low * 16, ((high - low + 2) * 16) as usize);
+    let size = (2 * radius + 3) as usize;
+    progress("Lighting…");
+    let light = Light::compute(
+        &assets.blocks,
+        |x, z| chunks.get(&(x, z)),
+        cx - radius - 1,
+        cz - radius - 1,
+        size,
+        size,
+        min_y,
+        height,
+    );
+    progress(&format!("lit, {:.1} s", started.elapsed().as_secs_f32()));
+
+    let window = ChunkWindow::new(&assets.blocks, &assets.biomes, &chunks, &light)
+        .map_err(|e| format!("biomes: {e}"))?;
+    let mesh_assets = MeshAssets {
+        blocks: &assets.blocks,
+        models,
+        states: &assets.states,
+        biomes: &assets.biomes,
+        colormaps: &assets.colormaps,
+        blend_radius: 1,
+    };
+
+    // Vertices by layer and page, in the order they're drawn.
+    let order = |layer: Layer| match layer {
+        Layer::Solid => 0,
+        Layer::Cutout => 1,
+        Layer::Tripwire => 2,
+        Layer::Translucent => 3,
+    };
+    let mut by_page: BTreeMap<(u8, usize), Vec<Vertex>> = BTreeMap::new();
+    let (mut quads, mut top) = (0usize, f32::MIN);
+    for z in cz - radius..=cz + radius {
+        for x in cx - radius..=cx + radius {
+            let Some(chunk) = chunks.get(&(x, z)) else {
+                continue;
+            };
+            for section in chunk.sections.iter().filter(|s| s.has_blocks) {
+                let mesh = mesh_section(&window, &mesh_assets, x, i32::from(section.y), z);
+                let origin = [
+                    ((x - cx) * 16) as f32,
+                    f32::from(section.y) * 16.0,
+                    ((z - cz) * 16) as f32,
+                ];
+                for layer in [
+                    Layer::Solid,
+                    Layer::Cutout,
+                    Layer::Tripwire,
+                    Layer::Translucent,
+                ] {
+                    for quad in mesh.layer(layer) {
+                        // Enclosed faces (no light at all) can't be seen lit; leave them out.
+                        if quad.sky == 0 && quad.block == 0 {
+                            continue;
+                        }
+                        let Some((page, vertices)) = vertices(quad, origin, atlas) else {
+                            continue;
+                        };
+                        top = top.max(quad.positions[0][1] + origin[1]);
+                        by_page
+                            .entry((order(layer), page))
+                            .or_default()
+                            .extend(vertices);
+                        quads += 1;
+                    }
+                }
+            }
+        }
+        progress(&format!(
+            "meshed to z {z}, {:.1} s",
+            started.elapsed().as_secs_f32()
+        ));
+    }
+    // The GPU buffers come out of linear memory, which is small: stop here rather than run it out.
+    let bytes = quads * 6 * std::mem::size_of::<Vertex>();
+    if bytes > BUDGET {
+        return Err(format!(
+            "{quads} quads is {:.0} MB of vertices (over {} MB): use a smaller radius in view.txt",
+            bytes as f64 / 1e6,
+            BUDGET / 1_000_000
+        ));
+    }
+    let batches = by_page
+        .into_iter()
+        .map(|((_, page), vertices)| Batch {
+            sheet: Sheet::Blocks,
+            page,
+            vertices,
+        })
+        .collect();
+    Ok(Built {
+        batches,
+        quads,
+        start: [8.0, top + 6.0, 8.0],
+        summary: format!(
+            "chunk {cx},{cz} radius {radius}: {quads} quads, {:.1} MB, {:.1} s",
+            (quads * 6 * std::mem::size_of::<Vertex>()) as f64 / 1e6,
+            started.elapsed().as_secs_f32()
+        ),
+    })
+}
+
+/// A quad's six vertices (two triangles) on its atlas page, and the page.
+fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, [Vertex; 6])> {
+    let sprite = match quad.sprite {
+        SpriteRef::Blocks(i) => i as usize,
+        // The missing texture is the atlas's first sprite; items aren't in a block mesh.
+        SpriteRef::Missing => 0,
+        SpriteRef::Items(_) => return None,
+    };
+    let placement = atlas.sprites.get(sprite)?;
+    let (page_w, page_h) = atlas.sizes[placement.page];
+    let [x, y] = placement.frame_at(0);
+    let light = brightness(quad.sky, quad.block);
+    let colour = quad.colour.map(|c| f32::from(c) / 255.0 * light);
+    let corner = |i: usize| {
+        let p = quad.positions[i];
+        let [u, v] = quad.uvs[i].map(|c| f32::from(c) / 4096.0);
+        Vertex {
+            position: [p[0] + origin[0], p[1] + origin[1], p[2] + origin[2]],
+            uv: [
+                (x as f32 + u * placement.width as f32) / page_w as f32,
+                1.0 - (y as f32 + v * placement.height as f32) / page_h as f32,
+            ],
+            colour,
+        }
+    };
+    Some((placement.page, [0, 1, 2, 0, 2, 3].map(corner)))
+}

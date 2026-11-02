@@ -312,11 +312,29 @@ fn a_real_world_is_meshed_and_drawn() {
         }
     }
     let total: usize = meshes.iter().map(|(_, m)| m.len()).sum();
-    eprintln!("chunk {middle:?}: {} sections, {total} quads", meshes.len());
+    let visible: usize = meshes
+        .iter()
+        .map(|(_, m)| {
+            m.solid
+                .iter()
+                .chain(&m.cutout)
+                .chain(&m.translucent)
+                .chain(&m.tripwire)
+                .filter(|q| q.sky > 0 || q.block > 0)
+                .count()
+        })
+        .sum();
+    eprintln!(
+        "chunk {middle:?}: {} sections, {total} quads, {visible} with light ({:.1} MB as 6 x 32-byte vertices)",
+        meshes.len(),
+        (visible * 6 * 32) as f64 / 1e6
+    );
     assert!(total > 0);
 
     if std::env::var_os("N3DSR_VIEW_DEBUG").is_some() {
-        let ids: serde_json::Value = serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap()).unwrap();
+        let ids: serde_json::Value =
+            serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap())
+                .unwrap();
         let mut shown = 0;
         for (offset, m) in &meshes {
             for q in m.cutout.iter().chain(&m.solid).filter(|q| q.sky > 3) {
@@ -324,11 +342,24 @@ fn a_real_world_is_meshed_and_drawn() {
                     let id = ids["sprites"][i as usize]["id"].as_str().unwrap_or("?");
                     if id.contains("leaves") && shown < 8 {
                         shown += 1;
-                        eprintln!("{id}: colour {:?} sky {} block {}", q.colour, q.sky, q.block);
-                        let (ax, ay, az) = ((offset[0] + q.positions[0][0]) as i32, (offset[1] + q.positions[0][1]) as i32, (offset[2] + q.positions[0][2]) as i32);
+                        eprintln!(
+                            "{id}: colour {:?} sky {} block {}",
+                            q.colour, q.sky, q.block
+                        );
+                        let (ax, ay, az) = (
+                            (offset[0] + q.positions[0][0]) as i32,
+                            (offset[1] + q.positions[0][1]) as i32,
+                            (offset[2] + q.positions[0][2]) as i32,
+                        );
                         let st = n3dsr_mesh::World::state(&window, ax, ay, az);
                         let b = n3dsr_mesh::World::biome(&window, ax, ay, az);
-                        eprintln!("   at {ax},{ay},{az}: {} tint {:?}, biome {:?} {:?}", table.name(table.block_of(st)), table.tint(st, 0), b, biomes.get(b));
+                        eprintln!(
+                            "   at {ax},{ay},{az}: {} tint {:?}, biome {:?} {:?}",
+                            table.name(table.block_of(st)),
+                            table.tint(st, 0),
+                            b,
+                            biomes.get(b)
+                        );
                     }
                 }
             }

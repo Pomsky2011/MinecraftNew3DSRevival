@@ -9,6 +9,7 @@ mod net;
 mod probe;
 mod sound;
 mod viewer;
+mod world;
 
 // Not used yet, but already linked so the release feature reaches them (DESIGN.md §5.6).
 use n3dsr_protocol as _;
@@ -177,6 +178,15 @@ fn main() {
     let mut test = SoundTest::default();
     let mut voices = EntityVoices::default();
     let mut shown_sound_ticks = u32::MAX;
+    // The world mode, when its data is there (`world.rs`): built when first entered.
+    let world_assets = match world::load_assets() {
+        Ok(assets) => Some(assets),
+        Err(e) => {
+            println!("No world mode: {e}");
+            None
+        }
+    };
+    let mut world_view: Option<WorldView> = None;
 
     while apt.main_loop() {
         hid.scan_input();
@@ -216,6 +226,90 @@ fn main() {
         let down = hid.keys_down();
         if down.contains(KeyPad::START) {
             break;
+        }
+        if mode == Mode::World {
+            if down.contains(KeyPad::Y) || world_assets.is_none() {
+                mode = Mode::Blocks;
+                world_view = None;
+                index = 0;
+                selection_changed = true;
+                print!("\x1b[2J");
+                continue;
+            }
+            if world_view.is_none() {
+                print!("\x1b[2J");
+                let assets = world_assets.as_ref().unwrap();
+                match world::build(&models, assets, &blocks, &mut |line| println!("{line}")) {
+                    Ok(built) => {
+                        println!("{}", built.summary);
+                        let batches = built
+                            .batches
+                            .into_iter()
+                            .filter(|b| !b.vertices.is_empty())
+                            .map(|b| {
+                                let count = b.vertices.len();
+                                let mut linear = Vec::with_capacity_in(count, LinearAllocator);
+                                linear.extend_from_slice(&b.vertices);
+                                let mut info = buffer::Info::new();
+                                info.add(
+                                    buffer::Buffer::new_in_linear(linear),
+                                    attributes.permutation(),
+                                )
+                                .unwrap();
+                                (b.page, info, count)
+                            })
+                            .collect();
+                        println!(
+                            "\nD-pad move  A/B up/down  R fast\nC-stick look  Y back  START quit"
+                        );
+                        world_view = Some(WorldView {
+                            batches,
+                            pos: built.start,
+                            yaw: 0.0,
+                            pitch: -0.4,
+                        });
+                    }
+                    Err(e) => {
+                        skin_lines.insert(0, format!("World: {e}"));
+                        mode = Mode::Blocks;
+                        index = 0;
+                        selection_changed = true;
+                    }
+                }
+                continue;
+            }
+            let held = hid.keys_held();
+            let view = world_view.as_mut().unwrap();
+            view.fly(held);
+            let mut camera = Matrix4::identity();
+            camera.rotate_x(-view.pitch);
+            camera.rotate_y(-view.yaw);
+            camera.translate(-view.pos[0], -view.pos[1], -view.pos[2]);
+            let (left_eye, right_eye) = eyes();
+            gpu.render_frame_with(|mut frame| {
+                frame.bind_program(&program);
+                frame.set_attr_info(&attributes);
+                frame.set_texenvs(&[textured]);
+                // SAFETY: plain state calls within the frame, as the viewer's.
+                unsafe {
+                    citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
+                    citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
+                };
+                for (target, eye) in [(&mut left, &left_eye), (&mut right, &right_eye)] {
+                    target.clear(ClearFlags::ALL, SKY, 0);
+                    frame.select_render_target(target).unwrap();
+                    frame.bind_vertex_uniform(transform, eye * camera);
+                    frame.set_cull_face(CullMode::BackCounterClockwise);
+                    for (page, info, _) in &view.batches {
+                        frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
+                        frame
+                            .draw_arrays(buffer::Primitive::Triangles, info, None)
+                            .unwrap();
+                    }
+                }
+                frame
+            });
+            continue;
         }
         let total = match (&entities, mode) {
             _ if mode == Mode::Sounds => {
@@ -327,6 +421,9 @@ fn main() {
                 Mode::Blocks => Mode::Items,
                 Mode::Items if entities.is_some() => Mode::Entities,
                 Mode::Items | Mode::Entities if sound.is_some() => Mode::Sounds,
+                Mode::Items | Mode::Entities | Mode::Sounds if world_assets.is_some() => {
+                    Mode::World
+                }
                 _ => Mode::Blocks,
             };
             if mode != Mode::Sounds
@@ -340,6 +437,11 @@ fn main() {
                 ..Pick::default()
             };
             selection_changed = true;
+            if mode == Mode::World {
+                // The world is built next frame, by the branch above the viewer's.
+                selection_changed = false;
+                continue;
+            }
         }
         if down.contains(KeyPad::X) && mode != Mode::Sounds {
             page_view = match page_view {
@@ -477,6 +579,7 @@ fn main() {
                     Mode::Items => "Item",
                     Mode::Entities => "Entity state",
                     Mode::Sounds => "Sound event",
+                    Mode::World => "World",
                 };
                 print!("\x1b[2J");
                 println!("{kind} {}/{}", index + 1, total);
@@ -682,6 +785,58 @@ impl EntityVoices {
 }
 
 /// Each eye's projection, the eyes spread by the 3D slider (zero when it's down).
+/// A built world and the camera flying through it.
+struct WorldView {
+    batches: Vec<(usize, buffer::Info, usize)>,
+    pos: [f32; 3],
+    yaw: f32,
+    pitch: f32,
+}
+
+impl WorldView {
+    /// D-pad moves on the level (the circle pad is left out: the user's D-pad drives it too), A and
+    /// B up and down, R quickens, the C-stick looks.
+    fn fly(&mut self, held: KeyPad) {
+        let speed = if held.contains(KeyPad::R) { 0.8 } else { 0.2 };
+        let forward = [-self.yaw.sin(), -self.yaw.cos()];
+        let right = [self.yaw.cos(), -self.yaw.sin()];
+        let mut by = |along: [f32; 2], sign: f32| {
+            self.pos[0] += along[0] * speed * sign;
+            self.pos[2] += along[1] * speed * sign;
+        };
+        if held.contains(KeyPad::DPAD_UP) {
+            by(forward, 1.0);
+        }
+        if held.contains(KeyPad::DPAD_DOWN) {
+            by(forward, -1.0);
+        }
+        if held.contains(KeyPad::DPAD_RIGHT) {
+            by(right, 1.0);
+        }
+        if held.contains(KeyPad::DPAD_LEFT) {
+            by(right, -1.0);
+        }
+        if held.contains(KeyPad::A) {
+            self.pos[1] += speed;
+        }
+        if held.contains(KeyPad::B) {
+            self.pos[1] -= speed;
+        }
+        if held.contains(KeyPad::CSTICK_RIGHT) {
+            self.yaw -= 0.04;
+        }
+        if held.contains(KeyPad::CSTICK_LEFT) {
+            self.yaw += 0.04;
+        }
+        if held.contains(KeyPad::CSTICK_UP) {
+            self.pitch = (self.pitch + 0.03).min(1.5);
+        }
+        if held.contains(KeyPad::CSTICK_DOWN) {
+            self.pitch = (self.pitch - 0.03).max(-1.5);
+        }
+    }
+}
+
 fn eyes() -> (Matrix4, Matrix4) {
     let spread = ctru::os::current_3d_slider_state() / 2.0;
     let (left, right) = StereoDisplacement::new(spread, 2.0);
