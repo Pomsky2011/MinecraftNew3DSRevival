@@ -1,0 +1,191 @@
+//! Chunk sections turned into quads (DESIGN.md §7): each block's models picked as the game picks
+//! them, their faces culled against what's beside them, coloured by the biome, and lit by the
+//! light in front of them. No drawing: the client uploads what comes out.
+//!
+//! Fluids (water, lava) have no model quads, since the game draws them from their heights, and
+//! aren't meshed yet.
+
+mod colour;
+
+use n3dsr_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
+use n3dsr_assets::statemodels::StateModels;
+use n3dsr_core::biome::{BiomeId, BiomeTable};
+use n3dsr_core::block::{BlockTable, Face, Layer, StateId, flags};
+use n3dsr_core::random::{JavaRandom, position_seed};
+
+pub use colour::Colormaps;
+
+/// What the mesher asks of the world around a section, in absolute block coordinates. Anything
+/// outside what's loaded answers as open air, fully lit by the sky.
+pub trait World {
+    fn state(&self, x: i32, y: i32, z: i32) -> StateId;
+    /// Sky and block light, 0..=15 each.
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8);
+    fn biome(&self, x: i32, y: i32, z: i32) -> BiomeId;
+}
+
+/// Everything built from the game's data that meshing reads.
+pub struct Assets<'a> {
+    pub blocks: &'a BlockTable,
+    pub models: &'a ModelData,
+    pub states: &'a StateModels,
+    pub biomes: &'a BiomeTable,
+    pub colormaps: &'a Colormaps,
+    /// Biome colours are averaged over (2r+1)^2 columns; the game's default is 2.
+    pub blend_radius: i32,
+}
+
+/// One quad, with positions in blocks from the section's corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Quad {
+    pub positions: [[f32; 3]; 4],
+    /// Within the sprite, in 1/4096 of it.
+    pub uvs: [[i16; 2]; 4],
+    pub sprite: SpriteRef,
+    /// Tint times the direction's shading, 0..=255.
+    pub colour: [u8; 3],
+    /// The light in front of the face.
+    pub sky: u8,
+    pub block: u8,
+}
+
+/// The quads of one section, by the pass that draws them.
+#[derive(Default, Debug)]
+pub struct SectionMesh {
+    pub solid: Vec<Quad>,
+    pub cutout: Vec<Quad>,
+    pub translucent: Vec<Quad>,
+    pub tripwire: Vec<Quad>,
+}
+
+impl SectionMesh {
+    pub fn layer(&self, layer: Layer) -> &[Quad] {
+        match layer {
+            Layer::Solid => &self.solid,
+            Layer::Cutout => &self.cutout,
+            Layer::Translucent => &self.translucent,
+            Layer::Tripwire => &self.tripwire,
+        }
+    }
+
+    fn layer_mut(&mut self, layer: Layer) -> &mut Vec<Quad> {
+        match layer {
+            Layer::Solid => &mut self.solid,
+            Layer::Cutout => &mut self.cutout,
+            Layer::Translucent => &mut self.translucent,
+            Layer::Tripwire => &mut self.tripwire,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.solid.len() + self.cutout.len() + self.translucent.len() + self.tripwire.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+/// How bright a face is for its direction when the model asks for shading: the game's own.
+fn direction_shade(face: Face) -> f32 {
+    match face {
+        Face::Down => 0.5,
+        Face::Up => 1.0,
+        Face::North | Face::South => 0.8,
+        Face::West | Face::East => 0.6,
+    }
+}
+
+fn face_of(d: n3dsr_assets::model::Direction) -> Face {
+    // Both enumerate down, up, north, south, west, east.
+    Face::ALL[d as usize]
+}
+
+/// Whether the face of the block `state`, looking `face` at `neighbour`, is hidden (the game's
+/// `Block.shouldRenderFace`, with the neighbour's covering faces taken from the table).
+fn hidden(blocks: &BlockTable, state: StateId, neighbour: StateId, face: Face) -> bool {
+    let same_kind = blocks.block_of(state) == blocks.block_of(neighbour);
+    if same_kind && blocks.skips_same(state, face) {
+        return true;
+    }
+    blocks.has_flag(neighbour, flags::OCCLUDES) && blocks.face_full(neighbour, face.opposite())
+}
+
+/// Meshes the section at section height `sy` of the chunk at (`cx`, `cz`).
+pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i32) -> SectionMesh {
+    let mut mesh = SectionMesh::default();
+    let blocks = assets.blocks;
+    let (ox, oy, oz) = (cx * 16, sy * 16, cz * 16);
+    for y in 0..16 {
+        for z in 0..16 {
+            for x in 0..16 {
+                let (ax, ay, az) = (ox + x, oy + y, oz + z);
+                let state = world.state(ax, ay, az);
+                if blocks.has_flag(state, flags::AIR) {
+                    continue;
+                }
+                let mut random = JavaRandom::new(position_seed(ax, ay, az));
+                let picked = assets.states.models(state, &mut random);
+                if picked.is_empty() {
+                    continue;
+                }
+                let layer = blocks.layer(state);
+                let mut tints: [Option<[u8; 3]>; 4] = [None; 4];
+                for model in picked {
+                    for quad in &assets.models.models[model as usize].quads {
+                        let cull = quad.cull().map(face_of);
+                        if let Some(face) = cull {
+                            let (dx, dy, dz) = face.offset();
+                            let neighbour = world.state(ax + dx, ay + dy, az + dz);
+                            if hidden(blocks, state, neighbour, face) {
+                                continue;
+                            }
+                        }
+                        let facing = face_of(quad.facing());
+                        let (dx, dy, dz) = facing.offset();
+                        // Lit by the block in front, unless that is solid: then by this one.
+                        let front = world.state(ax + dx, ay + dy, az + dz);
+                        let at = if blocks.face_full(front, facing.opposite())
+                            && blocks.has_flag(front, flags::OCCLUDES)
+                        {
+                            (ax, ay, az)
+                        } else {
+                            (ax + dx, ay + dy, az + dz)
+                        };
+                        let (sky, block) = world.light(at.0, at.1, at.2);
+                        let mut rgb = [255.0f32; 3];
+                        if quad.tint >= 0 {
+                            let slot = quad.tint as usize & 3;
+                            let tint = *tints[slot].get_or_insert_with(|| {
+                                colour::tint(world, assets, state, quad.tint as u8, ax, ay, az)
+                                    .unwrap_or([255; 3])
+                            });
+                            rgb = tint.map(f32::from);
+                        }
+                        if quad.shade() {
+                            let shade = direction_shade(facing);
+                            rgb = rgb.map(|c| c * shade);
+                        }
+                        let origin = [x as f32, y as f32, z as f32];
+                        let positions = quad.positions.map(|p| {
+                            [
+                                origin[0] + f32::from(p[0]) / FIXED_ONE,
+                                origin[1] + f32::from(p[1]) / FIXED_ONE,
+                                origin[2] + f32::from(p[2]) / FIXED_ONE,
+                            ]
+                        });
+                        mesh.layer_mut(layer).push(Quad {
+                            positions,
+                            uvs: quad.uvs,
+                            sprite: quad.sprite,
+                            colour: rgb.map(|c| c.round().clamp(0.0, 255.0) as u8),
+                            sky,
+                            block: block.max(quad.light_emission()),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    mesh
+}

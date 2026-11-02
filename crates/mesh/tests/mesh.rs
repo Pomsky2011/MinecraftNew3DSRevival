@@ -1,0 +1,240 @@
+use std::collections::HashMap;
+
+use n3dsr_assets::model::Direction;
+use n3dsr_assets::modeldata::{BakedModel, Choice, ModelData, PackedQuad, SpriteRef};
+use n3dsr_assets::statemodels::{FORMAT, Shape, StateModels};
+use n3dsr_core::biome::{
+    BiomeData, BiomeId, BiomeTable, GrassModifier, TableData as BiomeTableData,
+};
+use n3dsr_core::block::*;
+use n3dsr_mesh::{Assets, Colormaps, World, mesh_section};
+
+const AIR: StateId = StateId(0);
+const STONE: StateId = StateId(1);
+const GLASS: StateId = StateId(2);
+const GRASS: StateId = StateId(3);
+
+fn blocks() -> BlockTable {
+    let attrs = [
+        // flags, face_full, skips_same, layer
+        (flags::AIR, 0, 0, Layer::Solid),
+        (flags::OCCLUDES, 63, 0, Layer::Solid),
+        (0, 0, 63, Layer::Translucent),
+        (flags::OCCLUDES, 63, 0, Layer::Cutout),
+    ];
+    BlockTable::new(TableData {
+        blocks: ["air", "stone", "glass", "grass"]
+            .map(|n| BlockData {
+                name: format!("minecraft:{n}"),
+                properties: vec![],
+                default: 0,
+            })
+            .to_vec(),
+        states: attrs
+            .iter()
+            .enumerate()
+            .map(|(i, &(flags, face_full, skips_same, layer))| StateData {
+                java_id: i as u32,
+                light: 0,
+                light_block: 0,
+                flags,
+                face_full,
+                skips_same,
+                layer,
+            })
+            .collect(),
+        tints: vec![TintData {
+            state: 3,
+            mask: 1,
+            tint: Tint::Grass,
+        }],
+    })
+    .unwrap()
+}
+
+/// One model: a full cube of six quads, each culled by its own side, shaded, the top tinted.
+fn cube_models() -> ModelData {
+    let one = 4096i16;
+    let quads = Direction::ALL
+        .iter()
+        .map(|&d| {
+            // The corners don't matter to these tests except that they sit in the block.
+            PackedQuad {
+                positions: [[0, 0, 0], [one, 0, 0], [one, one, 0], [0, one, 0]],
+                uvs: [[0, 0], [one, 0], [one, one], [0, one]],
+                sprite: SpriteRef::Blocks(d as u16),
+                tint: if d == Direction::Up { 0 } else { -1 },
+                flags: d as u16 | (d as u16) << 3 | 1 << 6,
+            }
+        })
+        .collect();
+    ModelData {
+        format: 1,
+        models: vec![BakedModel {
+            ambient_occlusion: true,
+            quads,
+        }],
+        ..Default::default()
+    }
+}
+
+fn states() -> StateModels {
+    let cube = Shape {
+        multipart: false,
+        parts: vec![vec![Choice {
+            model: 0,
+            weight: 1,
+        }]],
+    };
+    StateModels {
+        format: FORMAT,
+        states: vec![0, 1, 1, 1],
+        shapes: vec![Shape::default(), cube],
+    }
+}
+
+fn biomes() -> BiomeTable {
+    BiomeTable::new(BiomeTableData {
+        biomes: vec![BiomeData {
+            name: "minecraft:plains".into(),
+            temperature: 0.8,
+            downfall: 0.4,
+            frozen: false,
+            grass_modifier: GrassModifier::None,
+            water_color: 0x3f76e4,
+            grass_color: Some(0x40_80_20),
+            foliage_color: None,
+            dry_foliage_color: None,
+        }],
+    })
+    .unwrap()
+}
+
+struct Grid {
+    blocks: HashMap<(i32, i32, i32), StateId>,
+    lights: HashMap<(i32, i32, i32), (u8, u8)>,
+}
+
+impl Grid {
+    fn new(placed: &[((i32, i32, i32), StateId)]) -> Self {
+        Self {
+            blocks: placed.iter().copied().collect(),
+            lights: HashMap::new(),
+        }
+    }
+}
+
+impl World for Grid {
+    fn state(&self, x: i32, y: i32, z: i32) -> StateId {
+        self.blocks.get(&(x, y, z)).copied().unwrap_or(AIR)
+    }
+    fn light(&self, x: i32, y: i32, z: i32) -> (u8, u8) {
+        self.lights.get(&(x, y, z)).copied().unwrap_or((15, 0))
+    }
+    fn biome(&self, _: i32, _: i32, _: i32) -> BiomeId {
+        BiomeId(0)
+    }
+}
+
+fn mesh(world: &Grid) -> n3dsr_mesh::SectionMesh {
+    let (blocks, models, states, biomes) = (blocks(), cube_models(), states(), biomes());
+    let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
+    let assets = Assets {
+        blocks: &blocks,
+        models: &models,
+        states: &states,
+        biomes: &biomes,
+        colormaps: &maps,
+        blend_radius: 1,
+    };
+    mesh_section(world, &assets, 0, 0, 0)
+}
+
+#[test]
+fn a_lone_block_has_six_faces_and_air_none() {
+    let m = mesh(&Grid::new(&[((3, 3, 3), STONE)]));
+    assert_eq!(m.solid.len(), 6);
+    assert!(m.cutout.is_empty() && m.translucent.is_empty());
+    assert!(mesh(&Grid::new(&[])).is_empty());
+}
+
+#[test]
+fn touching_blocks_hide_the_faces_between() {
+    let m = mesh(&Grid::new(&[((3, 3, 3), STONE), ((4, 3, 3), STONE)]));
+    assert_eq!(m.solid.len(), 10);
+    // Along a full row of four: 4 x 4 sides + 2 ends = 18.
+    let row: Vec<_> = (0..4).map(|i| ((i, 5, 5), STONE)).collect();
+    assert_eq!(mesh(&Grid::new(&row)).solid.len(), 18);
+}
+
+#[test]
+fn glass_neither_hides_stone_nor_itself_but_stone_hides_glass() {
+    // Stone beside glass: stone keeps its face (glass doesn't occlude); glass loses its (stone does).
+    let m = mesh(&Grid::new(&[((3, 3, 3), STONE), ((4, 3, 3), GLASS)]));
+    assert_eq!((m.solid.len(), m.translucent.len()), (6, 5));
+    // Glass against glass: both lose the shared face.
+    let m = mesh(&Grid::new(&[((3, 3, 3), GLASS), ((4, 3, 3), GLASS)]));
+    assert_eq!(m.translucent.len(), 10);
+}
+
+#[test]
+fn shading_follows_the_direction_and_the_top_takes_the_biome_tint() {
+    let m = mesh(&Grid::new(&[((3, 3, 3), GRASS)]));
+    assert_eq!(m.cutout.len(), 6);
+    let by_sprite = |s: u16| {
+        m.cutout
+            .iter()
+            .find(|q| q.sprite == SpriteRef::Blocks(s))
+            .unwrap()
+    };
+    // Up: tinted 0x408020, shade 1.0. Down: untinted white at 0.5. North: 0.8. East: 0.6.
+    assert_eq!(by_sprite(Direction::Up as u16).colour, [0x40, 0x80, 0x20]);
+    assert_eq!(by_sprite(Direction::Down as u16).colour, [128, 128, 128]);
+    assert_eq!(by_sprite(Direction::North as u16).colour, [204, 204, 204]);
+    assert_eq!(by_sprite(Direction::East as u16).colour, [153, 153, 153]);
+}
+
+#[test]
+fn a_face_is_lit_by_the_block_in_front_of_it() {
+    let mut world = Grid::new(&[((3, 3, 3), STONE)]);
+    world.lights.insert((3, 4, 3), (9, 4));
+    world.lights.insert((3, 2, 3), (2, 11));
+    let m = mesh(&world);
+    let by_sprite = |s: u16| {
+        m.solid
+            .iter()
+            .find(|q| q.sprite == SpriteRef::Blocks(s))
+            .unwrap()
+    };
+    assert_eq!(
+        (
+            by_sprite(Direction::Up as u16).sky,
+            by_sprite(Direction::Up as u16).block
+        ),
+        (9, 4)
+    );
+    assert_eq!(
+        (
+            by_sprite(Direction::Down as u16).sky,
+            by_sprite(Direction::Down as u16).block
+        ),
+        (2, 11)
+    );
+}
+
+#[test]
+fn positions_are_in_blocks_from_the_sections_corner() {
+    let m = mesh(&Grid::new(&[((5, 6, 7), STONE)]));
+    let xs: Vec<f32> = m
+        .solid
+        .iter()
+        .flat_map(|q| q.positions.iter().map(|p| p[0]))
+        .collect();
+    assert!(xs.iter().all(|&x| (5.0..=6.0).contains(&x)));
+    assert!(
+        m.solid
+            .iter()
+            .flat_map(|q| q.positions)
+            .all(|p| (7.0..=8.0).contains(&p[2]))
+    );
+}
