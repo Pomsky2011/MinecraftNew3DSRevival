@@ -219,23 +219,32 @@ pub fn build(
             budget as f64 / 1e6
         ));
     }
-    let kinds = by_page.keys().map(|&(kind, _)| kind).collect();
-    let batches = by_page
-        .into_iter()
-        .map(|((_, page), vertices)| Batch {
-            sheet: Sheet::Blocks,
-            page,
-            vertices,
-        })
-        .collect();
+    // One draw call takes at most this many vertices: the first radius-1 test lost whole trees from
+    // the tail of its biggest batch (dark oak's leaves), which fits a count limit in a draw. A
+    // multiple of 6, so no quad is split.
+    const PER_DRAW: usize = 30_000;
+    let mut batches = Vec::new();
+    let mut kinds = Vec::new();
+    for ((kind, page), vertices) in by_page {
+        for part in vertices.chunks(PER_DRAW) {
+            kinds.push(kind);
+            batches.push(Batch {
+                sheet: Sheet::Blocks,
+                page,
+                vertices: part.to_vec(),
+            });
+        }
+    }
+    let draws = batches.len();
     Ok(Built {
         batches,
         kinds,
         quads,
         start: [8.0, top + 6.0, 8.0],
         summary: format!(
-            "chunk {cx},{cz} radius {radius}: {quads} quads, {:.1} MB, {:.1} s",
+            "chunk {cx},{cz} radius {radius}: {quads} quads, {:.1} MB, {} draws, {:.1} s",
             (quads * 6 * std::mem::size_of::<Vertex>()) as f64 / 1e6,
+            draws,
             started.elapsed().as_secs_f32()
         ),
     })
