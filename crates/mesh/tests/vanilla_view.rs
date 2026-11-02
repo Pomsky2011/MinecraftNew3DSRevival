@@ -20,6 +20,7 @@ use n3dsr_mesh::{Assets, ChunkWindow, Colormaps, Quad, SectionMesh, mesh_section
 
 /// How far inside the block the leaf trick puts its second layer.
 const LEAF_DEPTH: f32 = 0.35;
+const OVERLAY_LIFT: f32 = 0.004;
 
 const ROMFS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11/romfs");
 const PREVIEW: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11/preview");
@@ -289,6 +290,7 @@ fn a_real_world_is_meshed_and_drawn() {
         colormaps: &colormaps,
         blend_radius: 2,
         leaf_depth: LEAF_DEPTH,
+        overlay_lift: OVERLAY_LIFT,
     };
 
     let mut meshes: Vec<([f32; 3], SectionMesh)> = Vec::new();
@@ -336,6 +338,36 @@ fn a_real_world_is_meshed_and_drawn() {
     );
     assert!(total > 0);
 
+    if std::env::var_os("N3DSR_VIEW_DEBUG").is_some() {
+        let index: serde_json::Value =
+            serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap())
+                .unwrap();
+        let mut by_sprite: std::collections::BTreeMap<String, (usize, usize)> = Default::default();
+        for (_, m) in &meshes {
+            for q in m
+                .solid
+                .iter()
+                .chain(&m.cutout)
+                .chain(&m.translucent)
+                .chain(&m.tripwire)
+            {
+                if let SpriteRef::Blocks(i) = q.sprite {
+                    let id = index["sprites"][i as usize]["id"]
+                        .as_str()
+                        .unwrap()
+                        .to_string();
+                    if id.contains("grass_block") {
+                        let e = by_sprite.entry(id).or_default();
+                        e.0 += 1;
+                        e.1 += usize::from(q.overlay);
+                    }
+                }
+            }
+        }
+        for (id, (n, overlay)) in &by_sprite {
+            eprintln!("grass: {id}: {n} quads, {overlay} flagged overlay");
+        }
+    }
     if std::env::var_os("N3DSR_VIEW_DEBUG").is_some() {
         let ids: serde_json::Value =
             serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap())

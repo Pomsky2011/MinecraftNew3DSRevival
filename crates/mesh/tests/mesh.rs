@@ -10,6 +10,7 @@ use n3dsr_core::block::*;
 use n3dsr_mesh::{Assets, Colormaps, World, mesh_section};
 
 const LEAF_DEPTH: f32 = 0.0;
+const OVERLAY_LIFT: f32 = 0.0;
 const AIR: StateId = StateId(0);
 const STONE: StateId = StateId(1);
 const GLASS: StateId = StateId(2);
@@ -151,6 +152,7 @@ fn mesh(world: &Grid) -> n3dsr_mesh::SectionMesh {
         colormaps: &maps,
         blend_radius: 1,
         leaf_depth: LEAF_DEPTH,
+        overlay_lift: OVERLAY_LIFT,
     };
     mesh_section(world, &assets, 0, 0, 0)
 }
@@ -265,6 +267,7 @@ fn the_leaf_depth_trick_adds_a_darker_copy_inside_each_exposed_face_but_the_bott
         colormaps: &maps,
         blend_radius: 1,
         leaf_depth: 0.4,
+        overlay_lift: OVERLAY_LIFT,
     };
     let world = Grid::new(&[((3, 3, 3), LEAVES)]);
     let m = mesh_section(&world, &assets, 0, 0, 0);
@@ -329,6 +332,7 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
         colormaps: &maps,
         blend_radius: 1,
         leaf_depth: 0.0,
+        overlay_lift: 0.01,
     };
     let m = mesh_section(&Grid::new(&[((3, 3, 3), STONE)]), &assets, 0, 0, 0);
     assert_eq!(m.solid.len(), 2);
@@ -341,4 +345,14 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
     };
     assert!(!overlay(1));
     assert!(overlay(2));
+    // The overlay is lifted off the base's plane along the face's normal (north is -z).
+    let z = |sprite: u16| {
+        m.solid
+            .iter()
+            .find(|q| q.sprite == SpriteRef::Blocks(sprite))
+            .unwrap()
+            .positions[0][2]
+    };
+    assert!((z(1) - 3.0).abs() < 1e-6);
+    assert!((z(2) - 2.99).abs() < 1e-5);
 }

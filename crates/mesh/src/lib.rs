@@ -38,6 +38,9 @@ pub struct Assets<'a> {
     /// Each exposed leaf face (but a bottom one) gets a darker copy this far inside the block, so
     /// a canopy looks dense through the holes in the leaf texture; 0 for none.
     pub leaf_depth: f32,
+    /// An overlay quad (a grass side's fringe, on its base's plane) is lifted this far off the face,
+    /// so it passes a depth test whatever happens to equal depths; 0 for none.
+    pub overlay_lift: f32,
 }
 
 /// One quad, with positions in blocks from the section's corner.
@@ -183,7 +186,17 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                             let shade = direction_shade(facing);
                             rgb = rgb.map(|c| c * shade);
                         }
-                        let origin = [x as f32, y as f32, z as f32];
+                        let overlay = quads[..index]
+                            .iter()
+                            .any(|under| under.positions == quad.positions);
+                        // An overlay is lifted off its base's plane along the face's normal.
+                        let (nx, ny, nz) = facing.offset();
+                        let lift = if overlay { assets.overlay_lift } else { 0.0 };
+                        let origin = [
+                            x as f32 + nx as f32 * lift,
+                            y as f32 + ny as f32 * lift,
+                            z as f32 + nz as f32 * lift,
+                        ];
                         let positions = quad.positions.map(|p| {
                             [
                                 origin[0] + f32::from(p[0]) / FIXED_ONE,
@@ -199,9 +212,7 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                             sky,
                             block: block.max(quad.light_emission()),
                             leaves: is_leaves,
-                            overlay: quads[..index]
-                                .iter()
-                                .any(|under| under.positions == quad.positions),
+                            overlay,
                         };
                         mesh.layer_mut(layer).push(quad);
                         if is_leaves && assets.leaf_depth > 0.0 && facing != Face::Down {

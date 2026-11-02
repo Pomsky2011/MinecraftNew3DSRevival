@@ -175,6 +175,7 @@ pub fn build(
         colormaps: &assets.colormaps,
         blend_radius: 1,
         leaf_depth: 0.0,
+        overlay_lift: 0.004,
     };
 
     let kind_of = |layer: Layer, leaves: bool, overlay: bool| match (layer, leaves) {
