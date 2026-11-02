@@ -261,14 +261,13 @@ fn main() {
                             })
                             .collect();
                         println!(
-                            "\nD-pad move  A/B up/down  R fast\nC-stick look  ZL/ZR 3D  Y back  START quit"
+                            "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  Y back  START quit"
                         );
                         world_view = Some(WorldView {
                             batches,
                             pos: built.start,
                             yaw: 0.0,
                             pitch: -0.4,
-                            stereo: 0.25,
                         });
                     }
                     Err(e) => {
@@ -293,7 +292,7 @@ fn main() {
             if frame_count % 15 == 0 {
                 let quads: usize = view.batches.iter().map(|b| b.2 / 6).sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {} batches   \n3D {:.3} (ZL/ZR)  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {} batches   \n3D {:.2} (slider)  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -301,10 +300,10 @@ fn main() {
                     view.pitch,
                     quads,
                     view.batches.len(),
-                    view.stereo
+                    world_spread()
                 );
             }
-            let (left_eye, right_eye) = world_eyes(view.stereo);
+            let (left_eye, right_eye) = world_eyes();
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
@@ -837,8 +836,6 @@ struct WorldView {
     pos: [f32; 3],
     yaw: f32,
     pitch: f32,
-    /// How far apart the eyes are at the slider's top, in blocks; ZL/ZR change it.
-    stereo: f32,
 }
 
 impl WorldView {
@@ -870,12 +867,6 @@ impl WorldView {
         if held.contains(KeyPad::B) {
             self.pos[1] -= speed;
         }
-        if held.contains(KeyPad::ZR) {
-            self.stereo = (self.stereo + 0.005).min(1.0);
-        }
-        if held.contains(KeyPad::ZL) {
-            self.stereo = (self.stereo - 0.005).max(0.0);
-        }
         if held.contains(KeyPad::CSTICK_RIGHT) {
             self.yaw -= 0.04;
         }
@@ -894,8 +885,14 @@ impl WorldView {
 /// The eyes for the world, where a block is a metre: the screen plane 8 blocks off and the eyes
 /// close together, so a block at arm's length doesn't split the picture (the viewer's, for a model
 /// 2 units away, does).
-fn world_eyes(strength: f32) -> (Matrix4, Matrix4) {
-    let spread = ctru::os::current_3d_slider_state() * strength;
+/// The eye separation the 3D slider asks for: 0 at the bottom, 0.5 blocks at the top.
+fn world_spread() -> f32 {
+    ctru::os::current_3d_slider_state() * 0.5
+}
+
+fn world_eyes() -> (Matrix4, Matrix4) {
+    // The slider sets how far apart the eyes are, 0 to 0.5 blocks.
+    let spread = world_spread();
     let (left, right) = StereoDisplacement::new(spread, 8.0);
     Projection::perspective(
         70.0_f32.to_radians(),
