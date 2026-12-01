@@ -82,6 +82,8 @@ pub enum Kind {
     /// Leaves: one layer, its holes a dark veil at half opacity (see the client's texenv stages).
     Leaves,
     Translucent,
+    /// Water: translucent, with its own opacity (the client's X changes it).
+    Water,
 }
 
 /// Brightness of a face from its light, as a gentle curve (daylight is fixed for now).
@@ -167,6 +169,7 @@ pub fn build(
 
     let window = ChunkWindow::new(&assets.blocks, &assets.biomes, &chunks, &light)
         .map_err(|e| format!("biomes: {e}"))?;
+    let fluids = fluid_sprites(atlas);
     let mesh_assets = MeshAssets {
         blocks: &assets.blocks,
         models,
@@ -176,7 +179,10 @@ pub fn build(
         blend_radius: 1,
         leaf_depth: 0.0,
         overlay_lift: 0.004,
-        fluid_sprites: fluid_sprites(atlas),
+        fluid_sprites: fluids,
+    };
+    let is_water = |sprite: SpriteRef| {
+        fluids.is_some_and(|f| [f.water_still, f.water_flow, f.water_overlay].contains(&sprite))
     };
 
     let kind_of = |layer: Layer, leaves: bool, overlay: bool| match (layer, leaves) {
@@ -221,10 +227,12 @@ pub fn build(
                             continue;
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
-                        by_page
-                            .entry((kind_of(layer, quad.leaves && !bush, quad.overlay), page))
-                            .or_default()
-                            .extend(vertices);
+                        let kind = if layer == Layer::Translucent && is_water(quad.sprite) {
+                            Kind::Water
+                        } else {
+                            kind_of(layer, quad.leaves && !bush, quad.overlay)
+                        };
+                        by_page.entry((kind, page)).or_default().extend(vertices);
                         quads += 1;
                     }
                 }

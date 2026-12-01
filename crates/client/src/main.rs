@@ -44,6 +44,9 @@ const FRAMES_PER_TICK: u32 = 3;
 const WALK_SPEEDS: [f32; 4] = [0.0, 0.25, 0.5, 1.0];
 /// Degrees the C-stick turns an entity's head each frame, with ZL held.
 const LOOK: f32 = 2.0;
+/// The constant alpha of water's texenv stage, times four the factor its alpha is scaled by:
+/// 1.0 (the game's own), 1.5, 2.0 and 2.5.
+const WATER_OPACITY: [u8; 4] = [0x40, 0x60, 0x80, 0xA0];
 /// The texture the player's states name (the mannequin's default skin), which the fetched skin
 /// stands in for.
 const PLAYER_SKIN: &str = "minecraft:textures/entity/player/slim/alex.png";
@@ -154,6 +157,18 @@ fn main() {
             None,
         )
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
+
+    // Water's alpha, scaled: the texture's own is about a third, and on the 3DS's screen that reads
+    // thin. The constant's alpha times four is the factor; X steps through WATER_OPACITY.
+    let water_alpha = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::BOTH,
+            texenv::Source::Previous,
+            Some(texenv::Source::Constant),
+            None,
+        )
+        .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate)
+        .scale(texenv::Mode::ALPHA, texenv::Scale::X4);
 
     // Debugging the grass sides: SELECT cycles how overlays draw (0 as normal, 1 flat magenta, 2 the
     // whole texture uncut).
@@ -317,7 +332,7 @@ fn main() {
                             })
                             .collect();
                         println!(
-                            "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  Y back  START quit"
+                            "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  X water  Y back  START quit"
                         );
                         world_view = Some(WorldView {
                             sections,
@@ -327,6 +342,7 @@ fn main() {
                             pitch: -0.4,
                             clock: Clock::new(),
                             debug: 0,
+                            water: 1,
                         });
                     }
                     Err(e) => {
@@ -342,6 +358,9 @@ fn main() {
             let view = world_view.as_mut().unwrap();
             if down.contains(KeyPad::SELECT) {
                 view.debug = (view.debug + 1) % 3;
+            }
+            if down.contains(KeyPad::X) {
+                view.water = (view.water + 1) % WATER_OPACITY.len() as u8;
             }
             view.advance(held);
             let eye = view.eye();
@@ -366,7 +385,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -379,7 +398,8 @@ fn main() {
                     view.clock.fps,
                     view.clock.tps,
                     view.clock.worst_ms,
-                    view.debug
+                    view.debug,
+                    f32::from(WATER_OPACITY[view.water as usize]) / 64.0
                 );
             }
             let (left_eye, right_eye) = world_eyes();
@@ -404,12 +424,15 @@ fn main() {
                         world::Kind::Cutout,
                         world::Kind::Leaves,
                         world::Kind::Translucent,
+                        world::Kind::Water,
                     ] {
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             match wanted {
                                 // Blended: translucent by its alpha, the leaves' holes by theirs.
-                                world::Kind::Translucent | world::Kind::Leaves => {
+                                world::Kind::Translucent
+                                | world::Kind::Water
+                                | world::Kind::Leaves => {
                                     citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
                                     citro3d_sys::C3D_AlphaBlend(
                                         ctru_sys::GPU_BLEND_ADD,
@@ -437,6 +460,11 @@ fn main() {
                         }
                         if wanted == world::Kind::Leaves {
                             frame.set_texenvs(&[leaf_fade.clone(), leaf_tint.clone()]);
+                        } else if wanted == world::Kind::Water {
+                            let alpha = water_alpha.clone().color(
+                                u32::from(WATER_OPACITY[view.water as usize]) << 24 | 0xFF_FFFF,
+                            );
+                            frame.set_texenvs(&[textured.clone(), alpha]);
                         } else if wanted == world::Kind::Overlay && view.debug == 1 {
                             frame.set_texenvs(&[overlay_marker.clone()]);
                         } else {
@@ -965,6 +993,8 @@ struct WorldView {
     clock: Clock,
     /// How overlays draw, for debugging (SELECT changes it).
     debug: u8,
+    /// Which of `WATER_OPACITY` water is drawn with (X changes it).
+    water: u8,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
