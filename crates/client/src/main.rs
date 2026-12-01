@@ -332,7 +332,7 @@ fn main() {
                             })
                             .collect();
                         println!(
-                            "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  X water  L depth  Y back  START quit"
+                            "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  X water  Y back  START quit"
                         );
                         world_view = Some(WorldView {
                             sections,
@@ -343,7 +343,6 @@ fn main() {
                             clock: Clock::new(),
                             debug: 0,
                             water: 2,
-                            water_depth: true,
                         });
                     }
                     Err(e) => {
@@ -362,9 +361,6 @@ fn main() {
             }
             if down.contains(KeyPad::X) {
                 view.water = (view.water + 1) % WATER_OPACITY.len() as u8;
-            }
-            if down.contains(KeyPad::L) {
-                view.water_depth = !view.water_depth;
             }
             view.advance(held);
             let eye = view.eye();
@@ -389,7 +385,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X) depth {} (L)  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -403,8 +399,7 @@ fn main() {
                     view.clock.tps,
                     view.clock.worst_ms,
                     view.debug,
-                    f32::from(WATER_OPACITY[view.water as usize]) / 64.0,
-                    if view.water_depth { "on " } else { "off" }
+                    f32::from(WATER_OPACITY[view.water as usize]) / 64.0
                 );
             }
             let (left_eye, right_eye) = world_eyes();
@@ -433,12 +428,6 @@ fn main() {
                     ] {
                         // SAFETY: plain state calls within the frame.
                         unsafe {
-                            let writes = if wanted == world::Kind::Water && !view.water_depth {
-                                ctru_sys::GPU_WRITE_COLOR
-                            } else {
-                                ctru_sys::GPU_WRITE_ALL
-                            };
-                            citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, writes);
                             match wanted {
                                 // Blended: translucent by its alpha, the leaves' holes by theirs.
                                 world::Kind::Translucent
@@ -1006,8 +995,6 @@ struct WorldView {
     debug: u8,
     /// Which of `WATER_OPACITY` water is drawn with (X changes it).
     water: u8,
-    /// Whether water writes depth as it draws (L changes it, to hunt the holes in it).
-    water_depth: bool,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
