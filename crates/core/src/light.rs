@@ -116,7 +116,6 @@ impl Light {
         // Sky light: each column, from the top, with nothing above to dim it.
         let (w, d) = (width * 16, depth * 16);
         light.sky = vec![0; cells];
-        let mut lit = Vec::new();
         for z in 0..d {
             for x in 0..w {
                 let mut level = 15u8;
@@ -132,7 +131,35 @@ impl Light {
                         break;
                     }
                     light.sky[at] = level;
-                    lit.push(at);
+                }
+            }
+        }
+        // Spreading only starts from the cells that could raise a side neighbour: one whose
+        // neighbour is already within a step of it changes nothing, now or later (levels only
+        // rise). Queueing every lit cell took a window's worth of them, tens of MB on the 3DS.
+        let mut lit = Vec::new();
+        for z in 0..d {
+            for x in 0..w {
+                for y in (0..height).rev() {
+                    let at = light.cell(x, y, z);
+                    let level = light.sky[at];
+                    if level == 0 {
+                        break;
+                    }
+                    let sides = [
+                        (x > 0).then(|| at - 1),
+                        (x + 1 < w).then(|| at + 1),
+                        (z > 0).then(|| at - w),
+                        (z + 1 < d).then(|| at + w),
+                    ];
+                    if level > 1
+                        && sides
+                            .into_iter()
+                            .flatten()
+                            .any(|next| light.sky[next] + 1 < level)
+                    {
+                        lit.push(at);
+                    }
                 }
             }
         }
