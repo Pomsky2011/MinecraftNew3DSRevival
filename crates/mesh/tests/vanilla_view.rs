@@ -16,7 +16,7 @@ use n3dsr_core::block::BlockTable;
 use n3dsr_core::chunk::Chunk;
 use n3dsr_core::light::Light;
 use n3dsr_core::region::Region;
-use n3dsr_mesh::{Assets, ChunkWindow, Colormaps, Quad, SectionMesh, mesh_section};
+use n3dsr_mesh::{Assets, ChunkWindow, Colormaps, FluidSprites, Quad, SectionMesh, mesh_section};
 
 /// How far inside the block the leaf trick puts its second layer.
 const LEAF_DEPTH: f32 = 0.35;
@@ -238,6 +238,25 @@ fn draw_quad(
     }
 }
 
+/// The blocks atlas's water and lava sprites, by id.
+fn fluid_sprites() -> Option<FluidSprites> {
+    let index: serde_json::Value =
+        serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap()).unwrap();
+    let sprites = index["sprites"].as_array().unwrap();
+    let find = |name: &str| {
+        let id = format!("minecraft:block/{name}");
+        let at = sprites.iter().position(|s| s["id"] == id.as_str())?;
+        Some(SpriteRef::Blocks(at as u16))
+    };
+    Some(FluidSprites {
+        water_still: find("water_still")?,
+        water_flow: find("water_flow")?,
+        water_overlay: find("water_overlay")?,
+        lava_still: find("lava_still")?,
+        lava_flow: find("lava_flow")?,
+    })
+}
+
 #[test]
 fn a_real_world_is_meshed_and_drawn() {
     let read = |name: &str| fs::read(format!("{ROMFS}/{name}"));
@@ -291,7 +310,7 @@ fn a_real_world_is_meshed_and_drawn() {
         blend_radius: 2,
         leaf_depth: LEAF_DEPTH,
         overlay_lift: OVERLAY_LIFT,
-        fluid_sprites: None,
+        fluid_sprites: fluid_sprites(),
     };
 
     let mut meshes: Vec<([f32; 3], SectionMesh)> = Vec::new();
