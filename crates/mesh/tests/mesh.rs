@@ -153,6 +153,7 @@ fn mesh(world: &Grid) -> n3dsr_mesh::SectionMesh {
         blend_radius: 1,
         leaf_depth: LEAF_DEPTH,
         overlay_lift: OVERLAY_LIFT,
+        fluid_sprites: None,
     };
     mesh_section(world, &assets, 0, 0, 0)
 }
@@ -268,6 +269,7 @@ fn the_leaf_depth_trick_adds_a_darker_copy_inside_each_exposed_face_but_the_bott
         blend_radius: 1,
         leaf_depth: 0.4,
         overlay_lift: OVERLAY_LIFT,
+        fluid_sprites: None,
     };
     let world = Grid::new(&[((3, 3, 3), LEAVES)]);
     let m = mesh_section(&world, &assets, 0, 0, 0);
@@ -333,6 +335,7 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
         blend_radius: 1,
         leaf_depth: 0.0,
         overlay_lift: 0.01,
+        fluid_sprites: None,
     };
     let m = mesh_section(&Grid::new(&[((3, 3, 3), STONE)]), &assets, 0, 0, 0);
     assert_eq!(m.solid.len(), 2);

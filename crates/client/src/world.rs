@@ -15,7 +15,7 @@ use n3dsr_core::block::{BlockTable, Layer};
 use n3dsr_core::chunk::Chunk;
 use n3dsr_core::light::Light;
 use n3dsr_core::region::Region;
-use n3dsr_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, Quad, mesh_section};
+use n3dsr_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
 
 use crate::data::{self, Atlas};
 use crate::viewer::Vertex;
@@ -176,6 +176,7 @@ pub fn build(
         blend_radius: 1,
         leaf_depth: 0.0,
         overlay_lift: 0.004,
+        fluid_sprites: fluid_sprites(atlas),
     };
 
     let kind_of = |layer: Layer, leaves: bool, overlay: bool| match (layer, leaves) {
@@ -270,6 +271,22 @@ pub fn build(
             draws,
             started.elapsed().as_secs_f32()
         ),
+    })
+}
+
+/// The blocks atlas's water and lava sprites, by name; none if it lacks one (fluids are left out).
+fn fluid_sprites(atlas: &Atlas) -> Option<FluidSprites> {
+    let find = |name: &str| {
+        let id = format!("minecraft:block/{name}");
+        let index = atlas.sprites.iter().position(|s| s.id == id)?;
+        Some(SpriteRef::Blocks(u16::try_from(index).ok()?))
+    };
+    Some(FluidSprites {
+        water_still: find("water_still")?,
+        water_flow: find("water_flow")?,
+        water_overlay: find("water_overlay")?,
+        lava_still: find("lava_still")?,
+        lava_flow: find("lava_flow")?,
     })
 }
 

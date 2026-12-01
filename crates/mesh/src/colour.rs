@@ -102,7 +102,24 @@ pub fn tint(
         Tint::DryFoliage => dry_foliage,
         Tint::Water => |biome, _| biome.water_color,
     };
-    // Averaged per channel over the columns around, each at its own biome.
+    Some(blend(world, assets, resolve, x, y, z))
+}
+
+/// The water colour at a block (`BiomeColors.getAverageWaterColor`), as RGB.
+pub fn water(world: &dyn World, assets: &Assets, x: i32, y: i32, z: i32) -> [u8; 3] {
+    blend(world, assets, |biome, _| biome.water_color, x, y, z)
+}
+
+/// A colour from the biomes around a block, averaged per channel over the columns within the
+/// blend radius, each at its own biome.
+fn blend(
+    world: &dyn World,
+    assets: &Assets,
+    resolve: impl Fn(&BiomeData, &Colormaps) -> u32,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> [u8; 3] {
     let r = assets.blend_radius.max(0);
     let (mut sum, mut n) = ([0u32; 3], 0u32);
     for dz in -r..=r {
@@ -115,7 +132,7 @@ pub fn tint(
             n += 1;
         }
     }
-    Some(sum.map(|s| (s / n) as u8))
+    sum.map(|s| (s / n) as u8)
 }
 
 fn split(rgb: u32) -> [u8; 3] {

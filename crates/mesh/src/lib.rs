@@ -2,10 +2,11 @@
 //! them, their faces culled against what's beside them, coloured by the biome, and lit by the
 //! light in front of them. No drawing: the client uploads what comes out.
 //!
-//! Fluids (water, lava) have no model quads, since the game draws them from their heights, and
-//! aren't meshed yet.
+//! Fluids (water, lava) have no model quads, since the game draws them from their heights: `fluid`
+//! meshes them.
 
 mod colour;
+mod fluid;
 mod window;
 
 use n3dsr_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
@@ -15,6 +16,7 @@ use n3dsr_core::block::{BlockTable, Face, Layer, StateId, flags};
 use n3dsr_core::random::{JavaRandom, position_seed};
 
 pub use colour::Colormaps;
+pub use fluid::FluidSprites;
 pub use window::ChunkWindow;
 
 /// What the mesher asks of the world around a section, in absolute block coordinates. Anything
@@ -41,6 +43,8 @@ pub struct Assets<'a> {
     /// An overlay quad (a grass side's fringe, on its base's plane) is lifted this far off the face,
     /// so it passes a depth test whatever happens to equal depths; 0 for none.
     pub overlay_lift: f32,
+    /// The sprites water and lava show; none leaves fluids out.
+    pub fluid_sprites: Option<FluidSprites>,
 }
 
 /// One quad, with positions in blocks from the section's corner.
@@ -141,6 +145,17 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                 let state = world.state(ax, ay, az);
                 if blocks.has_flag(state, flags::AIR) {
                     continue;
+                }
+                if let Some(sprites) = &assets.fluid_sprites {
+                    fluid::mesh_fluid(
+                        &mut mesh,
+                        world,
+                        assets,
+                        sprites,
+                        state,
+                        [x, y, z],
+                        [ax, ay, az],
+                    );
                 }
                 let mut random = JavaRandom::new(position_seed(ax, ay, az));
                 let picked = assets.states.models(state, &mut random);

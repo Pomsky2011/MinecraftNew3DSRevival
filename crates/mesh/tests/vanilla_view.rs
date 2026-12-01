@@ -291,6 +291,7 @@ fn a_real_world_is_meshed_and_drawn() {
         blend_radius: 2,
         leaf_depth: LEAF_DEPTH,
         overlay_lift: OVERLAY_LIFT,
+        fluid_sprites: None,
     };
 
     let mut meshes: Vec<([f32; 3], SectionMesh)> = Vec::new();
