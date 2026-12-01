@@ -162,7 +162,12 @@ fn main() {
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Replace)
         .color(0xFF_FF_00_FF);
 
-    let mut mode = Mode::Blocks;
+    // `start.txt` saying "world" skips the button presses to the world mode, for emulator runs
+    // nobody is steering (tools/emu/run.sh).
+    let mut mode = match std::fs::read_to_string("sdmc:/3ds/n3dsr/start.txt") {
+        Ok(text) if text.trim() == "world" => Mode::World,
+        _ => Mode::Blocks,
+    };
     let mut index = 0usize;
     let mut pick = Pick::default();
     let (mut yaw, mut pitch) = (0.6f32, 0.45f32);
