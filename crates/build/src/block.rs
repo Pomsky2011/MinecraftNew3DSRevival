@@ -81,6 +81,14 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     .map(|w| number(Some(w)))
                     .collect::<Result<_, _>>()
                     .map_err(&at)?;
+                // A table from before the helper said which states are solid (`isSolid`) gets the
+                // nearest guess: a full block, or one with a full face.
+                let (a, solid) = match a.len() {
+                    11 => (&a[..10], a[10]),
+                    // The occludes and full faces attributes.
+                    10 => (&a[..], u32::from(a[1] != 0 || a[8] != 0)),
+                    _ => return Err(at("expected ten or eleven attributes".into())),
+                };
                 let [
                     light,
                     occludes,
@@ -94,7 +102,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     skips_same,
                 ] = a[..]
                 else {
-                    return Err(at("expected ten attributes".into()));
+                    unreachable!()
                 };
                 use n3dsr_core::block::flags::*;
                 let flags = [
@@ -104,6 +112,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     (random, RANDOM_TICKS),
                     (replaceable, REPLACEABLE),
                     (shape_light, SHAPE_LIGHT),
+                    (solid, SOLID),
                 ]
                 .iter()
                 .filter(|(on, _)| *on != 0)
@@ -204,7 +213,10 @@ mod tests {
         assert_eq!(table.blocks[1].properties[1].values, ["true", "false"]);
         assert_eq!(table.blocks[1].default, 2);
         assert_eq!(table.states[0].flags, 2 | 16);
-        assert_eq!(table.states[4].flags, 1 | 4);
+        assert_eq!(
+            table.states[4].flags,
+            1 | 4 | n3dsr_core::block::flags::SOLID
+        );
     }
 
     #[test]
@@ -251,6 +263,34 @@ mod tests {
         let default = table.default_state(stairs);
         // Java's ids are dense and in registry order, so ours coincide with them for this release.
         assert_eq!(table.from_java_id(table.java_id(default)), Some(default));
+        // The fluid each state is worked out to hold agrees with the helper's flag on all of them.
+        for i in 0..table.state_count() {
+            let state = n3dsr_core::block::StateId(i as u16);
+            assert_eq!(
+                table.fluid(state).is_some(),
+                table.has_flag(state, n3dsr_core::block::flags::HAS_FLUID),
+                "state {i} of {}",
+                table.name(table.block_of(state))
+            );
+        }
+        {
+            use n3dsr_core::block::{Fluid, FluidKind};
+            let water = table.block_by_name("minecraft:water").unwrap();
+            let first = table.default_state(water).0 as usize - table.default_offset(water);
+            let at = |level: usize| table.fluid(n3dsr_core::block::StateId((first + level) as u16));
+            let water_of = |amount, falling| {
+                Some(Fluid {
+                    kind: FluidKind::Water,
+                    amount,
+                    falling,
+                })
+            };
+            assert_eq!(at(0), water_of(8, false));
+            assert_eq!(at(1), water_of(7, false));
+            assert_eq!(at(7), water_of(1, false));
+            assert_eq!(at(8), water_of(8, true));
+            assert_eq!(at(15), water_of(8, true));
+        }
         // What the mesher relies on.
         use n3dsr_core::block::{Face, Tint};
         let state = |name: &str| table.default_state(table.block_by_name(name).unwrap());

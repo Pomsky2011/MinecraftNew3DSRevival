@@ -36,6 +36,10 @@ const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 struct Cli {
     /// The proof the mod wrote, e.g. ~/.config/n3dsr/proofs/1.21.11.json.
     proof: PathBuf,
+    /// Development: only rewrite `romfs/blocks.bin` from this block table (what `./gradlew
+    /// blockStates` writes in mod/), without the helper, the jar check or any other step.
+    #[arg(long, value_name = "BLOCKS_TXT")]
+    blocks_txt: Option<PathBuf>,
 }
 
 /// The game's own pack stack (DESIGN.md §3.5): the vanilla pack (the client jar, then the asset
@@ -486,7 +490,12 @@ fn run_helper(proof: &Proof, out: &Path, class: &str, what: &str, files: &[&Path
 fn blocks(proof: &Proof, out: &Path) -> Result<()> {
     let text = out.join("blocks.txt");
     run_helper(proof, out, BLOCK_STATES, "block state", &[&text])?;
-    let table = block::parse(&fs::read_to_string(&text)?)
+    write_blocks(proof, &text, out)
+}
+
+/// `blocks.bin` from a block table's text.
+fn write_blocks(proof: &Proof, text: &Path, out: &Path) -> Result<()> {
+    let table = block::parse(&fs::read_to_string(text)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
     let bytes = postcard::to_stdvec(&table)?;
     n3dsr_core::block::BlockTable::from_bytes(&bytes)
@@ -737,6 +746,12 @@ fn main() -> Result<()> {
     let cli = Cli::parse();
     let proof = Proof::read(&cli.proof)?;
     release::check(&proof.release)?;
+
+    if let Some(text) = &cli.blocks_txt {
+        let repository = Path::new(REPOSITORY).canonicalize()?;
+        let out = repository.join("assets").join(&proof.release);
+        return write_blocks(&proof, text, &out);
+    }
 
     println!("Checking the game files against the proof…");
     proof.verify()?;

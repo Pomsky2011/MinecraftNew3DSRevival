@@ -31,6 +31,8 @@ pub mod flags {
     pub const REPLACEABLE: u8 = 16;
     /// Light passing the block depends on its shape (stairs, slabs), not only `light_block`.
     pub const SHAPE_LIGHT: u8 = 32;
+    /// The game's `BlockState.isSolid`: a collision shape that nearly fills the block.
+    pub const SOLID: u8 = 64;
 }
 
 /// A side of a block, in the game's order (its bit in a state's `face_full` and `skips_same`).
@@ -143,6 +145,31 @@ pub struct TableData {
     pub tints: Vec<TintData>,
 }
 
+/// Which fluid a state holds.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum FluidKind {
+    Water,
+    Lava,
+}
+
+/// The fluid in a state, as the game's `FluidState` (a flowing and a still one of a kind count as
+/// the same fluid, as `Fluid.isSame`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Fluid {
+    pub kind: FluidKind,
+    /// 1..=8: how full the block is, in ninths; 8 for a source and for a falling fluid.
+    pub amount: u8,
+    /// Falling water or lava (the game's `level` 8 and over): full height, flowing down.
+    pub falling: bool,
+}
+
+impl Fluid {
+    /// How high the fluid stands in its own block (`FluidState.getOwnHeight`).
+    pub fn own_height(self) -> f32 {
+        f32::from(self.amount) / 9.0
+    }
+}
+
 #[derive(Debug)]
 pub struct BlockTable {
     data: TableData,
@@ -153,6 +180,10 @@ pub struct BlockTable {
     from_java: Vec<u16>,
     /// Which blocks are leaves (named `*_leaves`).
     leaves: Vec<bool>,
+    /// The fluid each state holds, by state.
+    fluids: Vec<Option<Fluid>>,
+    /// Which blocks are the game's `HalfTransparentBlock`s (glass, ice, slime...).
+    half_transparent: Vec<bool>,
 }
 
 impl BlockTable {
@@ -219,12 +250,20 @@ impl BlockTable {
             .iter()
             .map(|b| b.name.ends_with("_leaves"))
             .collect();
+        let fluids = fluids_of(&data, &first);
+        let half_transparent = data
+            .blocks
+            .iter()
+            .map(|b| is_half_transparent(&b.name))
+            .collect();
         Ok(Self {
             data,
             first,
             by_name,
             from_java,
             leaves,
+            fluids,
+            half_transparent,
         })
     }
 
@@ -256,6 +295,12 @@ impl BlockTable {
     /// the mesher can leave the ones between two leaves out, as Fast graphics does).
     pub fn is_leaves(&self, block: BlockId) -> bool {
         self.leaves[block.0 as usize]
+    }
+
+    /// Whether `block` is a kind of glass, ice, slime or honey: what the game gives water a flat
+    /// overlay against instead of a side (`HalfTransparentBlock`).
+    pub fn half_transparent(&self, block: BlockId) -> bool {
+        self.half_transparent[block.0 as usize]
     }
 
     pub fn block_of(&self, state: StateId) -> BlockId {
@@ -368,4 +413,92 @@ impl BlockTable {
     pub fn has_flag(&self, state: StateId, flag: u8) -> bool {
         self.data.states[state.0 as usize].flags & flag != 0
     }
+
+    /// The fluid in `state`: the water and lava blocks by their `level`, anything waterlogged, and
+    /// the plants that always hold water.
+    pub fn fluid(&self, state: StateId) -> Option<Fluid> {
+        self.fluids[state.0 as usize]
+    }
+}
+
+/// The blocks deriving from the game's `HalfTransparentBlock`: glass (plain, stained, tinted), ice
+/// (plain, frosted, blue), slime, honey and the copper grates.
+fn is_half_transparent(name: &str) -> bool {
+    matches!(
+        name,
+        "minecraft:glass"
+            | "minecraft:tinted_glass"
+            | "minecraft:ice"
+            | "minecraft:frosted_ice"
+            | "minecraft:blue_ice"
+            | "minecraft:slime_block"
+            | "minecraft:honey_block"
+    ) || name.ends_with("_stained_glass")
+        || name.ends_with("copper_grate")
+}
+
+/// Blocks whose every state holds a source of water, whatever their properties say.
+const ALWAYS_WATER: [&str; 5] = [
+    "minecraft:kelp",
+    "minecraft:kelp_plant",
+    "minecraft:seagrass",
+    "minecraft:tall_seagrass",
+    "minecraft:bubble_column",
+];
+
+/// Each state's fluid. The helper's table says only whether a state has one; which it is and how
+/// much follows from the block and its properties, as the game's `getFluidState`s have it.
+fn fluids_of(data: &TableData, first: &[u32]) -> Vec<Option<Fluid>> {
+    let mut fluids = Vec::with_capacity(data.states.len());
+    for (b, block) in data.blocks.iter().enumerate() {
+        let kind = match block.name.as_str() {
+            "minecraft:water" => Some(FluidKind::Water),
+            "minecraft:lava" => Some(FluidKind::Lava),
+            _ => None,
+        };
+        let always = ALWAYS_WATER.contains(&block.name.as_str());
+        for state in 0..first[b + 1] - first[b] {
+            // The first property is the most significant digit of the state's offset.
+            let mut rest = state as usize;
+            let mut values = vec![""; block.properties.len()];
+            for (i, property) in block.properties.iter().enumerate().rev() {
+                values[i] = &property.values[rest % property.values.len()];
+                rest /= property.values.len();
+            }
+            let value_of = |name: &str| {
+                block
+                    .properties
+                    .iter()
+                    .position(|p| p.name == name)
+                    .map(|i| values[i])
+            };
+            let source = |kind| Fluid {
+                kind,
+                amount: 8,
+                falling: false,
+            };
+            fluids.push(if let Some(kind) = kind {
+                // `level` 0 is a source; 1..=7 flow, one ninth lower each; 8 and over fall.
+                match value_of("level").and_then(|v| v.parse::<u8>().ok()) {
+                    Some(0) => Some(source(kind)),
+                    Some(level @ 1..=7) => Some(Fluid {
+                        kind,
+                        amount: 8 - level,
+                        falling: false,
+                    }),
+                    Some(_) => Some(Fluid {
+                        kind,
+                        amount: 8,
+                        falling: true,
+                    }),
+                    None => None,
+                }
+            } else if always || value_of("waterlogged") == Some("true") {
+                Some(source(FluidKind::Water))
+            } else {
+                None
+            });
+        }
+    }
+    fluids
 }

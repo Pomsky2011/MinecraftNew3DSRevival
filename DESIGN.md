@@ -597,6 +597,14 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   possible the world storage and converters stay free of Minecraft's rules, so they are reusable.
   The format itself is open (§12) until designed. The `core::nbt`, `chunk` and `region` modules
   are the Anvil edge.
+- 2026-11-30 (user): water and lava are meshed with the game's own corner-height rules, in our own
+  code (`n3dsr-mesh::fluid`); water first, with waterlogged blocks. What fluid a state holds comes
+  from `core::block` (the `water`/`lava` `level`, `waterlogged`, kelp, seagrass, bubble columns),
+  checked against the helper's fluid flag on every state; the helper now also writes
+  `isSolid()` (`flags::SOLID`), which the corner averaging needs. Known gap: a fluid face is hidden
+  only by a full neighbour face, where the game also hides it behind partial ones (a low flow beside
+  a bottom slab). Translucent sorting, then animating every atlas sprite (their frames are already
+  in the atlas), come after.
 
 ## 14. Steps
 
