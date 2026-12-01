@@ -1,7 +1,7 @@
-use n3dsr_core::block::*;
-use n3dsr_core::chunk::*;
-use n3dsr_core::nbt::{Compound, Tag};
-use n3dsr_core::random::JavaRandom;
+use lcer_core::block::*;
+use lcer_core::chunk::*;
+use lcer_core::nbt::{Compound, Tag};
+use lcer_core::random::JavaRandom;
 
 fn prop(name: &str, values: &[&str]) -> PropertyData {
     PropertyData {

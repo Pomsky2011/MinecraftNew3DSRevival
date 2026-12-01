@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr;
+package io.github.pomsky2011.lcer;
 
 import net.minecraft.client.main.GameConfig;
 

@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Cursor};
 
+use lcer_core::random::JavaRandom;
 use lewton::inside_ogg::OggStreamReader;
-use n3dsr_core::random::JavaRandom;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 

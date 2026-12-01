@@ -3,15 +3,15 @@
 
 use std::collections::HashMap;
 
-use n3dsr_assets::entitymodel::{Draw, EntityModels};
-use n3dsr_assets::model::{Condition, Direction};
-use n3dsr_assets::modeldata::{
+use lcer_assets::entitymodel::{Draw, EntityModels};
+use lcer_assets::model::{Condition, Direction};
+use lcer_assets::modeldata::{
     BlockStateData, Choice, FIXED_ONE, ModelData, SpriteRef, variant_matches,
 };
-use n3dsr_core::random::{JavaRandom, position_seed};
-use n3dsr_pose::model::Model;
-use n3dsr_pose::state::State;
-use n3dsr_pose::{PartPose, keyframe};
+use lcer_core::random::{JavaRandom, position_seed};
+use lcer_pose::model::Model;
+use lcer_pose::state::State;
+use lcer_pose::{PartPose, keyframe};
 
 use crate::data::{self, Atlas, TextureSize};
 
@@ -637,7 +637,7 @@ pub fn build_entity(
         // baked, for a family not done yet), plus the animation playing on this layer, if any.
         let mut rest = match Model::for_layer(models, draw.layer as usize) {
             Some(model) => model.pose(models, looking),
-            None => n3dsr_pose::rest(layer),
+            None => lcer_pose::rest(layer),
         };
         if let Some((animation, millis)) = playing {
             let animation = &models.animations[animation];

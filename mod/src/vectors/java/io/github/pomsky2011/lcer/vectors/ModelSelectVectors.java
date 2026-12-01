@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
 import com.google.gson.JsonParser;
 import com.mojang.serialization.JsonOps;
@@ -34,7 +34,7 @@ import net.minecraft.world.level.block.state.StateHolder;
 import net.minecraft.world.level.block.state.properties.Property;
 
 /**
- * Parity vectors for n3dsr-assets' model selection (DESIGN.md §3.7, §11.2): for every vanilla block
+ * Parity vectors for lcer-assets' model selection (DESIGN.md §3.7, §11.2): for every vanilla block
  * and every one of its states, which variant key or multipart parts the game's own matching takes,
  * and at a few positions which weighted choice each draws, from the game's position seed, random
  * and weighted list. The multipart draw (one nextLong, then each part reseeded with it) follows

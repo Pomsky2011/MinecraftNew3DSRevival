@@ -1,7 +1,7 @@
 //! `JavaRandom` against vectors from the JDK's `java.util.Random` (tools/vectors/JavaRandomVectors.java).
 //! Each seed's calls are replayed in order on one generator, so a single wrong step shows up.
 
-use n3dsr_core::random::JavaRandom;
+use lcer_core::random::JavaRandom;
 
 const VECTORS: &str = include_str!("data/java_random.txt");
 

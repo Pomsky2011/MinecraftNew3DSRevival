@@ -1,8 +1,8 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
-import io.github.pomsky2011.n3dsr.EntityAnimations;
-import io.github.pomsky2011.n3dsr.EntityGeometry;
-import io.github.pomsky2011.n3dsr.EntityRenders;
+import io.github.pomsky2011.lcer.EntityAnimations;
+import io.github.pomsky2011.lcer.EntityGeometry;
+import io.github.pomsky2011.lcer.EntityRenders;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.lang.reflect.Field;
@@ -41,7 +41,7 @@ import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.server.Bootstrap;
 
 /**
- * Parity vectors for procedural animation in n3dsr-pose (DESIGN.md §3.8, §11.2): every entity
+ * Parity vectors for procedural animation in lcer-pose (DESIGN.md §3.8, §11.2): every entity
  * model the renderers build (their main and baby models, and their render layers'), each posed
  * by its own {@code setupAnim} on 128 sampled render states, every part's pose afterwards; the
  * player's too (both arm widths), whose renderers the game keeps apart. A render state is the

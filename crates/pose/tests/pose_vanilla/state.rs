@@ -1,7 +1,7 @@
 //! A render state from the vectors' `set` lines, by the game's field names: `<field> <value>`, or
 //! `<class>.<field>` where a subclass's field hides one of the same name.
 
-use n3dsr_pose::state::{
+use lcer_pose::state::{
     Allay, Arm, ArmPose, Armadillo, ArmorStand, Arrow, Avatar, Axolotl, Bat, Bee, Boat, Breeze,
     Camel, Chicken, CopperGolem, Creaking, Dolphin, EndCrystal, EnderDragon, Enderman, Equine,
     EvokerFangs, Feline, Fox, Frog, Goat, Guardian, Hand, HappyGhast, Hoglin, Illager,

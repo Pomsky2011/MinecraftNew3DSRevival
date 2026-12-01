@@ -1,6 +1,6 @@
 //! Entity models as the 3DS app loads them (DESIGN.md §3.8): every layer the game defines, each a
 //! tree of parts with their poses and their cubes' faces as the game draws them. The geometry
-//! comes from running the game's own code (`mod/`'s `EntityGeometry`, run by `n3dsr-build`); so does
+//! comes from running the game's own code (`mod/`'s `EntityGeometry`, run by `lcer-build`); so does
 //! which layers, textures and render types each entity draws, asked of its own renderer. This reads
 //! what that writes and stores it in `postcard`.
 
@@ -20,7 +20,7 @@ pub struct EntityModels {
 }
 
 /// A keyframe animation (`AnimationDefinition`): channels of keyframes on named parts (bones),
-/// added to their poses as the game's `KeyframeAnimation` adds them (played by `n3dsr-pose`).
+/// added to their poses as the game's `KeyframeAnimation` adds them (played by `lcer-pose`).
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 pub struct Animation {
     /// Ours (`warden.emerge`): the game's names don't survive remapping.

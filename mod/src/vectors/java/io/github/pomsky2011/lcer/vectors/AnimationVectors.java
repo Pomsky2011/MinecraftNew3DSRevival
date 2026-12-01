@@ -1,8 +1,8 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
-import io.github.pomsky2011.n3dsr.EntityAnimations;
-import io.github.pomsky2011.n3dsr.EntityGeometry;
-import io.github.pomsky2011.n3dsr.EntityRenders;
+import io.github.pomsky2011.lcer.EntityAnimations;
+import io.github.pomsky2011.lcer.EntityGeometry;
+import io.github.pomsky2011.lcer.EntityRenders;
 import java.io.PrintWriter;
 import java.io.Writer;
 import java.util.ArrayList;
@@ -20,7 +20,7 @@ import net.minecraft.client.model.geom.builders.LayerDefinition;
 import net.minecraft.server.Bootstrap;
 
 /**
- * Parity vectors for the keyframe animation player in n3dsr-pose (DESIGN.md §3.8, §11.2): the
+ * Parity vectors for the keyframe animation player in lcer-pose (DESIGN.md §3.8, §11.2): the
  * animated models' geometry and the animations, written by the helper's own writers, then every
  * animation played by the game's KeyframeAnimation on each layer it's baked on, at a range of
  * times and strengths, every part's pose afterwards (floats as raw bits). Development only; the output is Mojang-derived, so it goes

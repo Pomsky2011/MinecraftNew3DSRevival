@@ -2,8 +2,8 @@
 //! (64×32) and new, through the game's skin downloader and through `skin::process_skin`. Passes
 //! with a note when the vectors are absent.
 
-use n3dsr_assets::image::Image;
-use n3dsr_assets::skin::process_skin;
+use lcer_assets::image::Image;
+use lcer_assets::skin::process_skin;
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

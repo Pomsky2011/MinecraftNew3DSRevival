@@ -2,7 +2,7 @@
 //! where it stays in float, `double` where it calls `Math.pow`/`Math.sqrt`/`Math.sin` (through
 //! `core`'s `libm`, so the 3DS gets the PC's answer), and `Mth.cos` where it uses the table.
 
-use n3dsr_core::mth::{self, pow, real_sin};
+use lcer_core::mth::{self, pow, real_sin};
 
 const PI: f32 = std::f64::consts::PI as f32;
 

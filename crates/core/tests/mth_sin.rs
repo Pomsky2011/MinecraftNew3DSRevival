@@ -1,7 +1,7 @@
 //! `Mth`'s sine table against the JDK's (`tools/vectors/MthSin.java`): a digest of all 65,536
 //! entries' bits, and a few entries outright.
 
-use n3dsr_core::mth::SIN;
+use lcer_core::mth::SIN;
 
 #[test]
 fn the_table_is_java_s() {

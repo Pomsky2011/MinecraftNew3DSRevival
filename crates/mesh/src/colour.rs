@@ -1,8 +1,8 @@
 //! The biome colours: the game's colour maps looked up by climate, a biome's own colours over
 //! them, and the average over the blend radius around a block (`BiomeColors`).
 
-use n3dsr_core::biome::{BiomeData, GrassModifier};
-use n3dsr_core::block::{StateId, Tint};
+use lcer_core::biome::{BiomeData, GrassModifier};
+use lcer_core::block::{StateId, Tint};
 
 use crate::{Assets, World};
 
@@ -32,7 +32,7 @@ impl Colormaps {
         })
     }
 
-    /// From `n3dsr-build`'s `colormaps.bin`: the three maps one after another.
+    /// From `lcer-build`'s `colormaps.bin`: the three maps one after another.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let size = Self::SIDE * Self::SIDE * 3;
         if bytes.len() != 3 * size {

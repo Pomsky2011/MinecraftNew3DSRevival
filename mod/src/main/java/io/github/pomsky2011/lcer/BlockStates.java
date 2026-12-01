@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr;
+package io.github.pomsky2011.lcer;
 
 import java.io.PrintWriter;
 import java.nio.file.Files;
@@ -22,7 +22,7 @@ import net.minecraft.world.level.block.state.properties.Property;
 
 /**
  * The blocks and their states, which the game has only as code (DESIGN.md §13, 2026-11-01): run by
- * n3dsr-build on a JVM, outside Fabric, against Fabric's intermediary copy of the game. Walks the
+ * lcer-build on a JVM, outside Fabric, against Fabric's intermediary copy of the game. Walks the
  * block registry in id order and writes, for each block, its properties and every state's Java
  * global id, property values and the attributes the world code asks without a position.
  *
@@ -118,7 +118,7 @@ public final class BlockStates {
 		int[] asked = {-1};
 		BlockAndTintGetter level = (BlockAndTintGetter) Proxy.newProxyInstance(
 			BlockStates.class.getClassLoader(), new Class<?>[] {BlockAndTintGetter.class}, (proxy, method, a) -> {
-				// getBlockTint(pos, resolver), found by its shape: n3dsr-build runs this against Fabric's
+				// getBlockTint(pos, resolver), found by its shape: lcer-build runs this against Fabric's
 				// intermediary names, which rename the method.
 				if (method.getParameterCount() == 2 && method.getParameterTypes()[1] == ColorResolver.class) {
 					for (int i = 0; i < resolvers.length; i++) {

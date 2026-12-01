@@ -2,7 +2,7 @@
 //! the build writes and the app reads the same types). Each distinct model and orientation is
 //! baked once; blockstates and items point at them by index.
 
-use n3dsr_core::random::JavaRandom;
+use lcer_core::random::JavaRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::bake::{Baked, Quad};

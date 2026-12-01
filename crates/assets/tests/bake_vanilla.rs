@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 
-use n3dsr_assets::bake::{ModelState, Models, NoSprites, Octahedral, Quad};
-use n3dsr_assets::model::{Direction, Model, Quadrant};
+use lcer_assets::bake::{ModelState, Models, NoSprites, Octahedral, Quad};
+use lcer_assets::model::{Direction, Model, Quadrant};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

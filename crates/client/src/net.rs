@@ -18,8 +18,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use n3dsr_assets::image::Image;
-use n3dsr_assets::skin;
+use lcer_assets::image::Image;
+use lcer_assets::skin;
 use serde::Deserialize;
 
 /// DigiCert Global Root G2, as published by DigiCert (DER).
@@ -35,7 +35,7 @@ const PRIORITY: i32 = 0x31;
 /// App threads go on cores 2 and 3 (DESIGN.md §4.4.1).
 const CORE: i32 = 2;
 
-/// Who the player is: what `n3dsr-build` took from the proof (`account.json`).
+/// Who the player is: what `lcer-build` took from the proof (`account.json`).
 #[derive(Deserialize)]
 pub struct Account {
     pub name: String,
@@ -99,7 +99,7 @@ fn host(url: &str) -> &str {
 }
 
 fn cache_dir(account: &Account) -> PathBuf {
-    PathBuf::from(format!("sdmc:/3ds/n3dsr/cache/{}", account.uuid))
+    PathBuf::from(format!("sdmc:/3ds/lce-revival/cache/{}", account.uuid))
 }
 
 fn fetch(account: &Account) -> PlayerTextures {
@@ -323,7 +323,7 @@ impl Http {
                 ctru_sys::httpcAddRequestHeaderField(
                     context,
                     c"User-Agent".as_ptr(),
-                    c"n3dsr".as_ptr(),
+                    c"lcer".as_ptr(),
                 ),
             )?;
             check("httpcBeginRequest", ctru_sys::httpcBeginRequest(context))?;
@@ -426,7 +426,7 @@ fn secure_once(url: &str) -> Result<Answer, Error> {
     let mut stream = rustls::Stream::new(&mut connection, &mut tcp);
     write!(
         stream,
-        "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: n3dsr\r\nConnection: close\r\n\r\n"
+        "GET {path} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: lcer\r\nConnection: close\r\n\r\n"
     )
     .map_err(|e| tls("request")(&e))?;
 

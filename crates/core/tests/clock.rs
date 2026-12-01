@@ -1,4 +1,4 @@
-use n3dsr_core::clock::*;
+use lcer_core::clock::*;
 
 /// Runs `frames` frames, each taking `dt(i)` seconds, and returns the ticks and the time spent.
 fn run(frames: usize, dt: impl Fn(usize) -> f64) -> (u64, f64) {

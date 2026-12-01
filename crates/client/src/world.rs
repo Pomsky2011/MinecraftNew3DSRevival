@@ -1,6 +1,6 @@
 //! The world mode (DESIGN.md §14 step 3): chunks of a world on the SD card read, lit and meshed,
 //! and made into the batches the viewer draws. For now the whole thing is built at once on the
-//! main thread, around one chunk; `sdmc:/3ds/n3dsr/saves/test/` holds the world (its `region/`
+//! main thread, around one chunk; `sdmc:/3ds/lce-revival/saves/test/` holds the world (its `region/`
 //! folder) and `view.txt`, "cx cz radius".
 
 use std::collections::{BTreeMap, HashMap};
@@ -8,19 +8,19 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use n3dsr_assets::modeldata::{ModelData, SpriteRef};
-use n3dsr_assets::statemodels::StateModels;
-use n3dsr_core::biome::BiomeTable;
-use n3dsr_core::block::{BlockTable, Layer};
-use n3dsr_core::chunk::Chunk;
-use n3dsr_core::light::Light;
-use n3dsr_core::region::Region;
-use n3dsr_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
+use lcer_assets::modeldata::{ModelData, SpriteRef};
+use lcer_assets::statemodels::StateModels;
+use lcer_core::biome::BiomeTable;
+use lcer_core::block::{BlockTable, Layer};
+use lcer_core::chunk::Chunk;
+use lcer_core::light::Light;
+use lcer_core::region::Region;
+use lcer_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
 
 use crate::data::{self, Atlas};
 use crate::viewer::Vertex;
 
-pub const WORLD: &str = "sdmc:/3ds/n3dsr/saves/test/";
+pub const WORLD: &str = "sdmc:/3ds/lce-revival/saves/test/";
 
 /// What meshing reads, beside the models and the blocks atlas.
 pub struct Assets {

@@ -1,5 +1,5 @@
 //! Blocks and their states (DESIGN.md §5, §13 2026-11-01). What exists, and every state's
-//! attributes, is data the game has only as code: `n3dsr-build` has a helper walk the registry and
+//! attributes, is data the game has only as code: `lcer-build` has a helper walk the registry and
 //! writes a [`TableData`], which [`BlockTable`] indexes. What blocks do stays written here.
 //!
 //! The game numbers states with Java's global ids; we number them densely in table order
@@ -135,7 +135,7 @@ pub struct StateData {
     pub layer: Layer,
 }
 
-/// The table as `n3dsr-build` writes it (postcard): the blocks, and all their states in the same
+/// The table as `lcer-build` writes it (postcard): the blocks, and all their states in the same
 /// order.
 #[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub struct TableData {

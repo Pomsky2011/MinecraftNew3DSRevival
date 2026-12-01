@@ -1,8 +1,8 @@
 //! The families animated mostly by keyframes, played from their entities' animation states:
 //! the warden, camel, sniffer, frog, armadillo, breeze, creaking, bat, copper golem, nautilus.
 
-use n3dsr_assets::entitymodel::{EntityModels, Layer};
-use n3dsr_core::mth::{self, clamp, java_max, java_min};
+use lcer_assets::entitymodel::{EntityModels, Layer};
+use lcer_core::mth::{self, clamp, java_max, java_min};
 
 use super::humanoid::{DEGREES, PI, QUARTER_TURN, cos, sin};
 use crate::keyframe;

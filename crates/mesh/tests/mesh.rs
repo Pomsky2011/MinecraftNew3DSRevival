@@ -1,13 +1,13 @@
 use std::collections::HashMap;
 
-use n3dsr_assets::model::Direction;
-use n3dsr_assets::modeldata::{BakedModel, Choice, ModelData, PackedQuad, SpriteRef};
-use n3dsr_assets::statemodels::{FORMAT, Shape, StateModels};
-use n3dsr_core::biome::{
+use lcer_assets::model::Direction;
+use lcer_assets::modeldata::{BakedModel, Choice, ModelData, PackedQuad, SpriteRef};
+use lcer_assets::statemodels::{FORMAT, Shape, StateModels};
+use lcer_core::biome::{
     BiomeData, BiomeId, BiomeTable, GrassModifier, TableData as BiomeTableData,
 };
-use n3dsr_core::block::*;
-use n3dsr_mesh::{Assets, Colormaps, World, mesh_section};
+use lcer_core::block::*;
+use lcer_mesh::{Assets, Colormaps, World, mesh_section};
 
 const LEAF_DEPTH: f32 = 0.0;
 const OVERLAY_LIFT: f32 = 0.0;
@@ -141,7 +141,7 @@ impl World for Grid {
     }
 }
 
-fn mesh(world: &Grid) -> n3dsr_mesh::SectionMesh {
+fn mesh(world: &Grid) -> lcer_mesh::SectionMesh {
     let (blocks, models, states, biomes) = (blocks(), cube_models(), states(), biomes());
     let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
     let assets = Assets {
@@ -275,7 +275,7 @@ fn the_leaf_depth_trick_adds_a_darker_copy_inside_each_exposed_face_but_the_bott
     let m = mesh_section(&world, &assets, 0, 0, 0);
     // Six faces and five copies (none for the bottom).
     assert_eq!(m.solid.len(), 11);
-    let max_x = |q: &n3dsr_mesh::Quad| q.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
+    let max_x = |q: &lcer_mesh::Quad| q.positions.iter().map(|p| p[0]).fold(f32::MIN, f32::max);
     // The east face is at x = 4; its copy 0.4 inside, darker.
     let east: Vec<_> = m
         .solid

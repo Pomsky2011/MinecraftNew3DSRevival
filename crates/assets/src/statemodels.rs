@@ -4,12 +4,12 @@
 //! done once here, by the same code the runtime selection is checked against; only the position's
 //! weighted draw is left for the game.
 //!
-//! States are in the block table's order (`n3dsr_core::block::StateId`).
+//! States are in the block table's order (`lcer_core::block::StateId`).
 
 use std::collections::HashMap;
 
-use n3dsr_core::block::{BlockId, BlockTable, StateId};
-use n3dsr_core::random::JavaRandom;
+use lcer_core::block::{BlockId, BlockTable, StateId};
+use lcer_core::random::JavaRandom;
 use serde::{Deserialize, Serialize};
 
 use crate::modeldata::{BlockStateData, Choice, ModelData, pick};

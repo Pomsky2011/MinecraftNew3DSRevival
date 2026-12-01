@@ -1,6 +1,6 @@
 //! Reads the block state helper's text (`BlockStates.java`) into the table `core` loads.
 
-use n3dsr_core::block::{BlockData, Layer, PropertyData, StateData, TableData, Tint, TintData};
+use lcer_core::block::{BlockData, Layer, PropertyData, StateData, TableData, Tint, TintData};
 
 /// One record a line: `block <name> <states> <default id>`, `prop <name> <value>...`, and
 /// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape light>`.
@@ -104,7 +104,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                 else {
                     unreachable!()
                 };
-                use n3dsr_core::block::flags::*;
+                use lcer_core::block::flags::*;
                 let flags = [
                     (occludes, OCCLUDES),
                     (air, AIR),
@@ -215,7 +215,7 @@ mod tests {
         assert_eq!(table.states[0].flags, 2 | 16);
         assert_eq!(
             table.states[4].flags,
-            1 | 4 | n3dsr_core::block::flags::SOLID
+            1 | 4 | lcer_core::block::flags::SOLID
         );
     }
 
@@ -241,7 +241,7 @@ mod tests {
         ));
     }
 
-    /// The same facts of what `n3dsr-build` itself got from the helper, which runs on another Java
+    /// The same facts of what `lcer-build` itself got from the helper, which runs on another Java
     /// against Fabric's intermediary names (where reflection by name breaks).
     #[test]
     fn reads_the_builds_own_table() {
@@ -256,7 +256,7 @@ mod tests {
             eprintln!("note: {path} is absent");
             return;
         };
-        let table = n3dsr_core::block::BlockTable::new(parse(&text).unwrap()).unwrap();
+        let table = lcer_core::block::BlockTable::new(parse(&text).unwrap()).unwrap();
         assert_eq!((table.block_count(), table.state_count()), (1166, 29671));
         let stairs = table.block_by_name("minecraft:oak_stairs").unwrap();
         assert_eq!(table.properties(stairs).len(), 4);
@@ -265,19 +265,19 @@ mod tests {
         assert_eq!(table.from_java_id(table.java_id(default)), Some(default));
         // The fluid each state is worked out to hold agrees with the helper's flag on all of them.
         for i in 0..table.state_count() {
-            let state = n3dsr_core::block::StateId(i as u16);
+            let state = lcer_core::block::StateId(i as u16);
             assert_eq!(
                 table.fluid(state).is_some(),
-                table.has_flag(state, n3dsr_core::block::flags::HAS_FLUID),
+                table.has_flag(state, lcer_core::block::flags::HAS_FLUID),
                 "state {i} of {}",
                 table.name(table.block_of(state))
             );
         }
         {
-            use n3dsr_core::block::{Fluid, FluidKind};
+            use lcer_core::block::{Fluid, FluidKind};
             let water = table.block_by_name("minecraft:water").unwrap();
             let first = table.default_state(water).0 as usize - table.default_offset(water);
-            let at = |level: usize| table.fluid(n3dsr_core::block::StateId((first + level) as u16));
+            let at = |level: usize| table.fluid(lcer_core::block::StateId((first + level) as u16));
             let water_of = |amount, falling| {
                 Some(Fluid {
                     kind: FluidKind::Water,
@@ -292,7 +292,7 @@ mod tests {
             assert_eq!(at(15), water_of(8, true));
         }
         // What the mesher relies on.
-        use n3dsr_core::block::{Face, Tint};
+        use lcer_core::block::{Face, Tint};
         let state = |name: &str| table.default_state(table.block_by_name(name).unwrap());
         assert!(
             Face::ALL
@@ -319,17 +319,17 @@ mod tests {
         assert_eq!(table.tint(state("minecraft:stone"), 0), None);
         assert_eq!(
             table.layer(state("minecraft:stone")),
-            n3dsr_core::block::Layer::Solid
+            lcer_core::block::Layer::Solid
         );
         assert_eq!(
             table.layer(state("minecraft:glass")),
-            n3dsr_core::block::Layer::Translucent
+            lcer_core::block::Layer::Translucent
         );
         assert_eq!(
             table.layer(state("minecraft:short_grass")),
-            n3dsr_core::block::Layer::Cutout
+            lcer_core::block::Layer::Cutout
         );
         let air = table.block_by_name("minecraft:air").unwrap();
-        assert!(table.has_flag(table.default_state(air), n3dsr_core::block::flags::AIR));
+        assert!(table.has_flag(table.default_state(air), lcer_core::block::flags::AIR));
     }
 }

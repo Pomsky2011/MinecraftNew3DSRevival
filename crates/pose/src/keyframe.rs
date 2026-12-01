@@ -2,7 +2,7 @@
 //! them. The arithmetic keeps the game's order of operations, unfused: `animation_vanilla.rs`
 //! checks it bit for bit.
 
-use n3dsr_assets::entitymodel::{Animation, Channel, Interpolation, Layer, Target};
+use lcer_assets::entitymodel::{Animation, Channel, Interpolation, Layer, Target};
 
 use crate::{PartPose, find};
 
@@ -76,7 +76,7 @@ pub fn walk(
         animation,
         layer,
         millis,
-        n3dsr_core::mth::java_min(speed * strength, 1.0),
+        lcer_core::mth::java_min(speed * strength, 1.0),
         poses,
     );
 }
@@ -123,7 +123,7 @@ fn catmull_rom(t: f32, p0: f32, p1: f32, p2: f32, p3: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use n3dsr_assets::entitymodel::EntityModels;
+    use lcer_assets::entitymodel::EntityModels;
 
     use super::*;
     use crate::rest;

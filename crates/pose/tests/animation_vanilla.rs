@@ -5,8 +5,8 @@
 
 use std::fs;
 
-use n3dsr_assets::entitymodel::EntityModels;
-use n3dsr_pose::{keyframe, rest};
+use lcer_assets::entitymodel::EntityModels;
+use lcer_pose::{keyframe, rest};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

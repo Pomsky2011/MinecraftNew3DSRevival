@@ -6,8 +6,8 @@
 //! The arithmetic keeps the game's: `float` throughout, each product in its order. `pose_vanilla.rs`
 //! checks it bit for bit.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth::{self, clamp, java_clamp, lerp, rot_lerp_rad};
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth::{self, clamp, java_clamp, lerp, rot_lerp_rad};
 
 use crate::ease;
 use crate::state::{Arm, ArmPose, Hand, Humanoid as HumanoidState, Kinetic, Living, Swing};

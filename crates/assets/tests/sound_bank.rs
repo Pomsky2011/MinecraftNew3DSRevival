@@ -1,11 +1,11 @@
-//! The bank `n3dsr-build` wrote, for the player's own game. Mojang-derived, so gitignored: passes
+//! The bank `lcer-build` wrote, for the player's own game. Mojang-derived, so gitignored: passes
 //! with a note when it hasn't been built.
 
 use std::fs;
 use std::path::Path;
 
-use n3dsr_assets::adpcm::{FRAME_BYTES, PREDICTORS};
-use n3dsr_assets::sound::{Bank, Clip, Target};
+use lcer_assets::adpcm::{FRAME_BYTES, PREDICTORS};
+use lcer_assets::sound::{Bank, Clip, Target};
 
 #[test]
 fn every_clip_and_event_in_the_built_bank_holds_together() {
@@ -14,7 +14,7 @@ fn every_clip_and_event_in_the_built_bank_holds_together() {
         fs::read(root.join("sounds.bin")),
         fs::read(root.join("effects.bin")),
     ) else {
-        println!("no built bank; run n3dsr-build");
+        println!("no built bank; run lcer-build");
         return;
     };
     let bank: Bank = postcard::from_bytes(&index).expect("sounds.bin doesn't parse");

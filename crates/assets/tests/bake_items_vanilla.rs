@@ -9,13 +9,13 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::Path;
 
-use n3dsr_assets::atlas;
-use n3dsr_assets::bake::{ModelState, Models, Octahedral, Quad, Sprites};
-use n3dsr_assets::model::{Direction, Model};
-use n3dsr_assets::pack::Pack;
-use n3dsr_assets::source::Zip;
-use n3dsr_assets::sprite::Sprite;
-use n3dsr_assets::stack::Stack;
+use lcer_assets::atlas;
+use lcer_assets::bake::{ModelState, Models, Octahedral, Quad, Sprites};
+use lcer_assets::model::{Direction, Model};
+use lcer_assets::pack::Pack;
+use lcer_assets::source::Zip;
+use lcer_assets::sprite::Sprite;
+use lcer_assets::stack::Stack;
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

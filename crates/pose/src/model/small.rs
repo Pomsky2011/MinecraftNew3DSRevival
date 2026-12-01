@@ -2,9 +2,9 @@
 //! quivering, ghast tentacles, endermites, magma cubes, squid, creepers, phantoms, the end
 //! crystal, wind charges, shulker bullets, the riptide spin.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_assets::joml::{Mat3, Quat};
-use n3dsr_core::mth::{self, java_max, wrap_degrees};
+use lcer_assets::entitymodel::Layer;
+use lcer_assets::joml::{Mat3, Quat};
+use lcer_core::mth::{self, java_max, wrap_degrees};
 
 use super::humanoid::{DEGREES, PI, cos, sin};
 use crate::state::State;

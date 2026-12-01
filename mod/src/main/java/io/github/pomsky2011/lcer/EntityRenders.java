@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr;
+package io.github.pomsky2011.lcer;
 
 import java.io.PrintWriter;
 import java.lang.reflect.Field;
@@ -421,7 +421,7 @@ public final class EntityRenders {
 			renderer.submit(state, new PoseStack(), new Recorder(draws, partOf), new CameraRenderState());
 		} catch (Throwable e) {
 			out.println("failed " + id + " " + label + " " + e);
-			if (System.getProperty("n3dsr.trace") != null) e.printStackTrace();
+			if (System.getProperty("lcer.trace") != null) e.printStackTrace();
 			EntityGeometry.progress("  " + label + " failed: " + e);
 			return;
 		}

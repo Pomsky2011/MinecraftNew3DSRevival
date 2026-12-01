@@ -1,22 +1,22 @@
 //! A real world through the whole pipeline (DESIGN.md §14 step 3, on the PC): chunks of
-//! `$N3DSR_TEST_WORLD` read, lit, meshed and drawn by a small software rasteriser into a PNG under
+//! `$LCER_TEST_WORLD` read, lit, meshed and drawn by a small software rasteriser into a PNG under
 //! the gitignored `assets/1.21.11/preview/world/`, using the real atlas pages. Needs the world and
-//! `n3dsr-build`'s output; without them it says so. `$N3DSR_VIEW=cx,cz` picks the middle chunk
+//! `lcer-build`'s output; without them it says so. `$LCER_VIEW=cx,cz` picks the middle chunk
 //! (default: the most varied of a sample).
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use n3dsr_assets::image::Image;
-use n3dsr_assets::modeldata::{ModelData, SpriteRef};
-use n3dsr_assets::statemodels::StateModels;
-use n3dsr_core::biome::BiomeTable;
-use n3dsr_core::block::BlockTable;
-use n3dsr_core::chunk::Chunk;
-use n3dsr_core::light::Light;
-use n3dsr_core::region::Region;
-use n3dsr_mesh::{Assets, ChunkWindow, Colormaps, FluidSprites, Quad, SectionMesh, mesh_section};
+use lcer_assets::image::Image;
+use lcer_assets::modeldata::{ModelData, SpriteRef};
+use lcer_assets::statemodels::StateModels;
+use lcer_core::biome::BiomeTable;
+use lcer_core::block::BlockTable;
+use lcer_core::chunk::Chunk;
+use lcer_core::light::Light;
+use lcer_core::region::Region;
+use lcer_mesh::{Assets, ChunkWindow, Colormaps, FluidSprites, Quad, SectionMesh, mesh_section};
 
 /// How far inside the block the leaf trick puts its second layer.
 const LEAF_DEPTH: f32 = 0.35;
@@ -261,7 +261,7 @@ fn fluid_sprites() -> Option<FluidSprites> {
 fn a_real_world_is_meshed_and_drawn() {
     let read = |name: &str| fs::read(format!("{ROMFS}/{name}"));
     let (Some(world), Ok(blocks), Ok(models), Ok(states), Ok(biomes), Ok(maps)) = (
-        std::env::var_os("N3DSR_TEST_WORLD"),
+        std::env::var_os("LCER_TEST_WORLD"),
         read("blocks.bin"),
         read("models.bin"),
         read("state_models.bin"),
@@ -269,7 +269,7 @@ fn a_real_world_is_meshed_and_drawn() {
         read("colormaps.bin"),
     ) else {
         eprintln!(
-            "note: set N3DSR_TEST_WORLD and run n3dsr-build (blocks, models, state_models, biomes, colormaps) to run this"
+            "note: set LCER_TEST_WORLD and run lcer-build (blocks, models, state_models, biomes, colormaps) to run this"
         );
         return;
     };
@@ -281,7 +281,7 @@ fn a_real_world_is_meshed_and_drawn() {
     let colormaps = Colormaps::from_bytes(&maps).unwrap();
     let (sprites, pages) = load_atlas("blocks");
 
-    let middle = match std::env::var("N3DSR_VIEW") {
+    let middle = match std::env::var("LCER_VIEW") {
         Ok(v) => {
             let (a, b) = v.split_once(',').unwrap();
             (a.trim().parse().unwrap(), b.trim().parse().unwrap())
@@ -358,7 +358,7 @@ fn a_real_world_is_meshed_and_drawn() {
     );
     assert!(total > 0);
 
-    if std::env::var_os("N3DSR_VIEW_DEBUG").is_some() {
+    if std::env::var_os("LCER_VIEW_DEBUG").is_some() {
         let index: serde_json::Value =
             serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap())
                 .unwrap();
@@ -388,7 +388,7 @@ fn a_real_world_is_meshed_and_drawn() {
             eprintln!("grass: {id}: {n} quads, {overlay} flagged overlay");
         }
     }
-    if std::env::var_os("N3DSR_VIEW_DEBUG").is_some() {
+    if std::env::var_os("LCER_VIEW_DEBUG").is_some() {
         let ids: serde_json::Value =
             serde_json::from_slice(&fs::read(format!("{ROMFS}/atlases/blocks.json")).unwrap())
                 .unwrap();
@@ -408,8 +408,8 @@ fn a_real_world_is_meshed_and_drawn() {
                             (offset[1] + q.positions[0][1]) as i32,
                             (offset[2] + q.positions[0][2]) as i32,
                         );
-                        let st = n3dsr_mesh::World::state(&window, ax, ay, az);
-                        let b = n3dsr_mesh::World::biome(&window, ax, ay, az);
+                        let st = lcer_mesh::World::state(&window, ax, ay, az);
+                        let b = lcer_mesh::World::biome(&window, ax, ay, az);
                         eprintln!(
                             "   at {ax},{ay},{az}: {} tint {:?}, biome {:?} {:?}",
                             table.name(table.block_of(st)),

@@ -5,8 +5,8 @@
 //! widened to `double` only where `Mth.sin`/`cos` take them. `pose_vanilla.rs` checks it bit for
 //! bit.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth;
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth;
 
 use crate::state::{Goat as GoatState, Living, Panda, PolarBear, Sheep, Turtle as TurtleState};
 use crate::{PartPose, child};
@@ -184,7 +184,7 @@ impl Quadruped {
 
 #[cfg(test)]
 mod tests {
-    use n3dsr_assets::entitymodel::EntityModels;
+    use lcer_assets::entitymodel::EntityModels;
 
     use super::*;
     use crate::model::Model;

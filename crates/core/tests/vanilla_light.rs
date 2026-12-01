@@ -1,18 +1,18 @@
 //! Our light against the game's own (DESIGN.md §5, §11.2): chunks of the overworld in
-//! `$N3DSR_TEST_WORLD` carry the `SkyLight` and `BlockLight` the game saved. For chunks whose eight
+//! `$LCER_TEST_WORLD` carry the `SkyLight` and `BlockLight` the game saved. For chunks whose eight
 //! neighbours exist, light is computed over the 3x3 window and compared cell by cell. Needs the
-//! player's world and `n3dsr-build`'s `blocks.bin` (both gitignored); without them it says so.
-//! `$N3DSR_LIGHT_SAMPLE` chunks (default 200) are taken, spread over the regions.
+//! player's world and `lcer-build`'s `blocks.bin` (both gitignored); without them it says so.
+//! `$LCER_LIGHT_SAMPLE` chunks (default 200) are taken, spread over the regions.
 
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use n3dsr_core::block::BlockTable;
-use n3dsr_core::chunk::{Chunk, index};
-use n3dsr_core::light::Light;
-use n3dsr_core::nbt::Tag;
-use n3dsr_core::region::Region;
+use lcer_core::block::BlockTable;
+use lcer_core::chunk::{Chunk, index};
+use lcer_core::light::Light;
+use lcer_core::nbt::Tag;
+use lcer_core::region::Region;
 
 const BLOCKS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -38,12 +38,12 @@ fn stored<'a>(chunk: &'a Chunk, y: i8, key: &str) -> Option<&'a [i8]> {
 
 #[test]
 fn our_light_matches_the_games() {
-    let (Some(world), Ok(blocks)) = (std::env::var_os("N3DSR_TEST_WORLD"), fs::read(BLOCKS)) else {
-        eprintln!("note: set N3DSR_TEST_WORLD (and run n3dsr-build for blocks.bin) to run this");
+    let (Some(world), Ok(blocks)) = (std::env::var_os("LCER_TEST_WORLD"), fs::read(BLOCKS)) else {
+        eprintln!("note: set LCER_TEST_WORLD (and run lcer-build for blocks.bin) to run this");
         return;
     };
     let table = BlockTable::from_bytes(&blocks).unwrap();
-    let sample: usize = std::env::var("N3DSR_LIGHT_SAMPLE")
+    let sample: usize = std::env::var("LCER_LIGHT_SAMPLE")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(200);

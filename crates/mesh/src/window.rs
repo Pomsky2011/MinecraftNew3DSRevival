@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 
-use n3dsr_core::biome::{BiomeId, BiomeTable, decode_section, quart_index};
-use n3dsr_core::block::{BlockTable, StateId};
-use n3dsr_core::chunk::{Chunk, ChunkError};
-use n3dsr_core::light::Light;
+use lcer_core::biome::{BiomeId, BiomeTable, decode_section, quart_index};
+use lcer_core::block::{BlockTable, StateId};
+use lcer_core::chunk::{Chunk, ChunkError};
+use lcer_core::light::Light;
 
 use crate::World;
 

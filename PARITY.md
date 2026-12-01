@@ -20,7 +20,7 @@ Mojang fixed or introduced the bug; the build base decides whether an entry appl
 
 | Behaviour | Java bug | Releases | How |
 | --- | --- | --- | --- |
-| A sneezing panda's head never lifts back up after dipping (the lift's step, `(sneezeTime - 15) / 5`, is integer division, so 0 through ticks 15–19) | none found | 1.14– (to confirm) | Divided as a float: the head rises a fifth a tick (`n3dsr-pose`, `quadruped.rs`); `pose_vanilla.rs` skips the head's pitch in just those samples |
+| A sneezing panda's head never lifts back up after dipping (the lift's step, `(sneezeTime - 15) / 5`, is integer division, so 0 through ticks 15–19) | none found | 1.14– (to confirm) | Divided as a float: the head rises a fifth a tick (`lcer-pose`, `quadruped.rs`); `pose_vanilla.rs` skips the head's pitch in just those samples |
 
 ## Limits of the hardware
 

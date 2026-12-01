@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr;
+package io.github.pomsky2011.lcer;
 
 import java.io.PrintStream;
 import java.io.PrintWriter;
@@ -16,7 +16,7 @@ import net.minecraft.server.Bootstrap;
 
 /**
  * The entity models' geometry, which the game has only as code (DESIGN.md §3.8): run by
- * n3dsr-build on a JVM, outside Fabric, against Fabric's intermediary copy of the game. Bakes every
+ * lcer-build on a JVM, outside Fabric, against Fabric's intermediary copy of the game. Bakes every
  * layer LayerDefinitions.createRoots() defines and writes its part tree: each part's pose, and each
  * cube's faces as the game draws them (positions in model pixels, UVs already over the texture's
  * size). Floats as raw bits, in hex.
@@ -41,11 +41,11 @@ public final class EntityGeometry {
 	private static final PrintStream OUT = System.out;
 
 	/**
-	 * A step of the helper's, for n3dsr-build to show as it runs: on stdout, which the game's own
-	 * logging shares, marked {@code n3dsr: } to tell it apart.
+	 * A step of the helper's, for lcer-build to show as it runs: on stdout, which the game's own
+	 * logging shares, marked {@code lcer: } to tell it apart.
 	 */
 	public static void progress(String message) {
-		OUT.println("n3dsr: [" + (System.currentTimeMillis() - STARTED) / 100 / 10.0 + " s] " + message);
+		OUT.println("lcer: [" + (System.currentTimeMillis() - STARTED) / 100 / 10.0 + " s] " + message);
 		OUT.flush();
 	}
 

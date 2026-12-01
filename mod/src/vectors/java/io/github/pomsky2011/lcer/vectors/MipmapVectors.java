@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -15,7 +15,7 @@ import net.minecraft.client.renderer.texture.MipmapStrategy;
 import net.minecraft.resources.Identifier;
 
 /**
- * Parity vectors for n3dsr-assets' mipmapping (DESIGN.md §11.2): runs the game's own
+ * Parity vectors for lcer-assets' mipmapping (DESIGN.md §11.2): runs the game's own
  * MipmapGenerator on textures from the player's client jar, every strategy, and writes each level
  * as a PNG, with the input beside them, for crates/assets/tests/mipmap_vanilla.rs to compare.
  * Development only; its output is Mojang's textures, so it goes in the gitignored assets/ folder.

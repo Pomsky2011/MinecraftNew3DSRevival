@@ -1,4 +1,4 @@
-use n3dsr_core::nbt::*;
+use lcer_core::nbt::*;
 
 fn sample() -> Compound {
     Compound(vec![

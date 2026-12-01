@@ -1,17 +1,17 @@
 //! Chunks from a real vanilla world (DESIGN.md §6, §11.2): every chunk of every region file in
-//! `$N3DSR_TEST_WORLD` is read, saved into a fresh region, read back, and compared; and every
+//! `$LCER_TEST_WORLD` is read, saved into a fresh region, read back, and compared; and every
 //! block must be one the table knows. The world is the player's own and the block table is
-//! `n3dsr-build`'s (gitignored), so without both the test says so and passes. With
-//! `$N3DSR_TEST_OUT` the re-saved regions are also written there, to be opened in the game.
+//! `lcer-build`'s (gitignored), so without both the test says so and passes. With
+//! `$LCER_TEST_OUT` the re-saved regions are also written there, to be opened in the game.
 
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use n3dsr_core::biome::{BiomeTable, decode_section};
-use n3dsr_core::block::BlockTable;
-use n3dsr_core::chunk::{Chunk, SECTION_VOLUME};
-use n3dsr_core::region::Region;
+use lcer_core::biome::{BiomeTable, decode_section};
+use lcer_core::block::BlockTable;
+use lcer_core::chunk::{Chunk, SECTION_VOLUME};
+use lcer_core::region::Region;
 
 const BIOMES: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -50,8 +50,8 @@ fn coordinates(name: &str) -> (i32, i32) {
 
 #[test]
 fn a_vanilla_world_loads_and_saves_without_loss() {
-    let (Some(world), Ok(blocks)) = (std::env::var_os("N3DSR_TEST_WORLD"), fs::read(BLOCKS)) else {
-        eprintln!("note: set N3DSR_TEST_WORLD (and run n3dsr-build for blocks.bin) to run this");
+    let (Some(world), Ok(blocks)) = (std::env::var_os("LCER_TEST_WORLD"), fs::read(BLOCKS)) else {
+        eprintln!("note: set LCER_TEST_WORLD (and run lcer-build for blocks.bin) to run this");
         return;
     };
     let table = BlockTable::from_bytes(&blocks).unwrap();
@@ -59,7 +59,7 @@ fn a_vanilla_world_loads_and_saves_without_loss() {
     let biomes = fs::read(BIOMES)
         .ok()
         .map(|b| BiomeTable::from_bytes(&b).unwrap());
-    let out = std::env::var_os("N3DSR_TEST_OUT").map(PathBuf::from);
+    let out = std::env::var_os("LCER_TEST_OUT").map(PathBuf::from);
 
     let (mut chunks, mut sections, mut single) = (0, 0, 0);
     for (path, name) in region_files(Path::new(&world)) {

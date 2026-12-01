@@ -1,5 +1,5 @@
-use n3dsr_core::biome::*;
-use n3dsr_core::nbt::{Compound, Tag};
+use lcer_core::biome::*;
+use lcer_core::nbt::{Compound, Tag};
 
 fn table() -> BiomeTable {
     let biome = |name: &str| BiomeData {

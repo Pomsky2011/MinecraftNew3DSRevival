@@ -7,7 +7,7 @@ owners with no `drop` method: those the crate's own classes name, and any `Vec`,
 `vec::IntoIter` over `String` or the crate's own types, wherever it's named (the std code the
 backend monomorphises for the crate names those: that's where `IntoIter<String>` came from).
 
-    python3 -I tools/jvm/dropcheck.py mod/rust/target/jvm-unknown-jvm/release/n3dsr_export.jar n3dsr_export
+    python3 -I tools/jvm/dropcheck.py mod/rust/target/jvm-unknown-jvm/release/lcer_export.jar lcer_export
 
 `org/rustlang/runtime/Pointer` is listed too: an ordinary signature, not a drop.
 """

@@ -1,6 +1,6 @@
 //! The 3DS app: rendering, input, sound and the interface (DESIGN.md §7, §8).
 //!
-//! For now, a model viewer: every block and item model `n3dsr-build` baked, drawn in stereo with
+//! For now, a model viewer: every block and item model `lcer-build` baked, drawn in stereo with
 //! its atlas pages from the SD card, and on the bottom screen what's shown and what the hardware
 //! gives an app (`probe`).
 
@@ -12,8 +12,8 @@ mod viewer;
 mod world;
 
 // Not used yet, but already linked so the release feature reaches them (DESIGN.md §5.6).
-use n3dsr_protocol as _;
-use n3dsr_server as _;
+use lcer_protocol as _;
+use lcer_server as _;
 
 use citro3d::macros::include_shader;
 use citro3d::math::{AspectRatio, ClipPlanes, Matrix4, Projection, StereoDisplacement};
@@ -27,9 +27,9 @@ use citro3d::{attrib, buffer, shader, texenv};
 use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
-use n3dsr_core::clock::TickClock;
+use lcer_core::clock::TickClock;
 
-use n3dsr_assets::mixer::Listener;
+use lcer_assets::mixer::Listener;
 use viewer::{Mode, Pick, Sheet};
 
 static SHADER: &[u8] = include_shader!("../shaders/model.v.pica");
@@ -51,7 +51,7 @@ const WATER_OPACITY: [u8; 4] = [0x40, 0x60, 0x80, 0xA0];
 /// stands in for.
 const PLAYER_SKIN: &str = "minecraft:textures/entity/player/slim/alex.png";
 /// The name the fetched cape goes by: no file has it, the game's capes being the accounts'.
-const PLAYER_CAPE: &str = "n3dsr:textures/entity/player/cape.png";
+const PLAYER_CAPE: &str = "lcer:textures/entity/player/cape.png";
 
 fn main() {
     // The New 3DS's full clock (804 MHz instead of 268) and its L2 cache are off until asked for.
@@ -77,7 +77,7 @@ fn main() {
         Ok(loaded) => loaded,
         Err(e) => {
             println!(
-                "\nCouldn't load the converted data:\n{e}\n\nRun n3dsr-build, then copy\nassets/{}/romfs/ to\n{}\n\nSTART quits.",
+                "\nCouldn't load the converted data:\n{e}\n\nRun lcer-build, then copy\nassets/{}/romfs/ to\n{}\n\nSTART quits.",
                 data::RELEASE,
                 data::root()
             );
@@ -727,7 +727,7 @@ fn main() {
                 (_, Mode::Sounds, _) => (test.shown(sound.as_ref(), index), Vec::new()),
                 (Some(p), ..) => viewer::page(pages[p]),
                 (None, Mode::Entities, Some((models, sizes))) => {
-                    let mut state = n3dsr_pose::state::State::default();
+                    let mut state = lcer_pose::state::State::default();
                     state.living.walk_animation_pos = walked;
                     state.living.walk_animation_speed = WALK_SPEEDS[walk];
                     state.living.y_rot = look_yaw;

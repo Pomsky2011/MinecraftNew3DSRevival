@@ -47,12 +47,12 @@ fn fma(a: f32, b: f32, c: f32) -> f32 {
 /// `Math.sin` in double, rounded to float; computed by `core`'s `libm`, so the 3DS gets the PC's
 /// answer.
 pub fn sin(rad: f32) -> f32 {
-    n3dsr_core::mth::real_sin(rad as f64) as f32
+    lcer_core::mth::real_sin(rad as f64) as f32
 }
 
 /// `Math.atan2` in double, rounded to float, likewise.
 pub fn atan2(y: f32, x: f32) -> f32 {
-    n3dsr_core::mth::real_atan2(y as f64, x as f64) as f32
+    lcer_core::mth::real_atan2(y as f64, x as f64) as f32
 }
 
 pub fn sqrt(r: f32) -> f32 {

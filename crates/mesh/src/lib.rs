@@ -9,11 +9,11 @@ mod colour;
 mod fluid;
 mod window;
 
-use n3dsr_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
-use n3dsr_assets::statemodels::StateModels;
-use n3dsr_core::biome::{BiomeId, BiomeTable};
-use n3dsr_core::block::{BlockTable, Face, Layer, StateId, flags};
-use n3dsr_core::random::{JavaRandom, position_seed};
+use lcer_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
+use lcer_assets::statemodels::StateModels;
+use lcer_core::biome::{BiomeId, BiomeTable};
+use lcer_core::block::{BlockTable, Face, Layer, StateId, flags};
+use lcer_core::random::{JavaRandom, position_seed};
 
 pub use colour::Colormaps;
 pub use fluid::FluidSprites;
@@ -113,7 +113,7 @@ fn direction_shade(face: Face) -> f32 {
     }
 }
 
-fn face_of(d: n3dsr_assets::model::Direction) -> Face {
+fn face_of(d: lcer_assets::model::Direction) -> Face {
     // Both enumerate down, up, north, south, west, east.
     Face::ALL[d as usize]
 }

@@ -2,8 +2,8 @@
 //! zombified piglins, skeletons, the bogged), endermen, piglins, armor stands, and the player
 //! (with its cape and ears).
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth::{clamp, rot_lerp_rad};
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth::{clamp, rot_lerp_rad};
 
 use super::humanoid::{
     Attack, DEGREES, Humanoid, PI, bob_arms, cos, crossbow_charge, crossbow_hold, sin, zombie_arms,
@@ -332,7 +332,7 @@ impl Cape {
     }
 
     pub(super) fn setup(&self, s: &State, p: &mut [PartPose]) {
-        use n3dsr_assets::joml::{Mat3, Quat};
+        use lcer_assets::joml::{Mat3, Quat};
         self.player.setup(s, p);
         let avatar = s.kind.avatar();
         // The swing as a quaternion, applied on top of the cape's rotation (`ModelPart.rotateBy`).

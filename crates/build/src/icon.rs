@@ -6,7 +6,7 @@
 //! left and bottom right pixels of each block twice and the other two never.
 
 use anyhow::{Result, bail};
-pub use n3dsr_assets::image::Image;
+pub use lcer_assets::image::Image;
 
 /// The texture, in the `minecraft` namespace, as in every release from 1.13 (which renamed
 /// `blocks` to `block`).

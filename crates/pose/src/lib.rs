@@ -3,7 +3,7 @@
 //! (procedural animation, reimplemented here per model family). Nothing here draws or knows the
 //! 3DS: the client draws the poses, and the PC tests them against the game's own, bit for bit.
 
-use n3dsr_assets::entitymodel::Layer;
+use lcer_assets::entitymodel::Layer;
 
 pub mod ease;
 pub mod keyframe;

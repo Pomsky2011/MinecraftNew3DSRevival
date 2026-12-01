@@ -1,12 +1,12 @@
 //! The pre-matched state models (DESIGN.md §3.7) against the selection they replace, which
 //! `select_vanilla.rs` checks against the game's own: for every state of every block, the same
-//! baked models at several positions. Reads what `n3dsr-build` wrote into the gitignored
+//! baked models at several positions. Reads what `lcer-build` wrote into the gitignored
 //! `assets/`; without it there's nothing to compare, and the test says so.
 
-use n3dsr_assets::modeldata::ModelData;
-use n3dsr_assets::statemodels::StateModels;
-use n3dsr_core::block::{BlockId, BlockTable, StateId};
-use n3dsr_core::random::{JavaRandom, position_seed};
+use lcer_assets::modeldata::ModelData;
+use lcer_assets::statemodels::StateModels;
+use lcer_core::block::{BlockId, BlockTable, StateId};
+use lcer_core::random::{JavaRandom, position_seed};
 
 const ROMFS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11/romfs");
 
@@ -23,7 +23,7 @@ fn matches_the_runtime_selection_for_every_state() {
         std::fs::read(format!("{ROMFS}/models.bin")),
         std::fs::read(format!("{ROMFS}/blocks.bin")),
     ) else {
-        eprintln!("note: no models.bin/blocks.bin in {ROMFS}; run n3dsr-build");
+        eprintln!("note: no models.bin/blocks.bin in {ROMFS}; run lcer-build");
         return;
     };
     let models = ModelData::from_bytes(&models).unwrap();

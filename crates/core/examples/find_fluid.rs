@@ -2,15 +2,15 @@
 //! the chunks that hold fluid, best view centres first (a chunk whose 3x3 around it also has water,
 //! then nearest the world's origin).
 //!
-//! usage: cargo run --release -p n3dsr-core --example find_fluid -- <world folder> [lava]
+//! usage: cargo run --release -p lcer-core --example find_fluid -- <world folder> [lava]
 //! (reads `assets/1.21.11/romfs/blocks.bin`, the player's build output.)
 
 use std::collections::HashMap;
 use std::path::Path;
 
-use n3dsr_core::block::{BlockTable, FluidKind};
-use n3dsr_core::chunk::Chunk;
-use n3dsr_core::region::Region;
+use lcer_core::block::{BlockTable, FluidKind};
+use lcer_core::chunk::Chunk;
+use lcer_core::region::Region;
 
 const BLOCKS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

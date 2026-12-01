@@ -1,8 +1,8 @@
 //! Reads the jar's biome definitions (`data/minecraft/worldgen/biome/*.json`) into the table
 //! `core` loads: temperature, downfall and the colour fields the tints use.
 
-use n3dsr_assets::source::Source;
-use n3dsr_core::biome::{BiomeData, GrassModifier, TableData};
+use lcer_assets::source::Source;
+use lcer_core::biome::{BiomeData, GrassModifier, TableData};
 use serde_json::Value;
 
 const DIRECTORY: &str = "data/minecraft/worldgen/biome/";

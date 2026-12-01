@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr;
+package io.github.pomsky2011.lcer;
 
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.MultiLineTextWidget;
@@ -13,7 +13,7 @@ public final class OwnershipScreen extends Screen {
 	private Component status = Component.literal(
 		"Before the New 3DS build can be made, Mojang has to confirm that this account owns"
 			+ " Minecraft: Java Edition, the way an online-mode server does when you join it. This"
-			+ " writes a proof file for n3dsr-build.\n\nNot an official Minecraft product; not"
+			+ " writes a proof file for lcer-build.\n\nNot an official Minecraft product; not"
 			+ " approved by or associated with Mojang or Microsoft.");
 	private boolean checking;
 	private OwnershipCheck.Result result;
@@ -21,7 +21,7 @@ public final class OwnershipScreen extends Screen {
 	private String shownSteps = "";
 
 	public OwnershipScreen(Screen parent) {
-		super(Component.literal("Minecraft New 3DS Revival"));
+		super(Component.literal("LCE Revival"));
 		this.parent = parent;
 	}
 

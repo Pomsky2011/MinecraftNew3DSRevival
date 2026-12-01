@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use n3dsr_assets::entitymodel::EntityModels;
-use n3dsr_pose::model::Model;
+use lcer_assets::entitymodel::EntityModels;
+use lcer_pose::model::Model;
 
 mod state;
 

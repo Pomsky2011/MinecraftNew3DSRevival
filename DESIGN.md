@@ -1,4 +1,4 @@
-# Minecraft New 3DS Revival: design specification
+# LCE Revival: design specification
 
 Status: **draft** (2026-10-22), for review. Nothing is built yet.
 
@@ -68,18 +68,18 @@ assets and is never redistributed.
 Two parts (decided §13): a mod that confirms ownership from inside the running game, and a
 converter the player runs afterwards on the game files the player's launcher installed.
 
-3.1. **The mod (`n3dsr-export`)**, one build per release, on the Fabric Loader family: Fabric for
+3.1. **The mod (`lcer-export`)**, one build per release, on the Fabric Loader family: Fabric for
 1.14 onward, Legacy Fabric for 1.13.2, Ornithe for 1.13 and 1.13.1 (neither of the others reaches
 them). It does only what proving ownership needs (decided §13):
 - it shows in Mod Menu (and the like), and opening its config screen starts the build setup; it
-  also runs on a client command (`/n3dsr export`), and on a launch argument, at the title screen
+  also runs on a client command (`/lcer export`), and on a launch argument, at the title screen
   and then quitting, for scripts and for building many releases in a row;
 - it checks ownership (§2.2);
-- it writes a proof file, `<config dir>/n3dsr/proofs/<release>.json` (decided §13; the config
-  dir is the one Rust's `dirs` crate gives, `~/.config` on Linux, so `n3dsr-build` finds it): the
+- it writes a proof file, `<config dir>/lce-revival/proofs/<release>.json` (decided §13; the config
+  dir is the one Rust's `dirs` crate gives, `~/.config` on Linux, so `lcer-build` finds it): the
   account's name and UUID, the release, the time, and the paths and SHA-256s of the client jar and
   asset index the game is running from, and where the asset objects are. Then it tells the
-  player the `n3dsr-build` command to run next. The client jar is the one on the classpath with
+  player the `lcer-build` command to run next. The client jar is the one on the classpath with
   `net/minecraft/client/main/Main.class` (never obfuscated; Fabric's remapped copy isn't on the
   classpath); the asset folders are the ones the game was started with, kept by a mixin on
   `Minecraft`'s constructor, since the game doesn't keep them.
@@ -102,7 +102,7 @@ account, and the proof's client jar and asset index SHA-1s matched Mojang's publ
 standard library (a 17 MB jar of some 14,000 classes, most unused); and its runtime lives in
 `org.rustlang.*`, which would clash with another mod built the same way unless relocated (§12).
 
-3.2. **The converter (`n3dsr-build`, Rust, on the PC)** takes a proof file, checks the jar and
+3.2. **The converter (`lcer-build`, Rust, on the PC)** takes a proof file, checks the jar and
 asset index against the SHA-256s in it, and reads the game's files from where the player's launcher
 installed them: the client jar, and the asset objects (sounds, and all language files but
 `en_us`, which aren't in the jar). It downloads nothing. Since it parses the jar itself, it parses
@@ -127,7 +127,7 @@ each release's formats itself.
 
 3.4.1. **The app's icon is end stone** (decided §13), from the player's own jar
 (`assets/minecraft/textures/block/end_stone.png`, the same path in every release from 1.13): the
-48×48 icon by nearest-neighbour ×3, the 24×24 by averaging the 48×48's 2×2 blocks. `n3dsr-build`
+48×48 icon by nearest-neighbour ×3, the 24×24 by averaging the 48×48's 2×2 blocks. `lcer-build`
 makes both, since `smdhtool`'s own small icon averages each block's top-left and bottom-right
 pixels twice and the other two never. Builds without a proof keep libctru's default icon.
 
@@ -139,8 +139,8 @@ filters (`filter.block`, hiding lower packs' files). At build time the stack is 
 `programmer_art`, and `file/<name>` from `resourcepacks/`; packs that mods provide are left out,
 with a warning), so the proof records the game directory (proof format 2). Packs can also be
 dropped on the SD card and chosen in the game, converted on the 3DS when chosen. The pack stack
-and all the texture conversion below therefore live in a crate both run, `n3dsr-assets` (3DS and
-PC, pure Rust: `png`, `zip`), with `n3dsr-build` a front end to it.
+and all the texture conversion below therefore live in a crate both run, `lcer-assets` (3DS and
+PC, pure Rust: `png`, `zip`), with `lcer-build` a front end to it.
 
 3.6. **Textures** (decided §13): everything, in step 2c.
 - Atlases are built from the stack's `atlases/*.json` (1.19.3 onward; earlier releases' atlas
@@ -208,7 +208,7 @@ PC, pure Rust: `png`, `zip`), with `n3dsr-build` a front end to it.
 `createBodyLayer`, gathered by `LayerDefinitions.createRoots`, from 1.17; built in the model's
 constructor before), so it's taken by running that code, never written into ours:
 - A helper program, built in `mod/` beside the mod (Mojang's names in its source, remapped to
-  intermediary by Loom as the mod is), which `n3dsr-build` runs on a JVM against Fabric's own
+  intermediary by Loom as the mod is), which `lcer-build` runs on a JVM against Fabric's own
   intermediary copy of the game (`.fabric/remappedJars/…/client-intermediary.jar`) and the
   launcher's libraries. The mod adds that jar's path and SHA-256 to the proof, and the build checks
   it as it checks the client jar. Legacy Fabric and Ornithe (1.13.x) remap to their own
@@ -258,17 +258,17 @@ constructor before), so it's taken by running that code, never written into ours
 
 | Crate | Runs on | Holds |
 | --- | --- | --- |
-| `n3dsr-build` | PC | §3.2–3.4 |
-| `n3dsr-pose` | 3DS and PC | entity models posed as Java poses them: keyframe and procedural animation (§3.8). Draws nothing: the client draws the poses, the PC tests them. |
-| `n3dsr-core` | 3DS and PC | the game: registries, blocks, chunks, the world, entities, ticking, world generation, saves. No 3DS code: it builds and tests on a PC (§11). |
-| `n3dsr-protocol` | 3DS and PC | Java's packets, as types and codecs |
-| `n3dsr-server` | 3DS and PC | the integrated server: `core` driven at 20 ticks a second, speaking `protocol` |
-| `n3dsr-client` | 3DS | rendering, input, sound, the interface; speaks `protocol` |
+| `lcer-build` | PC | §3.2–3.4 |
+| `lcer-pose` | 3DS and PC | entity models posed as Java poses them: keyframe and procedural animation (§3.8). Draws nothing: the client draws the poses, the PC tests them. |
+| `lcer-core` | 3DS and PC | the game: registries, blocks, chunks, the world, entities, ticking, world generation, saves. No 3DS code: it builds and tests on a PC (§11). |
+| `lcer-protocol` | 3DS and PC | Java's packets, as types and codecs |
+| `lcer-server` | 3DS and PC | the integrated server: `core` driven at 20 ticks a second, speaking `protocol` |
+| `lcer-client` | 3DS | rendering, input, sound, the interface; speaks `protocol` |
 
-Beside the workspace, in `mod/`: the ownership mod, `n3dsr-export` (§3.1), a Gradle build of its
+Beside the workspace, in `mod/`: the ownership mod, `lcer-export` (§3.1), a Gradle build of its
 Java and of a Rust crate compiled for the JVM by its own pinned toolchain (§10.4).
 
-Packages are prefixed `n3dsr-` (a crate named `core` would clash with Rust's own); the text below
+Packages are prefixed `lcer-` (a crate named `core` would clash with Rust's own); the text below
 uses the short names.
 
 4.2. **Singleplayer is a client and an integrated server in one process**, as in Java: the
@@ -330,7 +330,7 @@ has none), and `StrictMath` where Java uses it, so physics and generation round 
 
 6.1. **Java's format**, as the build base writes it: a world folder of `level.dat`, region files
 (`.mca`, Anvil: chunks as zlib-compressed NBT, sectors of 4 KiB), POI regions (1.14 onward),
-entity regions (1.17 onward), player data; the data version of the build base. On the SD card under `/3ds/n3dsr/saves/`.
+entity regions (1.17 onward), player data; the data version of the build base. On the SD card under `/3ds/lce-revival/saves/`.
 
 6.1.1. A chunk too big for its region file (over 255 sectors, about 1 MB compressed: a chest of
 books of random 3-byte characters will do it) is written as Java does from 1.15, to an `.mcc`
@@ -495,7 +495,7 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   foundations (Java's random generators) in parallel.
 - 2026-10-23 (user): step 2 converts everything in §3.3. The game's files come from a mod in the
   player's own running game (Fabric, Legacy Fabric for 1.13.2, Ornithe for 1.13 and 1.13.1), which
-  checks ownership with Mojang through the game's session; the player runs `n3dsr-build` on the
+  checks ownership with Mojang through the game's session; the player runs `lcer-build` on the
   export afterwards (§3). The mod is Rust compiled to JVM bytecode where that works, built per
   release by Stonecutter (§3.1.1). Mod Menu's config screen, a client command and a launch
   argument all start an export.
@@ -523,7 +523,7 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   against the game's player (§3.8).
 - 2026-10-24 (user): procedural animation (`setupAnim`) reimplemented in Rust per model family,
   not run from the game or exported as data, each family checked against the real code's poses;
-  it lives in a new pure-Rust crate for PC and 3DS, `n3dsr-pose`, not in `client`; the keyframe
+  it lives in a new pure-Rust crate for PC and 3DS, `lcer-pose`, not in `client`; the keyframe
   player moves there too, `assets` keeping the data and its format (§3.8). The entities the helper
   can't yet export come first.
 - 2026-10-24 (user): `Mth`'s sine table in `core`, filled by `build.rs` on the PC and baked in as a
@@ -540,10 +540,10 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
 - 2026-10-23 (user): the app's icon is the player's end stone texture, the small one averaged
   down from the large (§3.4.1).
 - 2026-10-23 (user): the mod's proofs go in our config directory; its config screen waits for a
-  "Check ownership" press; the launch argument is `-Dn3dsr.export=true`; Mod Menu is optional.
+  "Check ownership" press; the launch argument is `-Dlcer.export=true`; Mod Menu is optional.
 - 2026-10-23 (user): `rustc_codegen_jvm` is used for the mod (§3.1.1). The mod does only what
   proving ownership needs, checking it as online-mode servers do (`join`, `hasJoined`), and writes
-  a proof; `n3dsr-build` reads the launcher-installed jar and assets itself (§3). The name stays,
+  a proof; `lcer-build` reads the launcher-installed jar and assets itself (§3). The name stays,
   though it breaks the Usage Guidelines' naming rule (§12).
 - 2026-10-23: the GPU through the `citro3d` Rust bindings, with `citro3d-sys` for what they lack
   (§10.1), after step 1 drew a textured cube in stereo on a New 3DS at 60 frames a second;
@@ -572,7 +572,7 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   options menu (§8.2): everything plays at 1.0 until there is one.
 - 2026-11-01 (user): block and block-state definitions come from the game, read at build time:
   a helper in the mod jar (as the entity model helper) walks the registry and writes a table
-  (every block, its properties, every state with its attributes) that `n3dsr-build` turns into
+  (every block, its properties, every state with its attributes) that `lcer-build` turns into
   `blocks.bin`; `core` loads it. Behaviour (ticks, interactions) stays written in `core`. `core`
   numbers states by its own dense internal IDs, mapping to Java's global state IDs at the edges
   (saves, protocol, parity tests); the table carries both. The first slice is every block of
@@ -584,7 +584,7 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   untouched, so a loaded and saved vanilla world loses nothing; that data goes stale where blocks
   change until each part is modelled. The first slice is the whole round trip: NBT, sections,
   region files (zlib, gzip, uncompressed and LZ4 read; zlib written; `.mcc` both ways), tested
-  against the player's own vanilla worlds (gitignored, via `N3DSR_TEST_WORLD`).
+  against the player's own vanilla worlds (gitignored, via `LCER_TEST_WORLD`).
 
 - 2026-11-01 (user): the game's native world format is our own, not Anvil, and Anvil (Java
   worlds) and the New Nintendo 3DS Edition's saves are converted at the edges. This amends §6.1
@@ -598,7 +598,7 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   The format itself is open (§12) until designed. The `core::nbt`, `chunk` and `region` modules
   are the Anvil edge.
 - 2026-11-30 (user): water and lava are meshed with the game's own corner-height rules, in our own
-  code (`n3dsr-mesh::fluid`); water first, with waterlogged blocks. What fluid a state holds comes
+  code (`lcer-mesh::fluid`); water first, with waterlogged blocks. What fluid a state holds comes
   from `core::block` (the `water`/`lava` `level`, `waterlogged`, kelp, seagrass, bubble columns),
   checked against the helper's fluid flag on every state; the helper now also writes
   `isSolid()` (`flags::SOLID`), which the corner averaging needs. Known gap: a fluid face is hidden
@@ -609,7 +609,7 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   prefix, the app's name, the SD and config paths, the mod id), after the current water test on
   hardware. "LCE" names the platforms, the legacy consoles of Legacy Console Edition: behaviour
   stays Java Edition parity (§1, PARITY.md), and nothing from LCE's own code is used. Targets in
-  order: the New 3DS first, then the Wii U, then the Xbox 360 (jailbroken). Until the rename, `n3dsr`
+  order: the New 3DS first, then the Wii U, then the Xbox 360 (jailbroken). Until the rename, `lcer`
   stays the prefix. What each target needs of the client and the asset converter, and PowerPC's
   big-endian byte order, are open (§12) until the Wii U is started; `core`, `protocol`, `server`,
   `assets`, `mesh` and `pose` stay free of any one console, as §4 already requires.
@@ -623,7 +623,7 @@ Each step its own commit, its tests passing.
 2. **Ownership and build** (§3), in parts: (a) the plumbing: a Fabric mod for 1.21.11 whose Java
    entrypoint calls Rust compiled to JVM bytecode, reading something real from the game, remapped
    and running; (b) the mod for 1.21.11: Mod Menu, command, launch argument, the ownership check,
-   the proof; (c) `n3dsr-build`: reading a proof, the jar and the assets; texture atlases;
+   the proof; (c) `lcer-build`: reading a proof, the jar and the assets; texture atlases;
    (d) models and blockstates; (e) sounds; (f) data packs, density functions as bytecode;
    (g) registries and language files; (h) the RomFS, `.3dsx` and `.cia`.
 3. **A Java world on screen**: a world copied from a PC, its region files read (§6) and rendered,

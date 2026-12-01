@@ -1,24 +1,24 @@
 {
 	"schemaVersion": 1,
-	"id": "n3dsr-export",
+	"id": "lcer-export",
 	"version": "${version}",
-	"name": "Minecraft New 3DS Revival: ownership check",
+	"name": "LCE Revival: ownership check",
 	"description": "Confirms with Mojang that this account owns Minecraft: Java Edition, so the New 3DS build can be made. Not an official Minecraft product; not approved by or associated with Mojang or Microsoft.",
 	"authors": [
 		"Alexander Re White"
 	],
 	"contact": {
-		"sources": "https://github.com/Pomsky2011/MinecraftNew3DSRevival"
+		"sources": "https://github.com/Pomsky2011/LCE-Revival"
 	},
 	"license": "GPL-3.0-or-later",
-	"icon": "assets/n3dsr-export/icon.png",
+	"icon": "assets/lcer-export/icon.png",
 	"environment": "client",
 	"entrypoints": {
 		"client": [
-			"io.github.pomsky2011.n3dsr.N3dsrExport"
+			"io.github.pomsky2011.lcer.LcerExport"
 		],
 		"modmenu": [
-			"io.github.pomsky2011.n3dsr.ModMenuIntegration"
+			"io.github.pomsky2011.lcer.ModMenuIntegration"
 		]
 	},
 	"depends": {
@@ -28,7 +28,7 @@
 		"fabric-api": "*"
 	},
 	"mixins": [
-		"n3dsr-export.mixins.json"
+		"lcer-export.mixins.json"
 	],
 	"suggests": {
 		"modmenu": "*"

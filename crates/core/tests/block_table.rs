@@ -1,4 +1,4 @@
-use n3dsr_core::block::*;
+use lcer_core::block::*;
 
 fn prop(name: &str, values: &[&str]) -> PropertyData {
     PropertyData {

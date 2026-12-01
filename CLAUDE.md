@@ -10,26 +10,26 @@ line-by-line ports of vanilla code).
 
 ## Status
 
-Early. `DESIGN.md` §14 step 1 is done: `n3dsr-client` draws a textured cube in stereo and prints
+Early. `DESIGN.md` §14 step 1 is done: `lcer-client` draws a textured cube in stereo and prints
 a hardware probe (cores, memory) on the bottom screen. Step 2's (a) and (b) are done: the
 ownership mod (`mod/`, 1.21.11) checks ownership and writes a proof, verified in the user's Prism
-instance. (c) is under way: `n3dsr-build` reads a proof, verifies the jar and asset index, builds the
-game's own resource pack stack (`n3dsr-assets`: Java's lookup, filter, overlay and format rules,
+instance. (c) is under way: `lcer-build` reads a proof, verifies the jar and asset index, builds the
+game's own resource pack stack (`lcer-assets`: Java's lookup, filter, overlay and format rules,
 from `options.txt`), makes the end stone icons, and builds all 15 atlases (sprites and sources as
 Java gathers them, Java's mipmaps verified identical, packed into RGB565/RGBA5551/RGBA4 GPU pages, top row first) and
 the textures outside them (one GPU texture each, padded; tall font sheets in strips; Realms left
 out; the panorama halved). 2d is done: block and item models baked bit-for-bit as vanilla bakes
 them (checked against vanilla's own baker on every model), written with blockstate selectors and
-item definitions to `romfs/models.bin` (postcard). 2e is written: `sounds.bin` and `effects.bin` (DSPADPCM at the DSP's rate), Vorbis music copied to `music/`, played by `crates/client/src/sound.rs` with software overflow (`DESIGN.md` §8.3); not yet heard on hardware. `core::block` holds the block and state table (`blocks.bin`, written by `n3dsr-build` from a
+item definitions to `romfs/models.bin` (postcard). 2e is written: `sounds.bin` and `effects.bin` (DSPADPCM at the DSP's rate), Vorbis music copied to `music/`, played by `crates/client/src/sound.rs` with software overflow (`DESIGN.md` §8.3); not yet heard on hardware. `core::block` holds the block and state table (`blocks.bin`, written by `lcer-build` from a
 helper in the mod jar that walks the registry; dense internal state ids, Java's mapped at the edges).
 `state_models.bin` pre-matches every state to its models. `core` reads and writes chunks:
 `nbt`, `chunk` (paletted sections; what isn't modelled yet is kept as NBT and written back), `region`
-(Anvil, `.mcc`); `N3DSR_TEST_WORLD=<a vanilla world folder> cargo test -p n3dsr-core --release --test
-vanilla_world -- --nocapture` loads and re-saves every chunk of one (add `N3DSR_TEST_OUT=<dir>` to
-write the re-saved regions out, to open in the game). `core::light` computes sky and block light; `N3DSR_TEST_WORLD=... cargo test -p n3dsr-core --release
+(Anvil, `.mcc`); `LCER_TEST_WORLD=<a vanilla world folder> cargo test -p lcer-core --release --test
+vanilla_world -- --nocapture` loads and re-saves every chunk of one (add `LCER_TEST_OUT=<dir>` to
+write the re-saved regions out, to open in the game). `core::light` computes sky and block light; `LCER_TEST_WORLD=... cargo test -p lcer-core --release
 --test vanilla_light -- --nocapture` compares it with a world's saved light (0.008% of cells differ,
 mostly around thin plants and leaves; cause open). Next: biomes and tints, the chunk mesher, then the
-client drawing a world (`DESIGN.md` §14 step 3). `n3dsr-core` has `JavaRandom`
+client drawing a world (`DESIGN.md` §14 step 3). `lcer-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
 wording); `PARITY.md` lists deliberate deviations from Java Edition.
 
@@ -37,10 +37,10 @@ wording); `PARITY.md` lists deliberate deviations from Java Edition.
 
 ```sh
 cargo test                                   # all PC crates (the client is excluded by default-members)
-cargo test -p n3dsr-core --test java_random  # one test file; add a test name to filter further
+cargo test -p lcer-core --test java_random  # one test file; add a test name to filter further
 cargo clippy --all-targets && cargo fmt --check
 cargo test --no-default-features --features mc1_X_Y   # another build base, once it exists
-cargo run -p n3dsr-build -- ~/.config/n3dsr/proofs/1.21.11.json  # convert from the user's proof
+cargo run -p lcer-build -- ~/.config/lce-revival/proofs/1.21.11.json  # convert from the user's proof
 java tools/vectors/JavaRandomVectors.java > crates/core/tests/data/java_random.txt  # regenerate vectors
 java tools/vectors/SrgbTables.java > crates/assets/src/srgb_tables.rs  # Java's sRGB tables, bit-exact
 java tools/vectors/MthSin.java > crates/core/tests/data/mth_sin.txt  # digest of Mth's sine table (core builds its own)
@@ -52,9 +52,9 @@ cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew animationVectors   # 
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # every model's setupAnim on sampled states (pose_vanilla.rs)
 ```
 
-`n3dsr-build` writes what it converts into the gitignored `assets/<release>/`: `romfs/` for the
+`lcer-build` writes what it converts into the gitignored `assets/<release>/`: `romfs/` for the
 app (atlas pages `atlases/<name>-<n>.bin`, header `N3TX` + tiled 16-bit levels, and their JSON
-index; `models.bin`, `n3dsr_assets::modeldata::ModelData` in postcard; `sounds.bin`, `n3dsr_assets::sound::Bank` in postcard, with `effects.bin` and `music/`), `preview/` PNGs of every page as packed and as the 3DS will show it (the user likes them
+index; `models.bin`, `lcer_assets::modeldata::ModelData` in postcard; `sounds.bin`, `lcer_assets::sound::Bank` in postcard, with `effects.bin` and `music/`), `preview/` PNGs of every page as packed and as the 3DS will show it (the user likes them
 opened in Gwenview), `vectors/` for parity tests (and the icon to
 `crates/client/icon.png`, also gitignored, where `cargo-3ds` finds it). It's Mojang's content
 derived from the player's jar: never commit it, and check `git status` shows none of it.
@@ -64,9 +64,9 @@ the ARM linker on `PATH`, so:
 
 ```sh
 source /etc/profile.d/devkit-env.sh && export PATH=$DEVKITARM/bin:$PATH
-cargo 3ds build -p n3dsr-client --release    # target/armv6k-nintendo-3ds/release/n3dsr-client.3dsx
-flatpak run org.azahar_emu.Azahar "$PWD/target/armv6k-nintendo-3ds/release/n3dsr-client.3dsx"
-curl -u USER:PASS -T target/armv6k-nintendo-3ds/release/n3dsr-client.3dsx ftp://3DS_IP:5000/3ds/
+cargo 3ds build -p lcer-client --release    # target/armv6k-nintendo-3ds/release/lcer-client.3dsx
+flatpak run org.azahar_emu.Azahar "$PWD/target/armv6k-nintendo-3ds/release/lcer-client.3dsx"
+curl -u USER:PASS -T target/armv6k-nintendo-3ds/release/lcer-client.3dsx ftp://3DS_IP:5000/3ds/
 ```
 
 The mod (`mod/`), whose Rust is built by `cargo-jvm` (installed from its backend checkout,
@@ -74,13 +74,13 @@ The mod (`mod/`), whose Rust is built by `cargo-jvm` (installed from its backend
 or 26, not 21 (Loom) or 27 (Gradle):
 
 ```sh
-cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew build      # build/libs/n3dsr-export-*.jar (remapped)
-cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew runClient  # dev client; the mod logs to "n3dsr-export"
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew build      # build/libs/lcer-export-*.jar (remapped)
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew runClient  # dev client; the mod logs to "lcer-export"
 cd mod/rust && cargo jvm build --release                              # the Rust alone
 ```
 
 Rust binds Java with `rcj`'s `#[jvm::class]`/`#[jvm::interface]` (`mod/rust/src/java.rs`), in
-Mojang's names. Java reaches the Rust as `n3dsr_export.n3dsr_export.<fn>`; a Rust `enum` reaches
+Mojang's names. Java reaches the Rust as `lcer_export.lcer_export.<fn>`; a Rust `enum` reaches
 Java as an interface with a class per variant (`Outcome.Proven`, `.value`). Check remapping with
 `javap -v` on the class inside `build/libs/*.jar`: Minecraft references must be `class_NNNN`.
 Backend gotchas, each found the hard way:
@@ -98,8 +98,8 @@ Backend gotchas, each found the hard way:
   Calling one halts the JVM (exit 134) without a word unless the game runs with
   `-Dorg.rustlang.debugUnwind=true`. Own only `String`s and byte buffers: walk lists as borrowed
   `&str` (`split`), build them as text. `sha1_smol` and `hmac-sha256` work. Before installing a
-  build, `python3 -I tools/jvm/dropcheck.py mod/rust/target/jvm-unknown-jvm/release/n3dsr_export.jar
-  n3dsr_export` must print nothing.
+  build, `python3 -I tools/jvm/dropcheck.py mod/rust/target/jvm-unknown-jvm/release/lcer_export.jar
+  lcer_export` must print nothing.
 - Rust declares no checked exceptions, so Java must `catch (Throwable)` and test the type.
 - Bulk byte work is slow (emulated memory; ~7 s to SHA-1 30 MB): background threads only.
 - Test the success path (Mojang confirming) in a real launcher; the dev client's session is fake,
@@ -113,7 +113,7 @@ Test vectors come from running the real thing through small Java programs. From 
 (`tools/vectors/`): output committed under `crates/*/tests/data/` or as generated source. From the
 game's own code (`mod/src/vectors/`, Gradle tasks on the dev classpath, reading the player's jar):
 output is Mojang-derived, so it goes in the gitignored `assets/<release>/vectors/`, and the Rust
-tests that read it pass with a note when it's absent. Floats are compared as raw bits. Model baking matches only because `n3dsr-assets/src/joml.rs`
+tests that read it pass with a note when it's absent. Floats are compared as raw bits. Model baking matches only because `lcer-assets/src/joml.rs`
 keeps JOML's operation order and property-flag paths (`fma` unfused, as the game runs it): never
 "simplify" its arithmetic. When such a
 test fails, suspect the harness too: Java's ImageIO brightens greyscale PNGs, the game's STB
@@ -166,19 +166,19 @@ add run-time version branching. `PARITY.md` entries carry a release range (`1.13
 
 ## Architecture (`DESIGN.md` §4)
 
-One Cargo workspace, crates under `crates/<short>/`, packages named `n3dsr-<short>` (a package
+One Cargo workspace, crates under `crates/<short>/`, packages named `lcer-<short>` (a package
 can't be called `core` without clashing with Rust's `core`):
 
 | Crate | Runs on | Role |
 | --- | --- | --- |
-| `n3dsr-export` (planned, `mod/`) | PC, in Minecraft | Fabric-family mod (Fabric 1.14+, Legacy Fabric 1.13.2, Ornithe 1.13/1.13.1), built per release with Stonecutter; Rust compiled to JVM bytecode via `rustc_codegen_jvm` where possible, Java only for entrypoints/mixins (decided). Does only the ownership check, as online-mode servers do (vanilla `join` → public `hasJoined`; never handle the token or call `api.minecraftservices.com`), and writes a proof file (account, release, jar/asset-index paths + SHA-1s). Triggered from Mod Menu's config screen, `/n3dsr export`, or a launch argument |
-| `n3dsr-assets` | 3DS + PC | Resource packs and asset conversion, run by `n3dsr-build` and by the 3DS app for packs added on the SD card (`DESIGN.md` §3.5), so pure Rust only. Its pack rules mirror Java's `FallbackResourceManager`: top pack wins, a pack's `filter` stops the search below it, `.mcmeta` only from the texture's pack or above, overlays last-listed first |
-| `n3dsr-build` | PC | Run by the player on a proof file: verifies the SHA-1s, reads the launcher-installed client jar and asset objects (no sign-in, no downloading), parses each release's formats itself; convert assets into RomFS (texture atlases in PICA200 formats, baked block-model quads, DSPADPCM/Vorbis audio, data packs compiled to binary tables, density functions compiled to bytecode); then build `.3dsx`/`.cia` |
-| `n3dsr-pose` | 3DS + PC | Entity models posed as Java poses them: keyframe animations (data from the helper) and procedural `setupAnim`, reimplemented per model family. Pure Rust, no drawing; parity-tested on the PC against the real code's poses |
-| `n3dsr-core` | 3DS + PC | The game itself: registries, chunks, world, entities, ticking, worldgen, saves. **Must contain no 3DS-specific code** so it builds and tests on a PC |
-| `n3dsr-protocol` | 3DS + PC | Java's packets as types and codecs |
-| `n3dsr-server` | 3DS + PC | Integrated server: `core` at 20 TPS, speaking `protocol` |
-| `n3dsr-client` | 3DS | Rendering through the `citro3d` Rust bindings (raw `citro3d-sys` for depth/alpha/blend state they don't wrap), input, `ndsp` sound, UI. Threads that must sit on a given core use libctru's `threadCreate`, since `std::thread` can't choose one; app threads go on cores 2 and 3 (`DESIGN.md` §4.4.1) |
+| `lcer-export` (planned, `mod/`) | PC, in Minecraft | Fabric-family mod (Fabric 1.14+, Legacy Fabric 1.13.2, Ornithe 1.13/1.13.1), built per release with Stonecutter; Rust compiled to JVM bytecode via `rustc_codegen_jvm` where possible, Java only for entrypoints/mixins (decided). Does only the ownership check, as online-mode servers do (vanilla `join` → public `hasJoined`; never handle the token or call `api.minecraftservices.com`), and writes a proof file (account, release, jar/asset-index paths + SHA-1s). Triggered from Mod Menu's config screen, `/lcer export`, or a launch argument |
+| `lcer-assets` | 3DS + PC | Resource packs and asset conversion, run by `lcer-build` and by the 3DS app for packs added on the SD card (`DESIGN.md` §3.5), so pure Rust only. Its pack rules mirror Java's `FallbackResourceManager`: top pack wins, a pack's `filter` stops the search below it, `.mcmeta` only from the texture's pack or above, overlays last-listed first |
+| `lcer-build` | PC | Run by the player on a proof file: verifies the SHA-1s, reads the launcher-installed client jar and asset objects (no sign-in, no downloading), parses each release's formats itself; convert assets into RomFS (texture atlases in PICA200 formats, baked block-model quads, DSPADPCM/Vorbis audio, data packs compiled to binary tables, density functions compiled to bytecode); then build `.3dsx`/`.cia` |
+| `lcer-pose` | 3DS + PC | Entity models posed as Java poses them: keyframe animations (data from the helper) and procedural `setupAnim`, reimplemented per model family. Pure Rust, no drawing; parity-tested on the PC against the real code's poses |
+| `lcer-core` | 3DS + PC | The game itself: registries, chunks, world, entities, ticking, worldgen, saves. **Must contain no 3DS-specific code** so it builds and tests on a PC |
+| `lcer-protocol` | 3DS + PC | Java's packets as types and codecs |
+| `lcer-server` | 3DS + PC | Integrated server: `core` at 20 TPS, speaking `protocol` |
+| `lcer-client` | 3DS | Rendering through the `citro3d` Rust bindings (raw `citro3d-sys` for depth/alpha/blend state they don't wrap), input, `ndsp` sound, UI. Threads that must sit on a given core use libctru's `threadCreate`, since `std::thread` can't choose one; app threads go on cores 2 and 3 (`DESIGN.md` §4.4.1) |
 
 Singleplayer = client + integrated server in one process, exchanging `protocol` messages over an
 in-memory queue (as Java does). Multiplayer swaps the queue for a socket; nothing else changes —
@@ -186,7 +186,7 @@ so client↔server communication must always go through `protocol` types, even i
 Worldgen and lighting run as background jobs a chunk at a time, never inside a tick.
 
 Worlds are saved in our own format (decided 2026-11-01; `DESIGN.md` §13, not designed yet) under
-`/3ds/n3dsr/saves/`; Java's Anvil worlds (region `.mca` files, NBT, `level.dat`) and the New
+`/3ds/lce-revival/saves/`; Java's Anvil worlds (region `.mca` files, NBT, `level.dat`) and the New
 Nintendo 3DS Edition's saves are converted at the edges (the 3DS Edition one way only, in: it is
 pre-flattening, so we never write it). Until the format exists, `core`'s `chunk`
 and `region` read and write Anvil.

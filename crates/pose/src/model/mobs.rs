@@ -1,8 +1,8 @@
 //! More mobs with a few lines of their own: iron and snow golems, parrots, shulkers,
 //! silverfish, spiders, vexes, villagers (and the wandering trader), witches, the wither.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth::triangle_wave;
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth::triangle_wave;
 
 use super::humanoid::{DEGREES, PI, QUARTER_TURN, cos, sin};
 use crate::state::{Parrot, ParrotPose, State};

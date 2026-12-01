@@ -5,9 +5,9 @@
 use std::fs::{self, File};
 use std::path::Path;
 
-use n3dsr_assets::image::Image;
-use n3dsr_assets::mipmap;
-use n3dsr_assets::sprite::{MipmapStrategy, Sprite};
+use lcer_assets::image::Image;
+use lcer_assets::mipmap;
+use lcer_assets::sprite::{MipmapStrategy, Sprite};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),

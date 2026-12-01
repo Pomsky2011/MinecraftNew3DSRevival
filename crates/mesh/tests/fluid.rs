@@ -3,13 +3,13 @@
 
 use std::collections::HashMap;
 
-use n3dsr_assets::modeldata::{ModelData, SpriteRef};
-use n3dsr_assets::statemodels::{FORMAT, Shape, StateModels};
-use n3dsr_core::biome::{
+use lcer_assets::modeldata::{ModelData, SpriteRef};
+use lcer_assets::statemodels::{FORMAT, Shape, StateModels};
+use lcer_core::biome::{
     BiomeData, BiomeId, BiomeTable, GrassModifier, TableData as BiomeTableData,
 };
-use n3dsr_core::block::*;
-use n3dsr_mesh::{Assets, Colormaps, FluidSprites, Quad, SectionMesh, World, mesh_section};
+use lcer_core::block::*;
+use lcer_mesh::{Assets, Colormaps, FluidSprites, Quad, SectionMesh, World, mesh_section};
 
 const AIR: StateId = StateId(0);
 const STONE: StateId = StateId(1);

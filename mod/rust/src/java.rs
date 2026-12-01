@@ -56,7 +56,7 @@ impl System {
 }
 
 // The mod's own Java: where a step of the check is logged and shown on the config screen.
-#[jvm::class("io.github.pomsky2011.n3dsr.OwnershipCheck", rename_all = "camelCase")]
+#[jvm::class("io.github.pomsky2011.lcer.OwnershipCheck", rename_all = "camelCase")]
 impl OwnershipCheck {
     #[jvm::static_method]
     pub fn step(message: *mut JString) {}
@@ -138,7 +138,7 @@ impl ModOrigin {
 // The mod's own Java.
 
 /// Where `MinecraftMixin` keeps the folders the game was started with.
-#[jvm::class("io.github.pomsky2011.n3dsr.GameFolders")]
+#[jvm::class("io.github.pomsky2011.lcer.GameFolders")]
 impl GameFolders {
     #[jvm::static_field(name = "folders")]
     pub fn folders() -> *mut FolderData {}
@@ -255,7 +255,7 @@ pub fn property(key: &str) -> Option<String> {
     rstr(System::get_property(jstr(key)))
 }
 
-/// A step of the check: logged to the game's log (`n3dsr-export`) and shown on the config screen,
+/// A step of the check: logged to the game's log (`lcer-export`) and shown on the config screen,
 /// by the mod's Java.
 pub fn log(message: &str) {
     OwnershipCheck::step(jstr(message))

@@ -1,6 +1,6 @@
-package io.github.pomsky2011.n3dsr.mixin;
+package io.github.pomsky2011.lcer.mixin;
 
-import io.github.pomsky2011.n3dsr.GameFolders;
+import io.github.pomsky2011.lcer.GameFolders;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.main.GameConfig;
 import org.spongepowered.asm.mixin.Mixin;
@@ -12,7 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 @Mixin(Minecraft.class)
 abstract class MinecraftMixin {
 	@Inject(method = "<init>", at = @At("RETURN"))
-	private void n3dsr$keepFolders(GameConfig config, CallbackInfo ci) {
+	private void lcer$keepFolders(GameConfig config, CallbackInfo ci) {
 		GameFolders.folders = config.location;
 	}
 }

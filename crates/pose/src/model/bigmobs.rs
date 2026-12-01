@@ -1,7 +1,7 @@
 //! The last, largest families: illagers, ravagers, striders, foxes, the ender dragon.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth::{self, java_min, triangle_wave, wrap_degrees};
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth::{self, java_min, triangle_wave, wrap_degrees};
 
 use super::humanoid::{
     DEGREES, Limbs, PI, QUARTER_TURN, cos, crossbow_charge, crossbow_hold, sin, swing_weapon_down,

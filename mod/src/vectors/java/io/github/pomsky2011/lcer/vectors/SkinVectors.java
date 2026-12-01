@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import java.io.PrintWriter;
@@ -9,7 +9,7 @@ import java.util.Random;
 import net.minecraft.client.renderer.texture.SkinTextureDownloader;
 
 /**
- * Parity vectors for n3dsr-assets' skin processing (DESIGN.md §13, 2026-10-25): what the game's
+ * Parity vectors for lcer-assets' skin processing (DESIGN.md §13, 2026-10-25): what the game's
  * skin downloader makes of 64×32 and 64×64 skins of noise, a few of them with the hat area fully
  * solid (the case its old-skin transparency hack clears). Each is {@code <height> <variant>} then
  * the input's and the output's texels as RGBA hex, rows top first.

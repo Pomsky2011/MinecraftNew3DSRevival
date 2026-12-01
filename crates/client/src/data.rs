@@ -1,20 +1,20 @@
-//! What `n3dsr-build` converted, loaded from the SD card: `models.bin`, and the blocks and items
-//! atlases (their GPU pages and index). For now from `sdmc:/3ds/n3dsr/<release>/`, the RomFS
+//! What `lcer-build` converted, loaded from the SD card: `models.bin`, and the blocks and items
+//! atlases (their GPU pages and index). For now from `sdmc:/3ds/lce-revival/<release>/`, the RomFS
 //! layout; step 2h puts it in the app itself.
 
 use std::collections::HashMap;
 use std::fs;
 
 use citro3d::texture::{ColorFormat, Face, Filter, Mode, Texture, TextureParameters, Wrap};
-use n3dsr_assets::entitymodel::EntityModels;
-use n3dsr_assets::modeldata::ModelData;
+use lcer_assets::entitymodel::EntityModels;
+use lcer_assets::modeldata::ModelData;
 use serde::Deserialize;
 
 #[cfg(feature = "mc1_21_11")]
 pub const RELEASE: &str = "1.21.11";
 
 pub fn root() -> String {
-    format!("sdmc:/3ds/n3dsr/{RELEASE}/")
+    format!("sdmc:/3ds/lce-revival/{RELEASE}/")
 }
 
 /// An atlas: its pages on the GPU, and where each sprite's frames are.
@@ -24,7 +24,7 @@ pub struct Atlas {
     pub sprites: Vec<Placement>,
 }
 
-/// The atlas index's per-sprite entry (`n3dsr_assets::stitch::Placement`).
+/// The atlas index's per-sprite entry (`lcer_assets::stitch::Placement`).
 #[derive(Deserialize)]
 pub struct Placement {
     pub id: String,
@@ -151,7 +151,7 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
     })
 }
 
-/// An `N3TX` page (`n3dsr_assets::stitch::Page::to_bytes`) as a GPU texture, its levels as built.
+/// An `N3TX` page (`lcer_assets::stitch::Page::to_bytes`) as a GPU texture, its levels as built.
 pub fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
     page_texture_in(bytes, false)
 }

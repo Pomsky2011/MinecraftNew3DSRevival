@@ -1,8 +1,8 @@
 //! Animals with code of their own: horses, donkeys and mules; cats and ocelots; chickens,
 //! rabbits, llamas, wolves, hoglins, dolphins.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth::{clamp, java_max, lerp, rot_lerp};
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth::{clamp, java_max, lerp, rot_lerp};
 
 use super::humanoid::{DEGREES, PI, QUARTER_TURN, cos, sin};
 use crate::state::State;

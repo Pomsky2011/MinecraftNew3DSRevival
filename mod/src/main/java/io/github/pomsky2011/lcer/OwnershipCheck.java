@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr;
+package io.github.pomsky2011.lcer;
 
 import com.mojang.authlib.exceptions.AuthenticationException;
 import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
@@ -6,7 +6,7 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
-import n3dsr_export.Outcome;
+import lcer_export.Outcome;
 import net.minecraft.client.Minecraft;
 import net.minecraft.util.Util;
 import org.slf4j.Logger;
@@ -14,7 +14,7 @@ import org.slf4j.LoggerFactory;
 
 /** Runs the Rust's ownership check off the render thread and reports back on it. */
 public final class OwnershipCheck {
-	static final Logger LOGGER = LoggerFactory.getLogger("n3dsr-export");
+	static final Logger LOGGER = LoggerFactory.getLogger("lcer-export");
 
 	/** The check's result: the proof's path, or why there isn't one. */
 	public record Result(String proof, String problem) {
@@ -23,7 +23,7 @@ public final class OwnershipCheck {
 		}
 
 		public String command() {
-			return n3dsr_export.n3dsr_export.command_for(proof);
+			return lcer_export.lcer_export.command_for(proof);
 		}
 	}
 
@@ -69,7 +69,7 @@ public final class OwnershipCheck {
 
 	private static Result check() {
 		try {
-			Outcome outcome = n3dsr_export.n3dsr_export.check();
+			Outcome outcome = lcer_export.lcer_export.check();
 			if (outcome instanceof Outcome.Proven proven) {
 				return new Result(proven.value, null);
 			}

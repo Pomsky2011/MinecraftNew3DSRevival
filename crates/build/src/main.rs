@@ -1,4 +1,4 @@
-//! `n3dsr-build`: converts the game files a proof names into the 3DS app's assets (DESIGN.md
+//! `lcer-build`: converts the game files a proof names into the 3DS app's assets (DESIGN.md
 //! §3.2–3.4). The player runs it on the proof the mod wrote.
 
 mod biome;
@@ -15,17 +15,17 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use n3dsr_assets::bake::{ModelState, Models, Octahedral, Sprites};
-use n3dsr_assets::entitymodel::{AtlasSprite, EntityModels};
-use n3dsr_assets::modeldata::{
+use lcer_assets::bake::{ModelState, Models, Octahedral, Sprites};
+use lcer_assets::entitymodel::{AtlasSprite, EntityModels};
+use lcer_assets::modeldata::{
     self, BakedModel, BlockStateData, Choice, ItemData, ModelData, SpriteRef,
 };
-use n3dsr_assets::pack::Pack;
-use n3dsr_assets::sound::{Clip, Registry, encode_effect};
-use n3dsr_assets::source::{AssetIndex, Layered, Zip};
-use n3dsr_assets::sprite::Sprite;
-use n3dsr_assets::stack::Stack;
-use n3dsr_assets::{atlas, model, options, pica, standalone, stitch};
+use lcer_assets::pack::Pack;
+use lcer_assets::sound::{Clip, Registry, encode_effect};
+use lcer_assets::source::{AssetIndex, Layered, Zip};
+use lcer_assets::sprite::Sprite;
+use lcer_assets::stack::Stack;
+use lcer_assets::{atlas, model, options, pica, standalone, stitch};
 use proof::Proof;
 
 /// The repository, which a player builds from: converted assets go in its gitignored `assets/`.
@@ -34,7 +34,7 @@ const REPOSITORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {
-    /// The proof the mod wrote, e.g. ~/.config/n3dsr/proofs/1.21.11.json.
+    /// The proof the mod wrote, e.g. ~/.config/lce-revival/proofs/1.21.11.json.
     proof: PathBuf,
     /// Development: only rewrite `romfs/blocks.bin` from this block table (what `./gradlew
     /// blockStates` writes in mod/), without the helper, the jar check or any other step.
@@ -433,8 +433,8 @@ fn item_models(json: &serde_json::Value, out: &mut BTreeSet<String>) {
 const MIP_LEVELS: u32 = 4;
 
 /// The helper in the mod's jar that writes the game's entity model geometry (DESIGN.md §3.8).
-const ENTITY_GEOMETRY: &str = "io.github.pomsky2011.n3dsr.EntityGeometry";
-const BLOCK_STATES: &str = "io.github.pomsky2011.n3dsr.BlockStates";
+const ENTITY_GEOMETRY: &str = "io.github.pomsky2011.lcer.EntityGeometry";
+const BLOCK_STATES: &str = "io.github.pomsky2011.lcer.BlockStates";
 
 /// Every entity model layer, from the game's own code run on the game's own Java against Fabric's
 /// intermediary copy of the game (DESIGN.md §3.8).
@@ -464,14 +464,14 @@ fn run_helper(proof: &Proof, out: &Path, class: &str, what: &str, files: &[&Path
         .stderr(std::process::Stdio::piped())
         .spawn()
         .with_context(|| format!("running {}", proof.java().display()))?;
-    // Its steps as they come (marked `n3dsr: `; the game's own logging shares stdout); the rest,
+    // Its steps as they come (marked `lcer: `; the game's own logging shares stdout); the rest,
     // and stderr, kept for if it fails.
     let stderr = helper.stderr.take().unwrap();
     let errors = std::thread::spawn(move || std::io::read_to_string(stderr).unwrap_or_default());
     let mut logged = String::new();
     for line in std::io::BufRead::lines(std::io::BufReader::new(helper.stdout.take().unwrap())) {
         let line = line?;
-        match line.strip_prefix("n3dsr: ") {
+        match line.strip_prefix("lcer: ") {
             Some(step) => println!("  helper {step}"),
             None => logged += &(line + "\n"),
         }
@@ -498,7 +498,7 @@ fn write_blocks(proof: &Proof, text: &Path, out: &Path) -> Result<()> {
     let table = block::parse(&fs::read_to_string(text)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
     let bytes = postcard::to_stdvec(&table)?;
-    n3dsr_core::block::BlockTable::from_bytes(&bytes)
+    lcer_core::block::BlockTable::from_bytes(&bytes)
         .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
     fs::write(out.join("romfs/blocks.bin"), &bytes)?;
     println!(
@@ -516,7 +516,7 @@ fn biomes(proof: &Proof, out: &Path) -> Result<()> {
     let jar = Zip::open(&proof.client_jar.path)?;
     let table = biome::read(&jar).map_err(|e| anyhow::anyhow!("biomes: {e}"))?;
     let bytes = postcard::to_stdvec(&table)?;
-    n3dsr_core::biome::BiomeTable::from_bytes(&bytes)
+    lcer_core::biome::BiomeTable::from_bytes(&bytes)
         .map_err(|e| anyhow::anyhow!("biomes.bin: {e}"))?;
     fs::write(out.join("romfs/biomes.bin"), &bytes)?;
     println!(
@@ -532,9 +532,9 @@ fn biomes(proof: &Proof, out: &Path) -> Result<()> {
 fn state_models(out: &Path) -> Result<()> {
     let models = ModelData::from_bytes(&fs::read(out.join("romfs/models.bin"))?)
         .map_err(|e| anyhow::anyhow!("models.bin: {e}"))?;
-    let table = n3dsr_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
+    let table = lcer_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
         .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
-    let matched = n3dsr_assets::statemodels::StateModels::build(&table, &models);
+    let matched = lcer_assets::statemodels::StateModels::build(&table, &models);
     let bytes = matched.to_bytes();
     fs::write(out.join("romfs/state_models.bin"), &bytes)?;
     println!(
@@ -625,7 +625,7 @@ fn colormaps(stack: &Stack, out: &Path) -> Result<()> {
         let found = stack
             .read("minecraft", &path)?
             .with_context(|| format!("no {path} in the pack stack"))?;
-        let image = n3dsr_assets::image::Image::decode_png(found.bytes.as_slice())?;
+        let image = lcer_assets::image::Image::decode_png(found.bytes.as_slice())?;
         anyhow::ensure!(
             (image.width, image.height) == (256, 256),
             "{path} is {} x {}, not 256 x 256",
@@ -717,7 +717,7 @@ fn sounds(stack: &Stack, out: &Path) -> Result<()> {
         let (mut effect, bytes) = result.unwrap_or_else(|error| {
             // Java plays nothing for such a file either.
             println!("Sound {} can't be read: {error}", file.location);
-            (n3dsr_assets::sound::silence(), Vec::new())
+            (lcer_assets::sound::silence(), Vec::new())
         });
         effect.offset = effects.len() as u32;
         stereo += usize::from(effect.channels.len() == 2);

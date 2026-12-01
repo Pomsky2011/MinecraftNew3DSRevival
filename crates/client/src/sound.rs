@@ -1,7 +1,7 @@
 //! Sound through the DSP (DESIGN.md §8.3). One thread owns everything `ndsp`: the game sends it
 //! requests and never waits. Effects are DSPADPCM, read from `effects.bin` into a cache in linear
 //! memory on first use, each on DSP channels of its own; when those run out, the rest are decoded
-//! and mixed here into one more channel (`n3dsr_assets::mixer`), so as many can play as in Java.
+//! and mixed here into one more channel (`lcer_assets::mixer`), so as many can play as in Java.
 //! Streamed sounds are Vorbis, decoded here a packet at a time.
 
 use std::collections::HashMap;
@@ -15,11 +15,11 @@ use std::sync::mpsc::{self, Receiver, Sender};
 
 use ctru::linear::LinearAllocator;
 use ctru_sys::{ndspAdpcmData, ndspWaveBuf};
+use lcer_assets::mixer::{self, Listener, MAX_SOUNDS, Placement, Source, Voice, gains};
+use lcer_assets::resample::DSP_RATE;
+use lcer_assets::sound::{Bank, Clip, Effect, Picked};
+use lcer_core::random::JavaRandom;
 use lewton::inside_ogg::OggStreamReader;
-use n3dsr_assets::mixer::{self, Listener, MAX_SOUNDS, Placement, Source, Voice, gains};
-use n3dsr_assets::resample::DSP_RATE;
-use n3dsr_assets::sound::{Bank, Clip, Effect, Picked};
-use n3dsr_core::random::JavaRandom;
 
 use crate::data;
 

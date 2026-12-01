@@ -3,7 +3,7 @@
 //! the keyframe animations it plays), then posed for each frame's render state.
 //! `tests/pose_vanilla` runs every layer bound here against the game's own code, bit for bit.
 
-use n3dsr_assets::entitymodel::{EntityModels, Layer};
+use lcer_assets::entitymodel::{EntityModels, Layer};
 
 use crate::state::State;
 use crate::{PartPose, rest};

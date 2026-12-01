@@ -1,8 +1,8 @@
 //! Creatures with code of their own: allays, axolotls, bees, blazes, elytra, evoker fangs,
 //! guardians, happy ghasts.
 
-use n3dsr_assets::entitymodel::Layer;
-use n3dsr_core::mth::{self, java_min, lerp, rot_lerp_rad};
+use lcer_assets::entitymodel::Layer;
+use lcer_core::mth::{self, java_min, lerp, rot_lerp_rad};
 
 use super::humanoid::{DEGREES, PI, QUARTER_TURN, cos, sin};
 use crate::state::State;

@@ -25,7 +25,7 @@ dependencies {
 }
 
 def rustDir = file('rust')
-def rustJar = layout.buildDirectory.file('rust/n3dsr-export-rust.jar')
+def rustJar = layout.buildDirectory.file('rust/lcer-export-rust.jar')
 
 // `cargo jvm package --lib` writes a self-contained jar: our classes and the runtime they need.
 def cargoJvm = tasks.register('cargoJvm', Exec) {
@@ -80,8 +80,8 @@ tasks.register('mipmapVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's mip levels for crates/assets/tests/mipmap_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.MipmapVectors'
-	def proof = "${System.getProperty('user.home')}/.config/n3dsr/proofs/${project.minecraft_version}.json"
+	mainClass = 'io.github.pomsky2011.lcer.vectors.MipmapVectors'
+	def proof = "${System.getProperty('user.home')}/.config/lce-revival/proofs/${project.minecraft_version}.json"
 	args proof, file("../assets/${project.minecraft_version}/vectors/mipmap").path
 }
 
@@ -89,8 +89,8 @@ tasks.register('blockModelVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's baked block models for crates/assets/tests/bake_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.BlockModelVectors'
-	def proof = "${System.getProperty('user.home')}/.config/n3dsr/proofs/${project.minecraft_version}.json"
+	mainClass = 'io.github.pomsky2011.lcer.vectors.BlockModelVectors'
+	def proof = "${System.getProperty('user.home')}/.config/lce-revival/proofs/${project.minecraft_version}.json"
 	def out = file("../assets/${project.minecraft_version}/vectors/block_models.txt")
 	doFirst { out.parentFile.mkdirs() }
 	args proof, out.path
@@ -100,8 +100,8 @@ tasks.register('modelSelectVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's model selection per state for crates/assets/tests/select_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.ModelSelectVectors'
-	def proof = "${System.getProperty('user.home')}/.config/n3dsr/proofs/${project.minecraft_version}.json"
+	mainClass = 'io.github.pomsky2011.lcer.vectors.ModelSelectVectors'
+	def proof = "${System.getProperty('user.home')}/.config/lce-revival/proofs/${project.minecraft_version}.json"
 	def out = file("../assets/${project.minecraft_version}/vectors/model_select.txt")
 	doFirst { out.parentFile.mkdirs() }
 	args proof, out.path
@@ -111,7 +111,7 @@ tasks.register('animationVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes the game's keyframe animations played on its models for crates/pose/tests/animation_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.AnimationVectors'
+	mainClass = 'io.github.pomsky2011.lcer.vectors.AnimationVectors'
 	def out = file("../assets/${project.minecraft_version}/vectors/animations")
 	doFirst { out.mkdirs() }
 	args out.path
@@ -121,7 +121,7 @@ tasks.register('skinVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes the game's skin processing of noise skins for crates/assets/tests/skin_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.SkinVectors'
+	mainClass = 'io.github.pomsky2011.lcer.vectors.SkinVectors'
 	def out = file("../assets/${project.minecraft_version}/vectors/skin.txt")
 	doFirst { out.parentFile.mkdirs() }
 	args out.path
@@ -131,7 +131,7 @@ tasks.register('poseVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes the game's entity models posed by their own setupAnim for crates/pose/tests/pose_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.PoseVectors'
+	mainClass = 'io.github.pomsky2011.lcer.vectors.PoseVectors'
 	def out = file("../assets/${project.minecraft_version}/vectors/poses")
 	doFirst { out.mkdirs() }
 	args out.path
@@ -139,9 +139,9 @@ tasks.register('poseVectors', JavaExec) {
 
 tasks.register('blockStates', JavaExec) {
 	group = 'verification'
-	description = "Runs the block state helper n3dsr-build runs, on the dev classpath, into build/block-states/."
+	description = "Runs the block state helper lcer-build runs, on the dev classpath, into build/block-states/."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.BlockStates'
+	mainClass = 'io.github.pomsky2011.lcer.BlockStates'
 	def out = layout.buildDirectory.dir('block-states').get().asFile
 	doFirst { out.mkdirs() }
 	workingDir = out
@@ -150,10 +150,10 @@ tasks.register('blockStates', JavaExec) {
 
 tasks.register('entityModels', JavaExec) {
 	group = 'verification'
-	description = "Runs the entity model helper n3dsr-build runs, on the dev classpath, into build/entity-models/."
+	description = "Runs the entity model helper lcer-build runs, on the dev classpath, into build/entity-models/."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.EntityGeometry'
-	systemProperty 'n3dsr.trace', '1'
+	mainClass = 'io.github.pomsky2011.lcer.EntityGeometry'
+	systemProperty 'lcer.trace', '1'
 	def out = layout.buildDirectory.dir('entity-models').get().asFile
 	doFirst { out.mkdirs() }
 	workingDir = out
@@ -164,8 +164,8 @@ tasks.register('itemModelVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's baked item models for crates/assets/tests/bake_items_vanilla.rs."
 	classpath = sourceSets.vectors.runtimeClasspath
-	mainClass = 'io.github.pomsky2011.n3dsr.vectors.ItemModelVectors'
-	def proof = "${System.getProperty('user.home')}/.config/n3dsr/proofs/${project.minecraft_version}.json"
+	mainClass = 'io.github.pomsky2011.lcer.vectors.ItemModelVectors'
+	def proof = "${System.getProperty('user.home')}/.config/lce-revival/proofs/${project.minecraft_version}.json"
 	def out = file("../assets/${project.minecraft_version}/vectors/item_models.txt")
 	doFirst { out.parentFile.mkdirs() }
 	args proof, out.path

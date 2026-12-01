@@ -1,5 +1,5 @@
 [package]
-name = "n3dsr-core"
+name = "lcer-core"
 description = "The game: registries, blocks, chunks, the world, entities, ticking, world generation, saves"
 version.workspace = true
 edition.workspace = true

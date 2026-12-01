@@ -1,6 +1,6 @@
 //! Where a playing sound sits and how loud it is, by Java's rules, and the software voice: what
 //! plays a sound once all the DSP's channels are taken (DESIGN.md §8.3). Pure, so it's tested on
-//! the PC; `n3dsr-client` feeds the results to `ndsp`.
+//! the PC; `lcer-client` feeds the results to `ndsp`.
 
 use crate::adpcm::{Coefficients, Decoder};
 

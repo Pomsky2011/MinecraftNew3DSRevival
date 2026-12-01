@@ -7,9 +7,9 @@
 use std::fs::{self, File};
 use std::io::Read;
 
-use n3dsr_assets::model::BlockState;
-use n3dsr_assets::modeldata::{BlockStateData, Choice};
-use n3dsr_core::random::{JavaRandom, position_seed};
+use lcer_assets::model::BlockState;
+use lcer_assets::modeldata::{BlockStateData, Choice};
+use lcer_core::random::{JavaRandom, position_seed};
 
 const VECTORS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -27,7 +27,7 @@ const POSITIONS: [[i32; 3]; 4] = [
 /// The blockstate file as `BlockStateData`, each "model" naming its place instead: the variant's
 /// or part's index in the high 16 bits, the choice's in the low.
 fn indexed(file: &BlockState) -> BlockStateData {
-    let choices = |list: &[n3dsr_assets::model::Weighted], at: usize| -> Vec<Choice> {
+    let choices = |list: &[lcer_assets::model::Weighted], at: usize| -> Vec<Choice> {
         list.iter()
             .enumerate()
             .map(|(i, w)| Choice {
@@ -99,7 +99,7 @@ fn matches_the_game_s_selection() {
             let got = if data
                 .variants
                 .iter()
-                .any(|(key, _)| n3dsr_assets::modeldata::variant_matches(key, &value))
+                .any(|(key, _)| lcer_assets::modeldata::variant_matches(key, &value))
             {
                 let m = models[0];
                 format!("v={}:{}", data.variants[(m >> 16) as usize].0, m & 0xFFFF)

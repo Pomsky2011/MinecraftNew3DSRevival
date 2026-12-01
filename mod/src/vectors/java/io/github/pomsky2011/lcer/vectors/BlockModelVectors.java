@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
 import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -43,7 +43,7 @@ import net.minecraft.resources.Identifier;
 import org.joml.Vector3fc;
 
 /**
- * Parity vectors for n3dsr-assets' model baking (DESIGN.md §3.7, §11.2): every model and
+ * Parity vectors for lcer-assets' model baking (DESIGN.md §3.7, §11.2): every model and
  * orientation the vanilla blockstates use, baked by the game's own geometry code, every quad
  * written out (floats as raw bits) for crates/assets/tests/bake_vanilla.rs to compare. Sprites
  * span a whole 16×16 "atlas", so the game's atlas UVs are the sprite-local ones we keep.
@@ -151,8 +151,8 @@ public final class BlockModelVectors {
 
 		private TextureAtlasSprite sprite(String name) {
 			return byName.computeIfAbsent(name, n -> {
-				SpriteContents contents = new SpriteContents(Identifier.withDefaultNamespace("n3dsr_vector"), new FrameSize(16, 16), new NativeImage(16, 16, false));
-				TextureAtlasSprite sprite = new TextureAtlasSprite(Identifier.withDefaultNamespace("n3dsr_vector"), contents, 16, 16, 0, 0, 0) {};
+				SpriteContents contents = new SpriteContents(Identifier.withDefaultNamespace("lcer_vector"), new FrameSize(16, 16), new NativeImage(16, 16, false));
+				TextureAtlasSprite sprite = new TextureAtlasSprite(Identifier.withDefaultNamespace("lcer_vector"), contents, 16, 16, 0, 0, 0) {};
 				textures.put(sprite, n);
 				return sprite;
 			});

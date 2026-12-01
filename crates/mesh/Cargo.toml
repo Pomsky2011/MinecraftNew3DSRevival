@@ -1,5 +1,5 @@
 [package]
-name = "n3dsr-mesh"
+name = "lcer-mesh"
 description = "Chunk sections turned into quads: culling, tints, light; pure Rust, on the PC and the 3DS"
 version.workspace = true
 edition.workspace = true
@@ -9,8 +9,8 @@ publish.workspace = true
 
 # Runs on the 3DS too, and is tested on the PC: pure Rust only.
 [dependencies]
-n3dsr-assets = { path = "../assets", default-features = false }
-n3dsr-core = { path = "../core", default-features = false }
+lcer-assets = { path = "../assets", default-features = false }
+lcer-core = { path = "../core", default-features = false }
 
 [dev-dependencies]
 png = "0.18"
@@ -19,4 +19,4 @@ serde_json = "1"
 # One feature per build base (DESIGN.md §5.6); the core build.rs checks exactly one is on.
 [features]
 default = ["mc1_21_11"]
-mc1_21_11 = ["n3dsr-assets/mc1_21_11", "n3dsr-core/mc1_21_11"]
+mc1_21_11 = ["lcer-assets/mc1_21_11", "lcer-core/mc1_21_11"]

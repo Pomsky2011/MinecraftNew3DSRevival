@@ -555,8 +555,8 @@ impl Wolf {
             t = 1.0;
         }
         let pi = std::f64::consts::PI as f32;
-        n3dsr_core::mth::sin((t * pi) as f64)
-            * n3dsr_core::mth::sin((t * pi * 11.0) as f64)
+        lcer_core::mth::sin((t * pi) as f64)
+            * lcer_core::mth::sin((t * pi * 11.0) as f64)
             * 0.15
             * pi
     }
@@ -800,7 +800,7 @@ impl FlightHistory {
         // `Mth.lerp(double, double, double)` with the float widened, and `Mth.rotLerp`.
         (
             y2 + partial_ticks as f64 * (y - y2),
-            n3dsr_core::mth::rot_lerp(partial_ticks, y_rot2, y_rot),
+            lcer_core::mth::rot_lerp(partial_ticks, y_rot2, y_rot),
         )
     }
 }

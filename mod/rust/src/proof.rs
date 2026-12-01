@@ -17,13 +17,13 @@ use crate::java::{
     self, FabricLoader, GameFolders, Instant, JObject, Minecraft, ModContainer, SharedConstants, Uuid, ZipFile,
 };
 
-/// Bumped when the proof's shape changes, so `n3dsr-build` can tell. 2 added `game_directory`; 3
+/// Bumped when the proof's shape changes, so `lcer-build` can tell. 2 added `game_directory`; 3
 /// `java`, `classpath`, `game_intermediary` and `mod_jar`, for the entity model helper (§3.8); 4
 /// hashes with SHA-256, not SHA-1, whose collisions can be made (the build runs these jars).
 const FORMAT: u32 = 4;
 
 /// The mod's id in `fabric.mod.json`.
-const MOD_ID: &str = "n3dsr-export";
+const MOD_ID: &str = "lcer-export";
 
 /// The client jar's one class Mojang never obfuscates: the game's entrypoint.
 const CLIENT_MAIN: &str = "net/minecraft/client/main/Main.class";
@@ -38,7 +38,7 @@ struct Proof {
     game_directory: String,
     client_jar: File,
     assets: Assets,
-    /// The Java the game runs on, which `n3dsr-build` runs the entity model helper on.
+    /// The Java the game runs on, which `lcer-build` runs the entity model helper on.
     java: JavaRuntime,
     /// This mod's jar, which holds the helper.
     mod_jar: File,
@@ -279,7 +279,7 @@ fn game_folders() -> Option<(String, String, String)> {
     }
 }
 
-/// `<config dir>/n3dsr/proofs`, where `n3dsr-build` looks (the `dirs` crate's config directory).
+/// `<config dir>/lce-revival/proofs`, where `lcer-build` looks (the `dirs` crate's config directory).
 fn proofs_dir() -> Result<PathBuf, String> {
     let os = java::property("os.name").unwrap_or_default().to_lowercase();
     let home = java::property("user.home").ok_or("no home directory")?;
@@ -292,7 +292,7 @@ fn proofs_dir() -> Result<PathBuf, String> {
             .filter(|dir| Path::new(dir).is_absolute())
             .map_or_else(|| Path::new(&home).join(".config"), PathBuf::from)
     };
-    Ok(config.join("n3dsr").join("proofs"))
+    Ok(config.join("lce-revival").join("proofs"))
 }
 
 /// SHA-256, streamed, logging the file, its progress every 8 MB, and the hash. Slow on the JVM

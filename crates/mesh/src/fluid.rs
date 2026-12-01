@@ -8,9 +8,9 @@
 //! included (a low flow beside a bottom slab); the table only knows whether a face is full, so only
 //! those hide it.
 
-use n3dsr_assets::modeldata::SpriteRef;
-use n3dsr_core::block::{BlockTable, Face, Fluid, FluidKind, Layer, StateId, flags};
-use n3dsr_core::mth;
+use lcer_assets::modeldata::SpriteRef;
+use lcer_core::block::{BlockTable, Face, Fluid, FluidKind, Layer, StateId, flags};
+use lcer_core::mth;
 
 use crate::{Assets, Quad, SectionMesh, World, colour, direction_shade};
 

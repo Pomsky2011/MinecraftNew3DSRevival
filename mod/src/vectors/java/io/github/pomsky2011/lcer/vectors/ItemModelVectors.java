@@ -1,4 +1,4 @@
-package io.github.pomsky2011.n3dsr.vectors;
+package io.github.pomsky2011.lcer.vectors;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -55,7 +55,7 @@ import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import org.joml.Vector3fc;
 
 /**
- * Parity vectors for n3dsr-assets' item models (DESIGN.md §3.7, §11.2): every model the vanilla
+ * Parity vectors for lcer-assets' item models (DESIGN.md §3.7, §11.2): every model the vanilla
  * item definitions use, baked by the game's own code with the game's own items and blocks atlas
  * sprites (gathered by its SpriteSourceList from the player's jar), every quad written out
  * (floats as raw bits) for crates/assets/tests/bake_items_vanilla.rs. Generated item models'
@@ -200,7 +200,7 @@ public final class ItemModelVectors {
 
 		private TextureAtlasSprite sprite(String name, SpriteContents contents) {
 			return byName.computeIfAbsent(name, n -> {
-				TextureAtlasSprite sprite = new TextureAtlasSprite(Identifier.withDefaultNamespace("n3dsr_vector"), contents,
+				TextureAtlasSprite sprite = new TextureAtlasSprite(Identifier.withDefaultNamespace("lcer_vector"), contents,
 					contents.width(), contents.height(), 0, 0, 0) {};
 				textures.put(sprite, n);
 				return sprite;

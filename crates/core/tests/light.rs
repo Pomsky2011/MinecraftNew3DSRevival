@@ -1,7 +1,7 @@
-use n3dsr_core::block::*;
-use n3dsr_core::chunk::Chunk;
-use n3dsr_core::light::Light;
-use n3dsr_core::nbt::{Compound, Tag};
+use lcer_core::block::*;
+use lcer_core::chunk::Chunk;
+use lcer_core::light::Light;
+use lcer_core::nbt::{Compound, Tag};
 
 const AIR: StateId = StateId(0);
 const STONE: StateId = StateId(1);

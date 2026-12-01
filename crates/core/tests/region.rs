@@ -2,9 +2,9 @@ use std::io::{Cursor, Write};
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use n3dsr_core::nbt::{Compound, Tag};
-use n3dsr_core::random::JavaRandom;
-use n3dsr_core::region::{Error, Region};
+use lcer_core::nbt::{Compound, Tag};
+use lcer_core::random::JavaRandom;
+use lcer_core::region::{Error, Region};
 
 fn chunk(marker: i32, bulk: usize, seed: i64) -> Compound {
     // Incompressible filler (random bytes) when a test wants a chunk of a given size.
@@ -117,7 +117,7 @@ fn raw(method: u8, packed: &[u8]) -> Vec<u8> {
 #[test]
 fn other_compression_methods_are_read() {
     let tag = chunk(5, 300, 5);
-    let nbt = n3dsr_core::nbt::write("", &tag).unwrap();
+    let nbt = lcer_core::nbt::write("", &tag).unwrap();
 
     let mut gzip = GzEncoder::new(Vec::new(), Compression::default());
     gzip.write_all(&nbt).unwrap();
@@ -150,7 +150,7 @@ fn other_compression_methods_are_read() {
 
 #[test]
 fn damaged_entries_are_ignored_or_refused_never_trusted() {
-    let mut bytes = raw(3, &n3dsr_core::nbt::write("", &chunk(1, 0, 1)).unwrap());
+    let mut bytes = raw(3, &lcer_core::nbt::write("", &chunk(1, 0, 1)).unwrap());
     // Slot 1 points into the header, slot 2 far past the end.
     bytes[4..8].copy_from_slice(&(1u32 << 8 | 1).to_be_bytes());
     bytes[8..12].copy_from_slice(&(900u32 << 8 | 1).to_be_bytes());

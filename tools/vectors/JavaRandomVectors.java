@@ -1,4 +1,4 @@
-// Writes test vectors for n3dsr-core's JavaRandom from the JDK's own java.util.Random.
+// Writes test vectors for lcer-core's JavaRandom from the JDK's own java.util.Random.
 // Run from the repository root:
 //   java tools/vectors/JavaRandomVectors.java > crates/core/tests/data/java_random.txt
 //

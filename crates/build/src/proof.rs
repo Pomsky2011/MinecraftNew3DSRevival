@@ -207,7 +207,7 @@ mod tests {
             "java": {"home": "/j", "version": "21.0.8"},
             "classpath": [{"path": "/a/lib.jar", "sha256": "ef"}, {"path": "/a/client.jar", "sha256": "ab"}],
             "game_intermediary": [{"path": "/g/client-intermediary.jar", "sha256": "01"}],
-            "mod_jar": {"path": "/g/mods/n3dsr-export.jar", "sha256": "23"}}"#,
+            "mod_jar": {"path": "/g/mods/lcer-export.jar", "sha256": "23"}}"#,
         )
         .unwrap();
         let proof = Proof::read(&path).unwrap();

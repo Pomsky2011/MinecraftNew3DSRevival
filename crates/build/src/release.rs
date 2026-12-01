@@ -2,7 +2,7 @@
 
 use anyhow::{Result, bail};
 
-/// Releases this source implements, one per `mc*` feature of `n3dsr-core` (a test keeps the two
+/// Releases this source implements, one per `mc*` feature of `lcer-core` (a test keeps the two
 /// in step). Newest first.
 pub const SUPPORTED: &[&str] = &["1.21.11"];
 

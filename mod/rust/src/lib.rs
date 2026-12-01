@@ -1,5 +1,5 @@
 //! The ownership mod's logic (DESIGN.md §3.1), compiled to JVM bytecode. Java reaches it as the
-//! class `n3dsr_export.n3dsr_export`; it reaches Minecraft through `java`'s bindings, written in
+//! class `lcer_export.lcer_export`; it reaches Minecraft through `java`'s bindings, written in
 //! Mojang's names, which Loom remaps to the runtime's (§3.1.1).
 
 #![feature(extern_types)]
@@ -18,9 +18,9 @@ pub enum Outcome {
     Refused(*mut JString),
 }
 
-/// Whether the game was launched to check ownership and quit (`-Dn3dsr.export=true`).
+/// Whether the game was launched to check ownership and quit (`-Dlcer.export=true`).
 pub fn launch_requested() -> bool {
-    java::property("n3dsr.export").as_deref() == Some("true")
+    java::property("lcer.export").as_deref() == Some("true")
 }
 
 /// Checks that the signed-in account owns the game, then writes the proof (DESIGN.md §2.2,
@@ -36,5 +36,5 @@ pub fn check() -> Outcome {
 /// The command that builds the 3DS app from a proof.
 pub fn command_for(proof: *mut JString) -> *mut JString {
     let proof = java::rstr(proof).unwrap_or_default();
-    jstr(&format!("n3dsr-build \"{proof}\""))
+    jstr(&format!("lcer-build \"{proof}\""))
 }

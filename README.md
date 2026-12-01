@@ -1,4 +1,4 @@
-# Minecraft New 3DS Revival
+# LCE Revival
 
 A from-scratch Minecraft for the New Nintendo 3DS that behaves like Java Edition: the same blocks,
 mobs, redstone and world generation as the Java release you build it from, with Java's worlds and,
