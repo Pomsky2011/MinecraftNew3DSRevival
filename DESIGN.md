@@ -605,6 +605,14 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   only by a full neighbour face, where the game also hides it behind partial ones (a low flow beside
   a bottom slab). Translucent sorting, then animating every atlas sprite (their frames are already
   in the atlas), come after.
+- 2026-12-01 (user): the project will be renamed LCE Revival, everything included (repo folder, crate
+  prefix, the app's name, the SD and config paths, the mod id), after the current water test on
+  hardware. "LCE" names the platforms, the legacy consoles of Legacy Console Edition: behaviour
+  stays Java Edition parity (§1, PARITY.md), and nothing from LCE's own code is used. Targets in
+  order: the New 3DS first, then the Wii U, then the Xbox 360 (jailbroken). Until the rename, `n3dsr`
+  stays the prefix. What each target needs of the client and the asset converter, and PowerPC's
+  big-endian byte order, are open (§12) until the Wii U is started; `core`, `protocol`, `server`,
+  `assets`, `mesh` and `pose` stay free of any one console, as §4 already requires.
 
 ## 14. Steps
 
