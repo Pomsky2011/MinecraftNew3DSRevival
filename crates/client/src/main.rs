@@ -75,7 +75,10 @@ fn main() {
 
     probe::report(&mut apt);
     println!("\nLoading from {}…", data::root());
-    let mut gpu = citro3d::Instance::new().expect("citro3d didn't start");
+    // The GPU's command buffer: libctru drops commands without a word once it is full, and the
+    // default 256 KB is not enough for a frame of a few hundred sections drawn twice with the sky,
+    // so terrain at the end of the frame came and went.
+    let mut gpu = citro3d::Instance::with_cmdbuf_size(CMD_BUFFER).expect("citro3d didn't start");
     let loaded = (|| {
         Ok::<_, String>((
             data::load_models()?,
@@ -230,6 +233,8 @@ fn main() {
     let mut walked = 0.0f32;
     let (mut look_yaw, mut look_pitch) = (0.0f32, 0.0f32);
     let mut frame_count = 0u32;
+    // What fraction of the GPU's command buffer the last world frame used.
+    let mut cmd_usage = 0.0f32;
     // When the shown animation started, in frames.
     let mut animation_start = 0u32;
     let mut shown_ticks = u32::MAX;
@@ -534,7 +539,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ntap bottom screen: {:<22}",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ngpu commands {:.0}% of {} KB  tap bottom screen: {:<22}",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -577,6 +582,8 @@ fn main() {
                     view.last_mesh_ms,
                     view.last_mesh_sections,
                     view.pending.len(),
+                    cmd_usage * 100.0,
+                    CMD_BUFFER / 1024,
                     LAYERS[usize::from(view.layer)]
                 );
             }
@@ -891,6 +898,9 @@ fn main() {
                         };
                     }
                 }
+                // How much of the command buffer this frame took, for the readout.
+                // SAFETY: a plain query.
+                cmd_usage = unsafe { citro3d_sys::C3D_GetCmdBufUsage() };
                 frame
             });
             continue;
@@ -1421,6 +1431,9 @@ struct Ctx<'a> {
     atlas: &'a data::Atlas,
     attributes: &'a attrib::Info,
 }
+
+/// The size of the GPU's command buffer, in bytes (the default is 0x40000).
+const CMD_BUFFER: usize = 0x10_0000;
 
 /// How far the player reaches, in blocks (creative's).
 const REACH: f64 = 5.0;
