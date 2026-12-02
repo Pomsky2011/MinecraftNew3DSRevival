@@ -33,7 +33,6 @@ use citro3d::{attrib, buffer, shader, texenv};
 use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
-use lcer_core::block::BlockTable;
 use lcer_core::clock::TickClock;
 use lcer_core::mth;
 use lcer_core::physics::{Env, Player, Vec3};
@@ -440,6 +439,8 @@ fn main() {
                             sections,
                             edit: built.edit,
                             rules: lcer_core::placement::Rules::builtin(),
+                            cues: Vec::new(),
+                            steps: Default::default(),
                             hotbar,
                             slot: 0,
                             target: None,
@@ -520,6 +521,26 @@ fn main() {
                 attributes: &attributes,
             };
             view.advance(held, down, &controls, &ctx);
+            if let Some(sound) = &mut sound {
+                for cue in view.cues.drain(..) {
+                    let pitch = if cue.random_pitch {
+                        // `1 + (random - random) * 0.4`, as the game draws it.
+                        let random = sound.random();
+                        let (a, b) = (random.next_float(), random.next_float());
+                        1.0 + (a - b) * 0.4
+                    } else {
+                        cue.pitch
+                    };
+                    sound.play(&cue.event, cue.volume, pitch, Some(cue.at));
+                }
+                let eye = view.eye();
+                sound.set_listener(Listener {
+                    position: eye,
+                    right: [view.yaw.cos(), 0.0, -view.yaw.sin()],
+                });
+            } else {
+                view.cues.clear();
+            }
             // Sections replaced a few frames ago are finished with.
             view.retired.retain_mut(|(age, _)| {
                 *age += 1;
@@ -1440,6 +1461,17 @@ const LAYERS: [&str; 7] = [
 ];
 
 /// What the world mode reads when it changes a block.
+/// A sound a frame made, for the main loop to play.
+struct Cue {
+    event: String,
+    volume: f32,
+    pitch: f32,
+    /// The game draws the pitch itself (swimming, splashing); the main loop does.
+    random_pitch: bool,
+    /// In the view's coordinates (the world less its origin).
+    at: [f32; 3],
+}
+
 struct Ctx<'a> {
     models: &'a lcer_assets::modeldata::ModelData,
     assets: &'a world::Assets,
@@ -1497,6 +1529,10 @@ struct WorldView {
     hotbar: [&'static str; 9],
     /// How block items place (the game's rules, found from its own placement).
     rules: lcer_core::placement::Rules,
+    /// Sounds made this frame, for the main loop to play: event, volume, pitch, where.
+    cues: Vec<Cue>,
+    /// How far the walk has gone towards its next footstep.
+    steps: lcer_core::stepsound::StepSounds,
     slot: usize,
     /// What the player is pointing at, as of the last frame.
     target: Option<lcer_core::raycast::Hit>,
@@ -1642,7 +1678,7 @@ impl WorldView {
         for _ in 0..self.clock.ticks_due() {
             self.prev_pos = self.pos;
             if self.walking {
-                self.walk(held, controls, ctx.assets.table());
+                self.walk(held, controls, ctx);
             } else {
                 self.tick(held, controls);
             }
@@ -1702,6 +1738,7 @@ impl WorldView {
     /// One tick of breaking and placing: the held buttons act at once and then every few ticks (the
     /// game's delays of 5 and 4).
     fn interact(&mut self, held: KeyPad, controls: &controls::Controls, ctx: &Ctx) {
+        use lcer_core::physics::Blocks;
         self.attack_delay = (self.attack_delay - 1).max(0);
         self.place_delay = (self.place_delay - 1).max(0);
         if !held.intersects(controls.attack) {
@@ -1719,6 +1756,15 @@ impl WorldView {
                     .block_by_name("minecraft:air")
                     .expect("air"),
             );
+            if let Some(old) = self.blocks.state(hit.block.0, hit.block.1, hit.block.2)
+                && !ctx
+                    .assets
+                    .table()
+                    .has_flag(old, lcer_core::block::flags::AIR)
+            {
+                let cue = ctx.assets.block_sounds().broken(old);
+                self.cue(cue, hit.block);
+            }
             self.edit_block(ctx, hit.block, air);
         }
         if held.intersects(controls.place) && self.place_delay == 0 {
@@ -1791,6 +1837,23 @@ impl WorldView {
             }
         }
         self.edit_block(ctx, at, state);
+        let cue = ctx.assets.block_sounds().placed(state);
+        self.cue(cue, at);
+    }
+
+    /// Queues a sound at the middle of a block.
+    fn cue(&mut self, cue: lcer_core::blocksound::Cue, at: (i32, i32, i32)) {
+        self.cues.push(Cue {
+            event: cue.event.to_string(),
+            volume: cue.volume,
+            pitch: cue.pitch,
+            random_pitch: false,
+            at: [
+                (at.0 - self.origin[0]) as f32 + 0.5,
+                at.1 as f32 + 0.5,
+                (at.2 - self.origin[1]) as f32 + 0.5,
+            ],
+        });
     }
 
     /// What the place `at` is like for a block being put there: water in it, and which neighbours
@@ -1968,7 +2031,8 @@ impl WorldView {
 
     /// One game tick of walking: the buttons as key presses, the player moved by the physics, the
     /// camera put at its eyes.
-    fn walk(&mut self, held: KeyPad, controls: &controls::Controls, table: &BlockTable) {
+    fn walk(&mut self, held: KeyPad, controls: &controls::Controls, ctx: &Ctx) {
+        let table = ctx.assets.table();
         // Minecraft's yaw is 0 facing +z; the view's is 0 facing -z.
         self.player.yaw = 180.0 - self.yaw.to_degrees();
         // The view's pitch is positive looking up; the game's is positive looking down.
@@ -1991,6 +2055,27 @@ impl WorldView {
         self.walk_dist_o = self.walk_dist;
         self.player.tick(&env, keys);
         self.walk_dist += self.player.walked;
+        // The sounds of the steps, a splash, a landing; the world is creative here, so no fall hurts.
+        let world = lcer_core::stepsound::World {
+            table,
+            blocks: &self.blocks,
+            sounds: ctx.assets.block_sounds(),
+        };
+        let at = self.player.position;
+        let heard = self.steps.play(&world, &self.player.events, false);
+        for sound in heard {
+            self.cues.push(Cue {
+                event: sound.event,
+                volume: sound.volume,
+                pitch: sound.pitch,
+                random_pitch: sound.random_pitch,
+                at: [
+                    (at.x - f64::from(self.origin[0])) as f32,
+                    at.y as f32,
+                    (at.z - f64::from(self.origin[1])) as f32,
+                ],
+            });
+        }
         self.bob_o = self.bob;
         self.bob += (self.player.bob_target - self.bob) * 0.4;
         if self.player.position.y < -80.0 {

@@ -58,7 +58,7 @@ impl Vec3 {
         )
     }
 
-    fn length(self) -> f64 {
+    pub fn length(self) -> f64 {
         self.length_sqr().sqrt()
     }
 
@@ -383,6 +383,41 @@ const STEP_HEIGHT: f32 = 0.6;
 /// Options' `sprintWindow`.
 const SPRINT_WINDOW: i32 = 7;
 
+/// What a move gives the sounds to work from (`Entity.applyMovementEmissionAndPlaySound`): how far
+/// it went, which blocks the feet are on, and what the body was doing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Emission {
+    pub moved: Vec3,
+    /// The velocity after the move, as the game's delta movement.
+    pub velocity: Vec3,
+    /// `getOnPosLegacy()` and `getOnPos()`.
+    pub legacy: (i32, i32, i32),
+    pub on_pos: (i32, i32, i32),
+    pub on_ground: bool,
+    /// The shift key is down (a discrete walker makes no steps on the ground).
+    pub shift: bool,
+    pub crouching: bool,
+    pub swimming: bool,
+    pub in_water: bool,
+}
+
+/// Something the player did that sounds are made for, in the order it happened.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// A move ended.
+    Step(Emission),
+    /// The body went into water, at this velocity.
+    Splash(Vec3),
+    /// The body landed after falling this far, onto the block at `legacy`.
+    Fall {
+        distance: f64,
+        at: (i32, i32, i32),
+        /// The block the feet are in (`playBlockFallSound`), which can differ from `at` by a block.
+        feet: (i32, i32, i32),
+        shift: bool,
+    },
+}
+
 /// The local player, in the state the game's client keeps between ticks.
 #[derive(Clone, Debug)]
 pub struct Player {
@@ -432,6 +467,8 @@ pub struct Player {
     /// Where the player was when the tick began, and the moves of this tick (from, to, the move asked).
     old_position: Vec3,
     moves: Vec<(Vec3, Vec3, Vec3)>,
+    /// What happened this tick that sounds follow.
+    pub events: Vec<Event>,
 }
 
 impl Player {
@@ -476,6 +513,7 @@ impl Player {
             auto_jump_time: 0,
             old_position: position,
             moves: Vec::new(),
+            events: Vec::new(),
         };
         player.bounds = player.make_bounds(position);
         player
@@ -910,11 +948,29 @@ impl Player {
         self.minor_horizontal_collision =
             self.horizontal_collision && self.horizontal_collision_minor(collided);
 
-        // The fall distance: nothing until the ground, then a fall adds what was dropped.
+        // The fall distance: a fall adds what was dropped (not in water), and the ground ends it.
+        // (A living body looks at the water first, so one that has just gone in splashes.)
+        if !self.in_water {
+            self.update_in_water(env);
+        }
+        if !self.in_water && collided.y < 0.0 {
+            self.fall_distance -= f64::from(collided.y as f32);
+        }
         if self.on_ground {
+            if self.fall_distance > 0.0 {
+                let at = self.on_pos(env, 0.2);
+                self.events.push(Event::Fall {
+                    distance: self.fall_distance,
+                    at,
+                    feet: (
+                        self.position.x.floor() as i32,
+                        (self.position.y - f64::from(0.2_f32)).floor() as i32,
+                        self.position.z.floor() as i32,
+                    ),
+                    shift: self.keys.shift,
+                });
+            }
             self.fall_distance = 0.0;
-        } else if collided.y < 0.0 {
-            self.fall_distance -= collided.y;
         }
         if self.horizontal_collision {
             self.velocity = Vec3::new(
@@ -926,6 +982,18 @@ impl Player {
         if movement.y != collided.y {
             self.land(env);
         }
+        let emission = Emission {
+            moved: collided,
+            velocity: self.velocity,
+            legacy: self.on_pos(env, 0.2),
+            on_pos: self.on_pos(env, 1.0E-5),
+            on_ground: self.on_ground,
+            shift: self.keys.shift,
+            crouching: self.crouching,
+            swimming: self.swimming,
+            in_water: self.in_water,
+        };
+        self.events.push(Event::Step(emission));
         let f = f64::from(self.block_speed_factor(env));
         self.velocity = self.velocity.multiply(f, 1.0, f);
     }
@@ -1537,6 +1605,21 @@ impl Player {
         self.was_eye_in_water && self.in_water
     }
 
+    /// `updateInWaterStateAndDoWaterCurrentPushing`: whether the body is in water now, the splash
+    /// of going in, and the push of a current.
+    fn update_in_water(&mut self, env: &Env) {
+        let was_in_water = self.in_water;
+        if self.update_fluid_height_and_push(env, FluidKind::Water, 0.014) {
+            if !was_in_water && !self.first_tick {
+                self.events.push(Event::Splash(self.velocity));
+            }
+            self.fall_distance = 0.0;
+            self.in_water = true;
+        } else {
+            self.in_water = false;
+        }
+    }
+
     fn is_in_shallow_water(&self) -> bool {
         self.in_water && !self.is_under_water()
     }
@@ -1546,12 +1629,7 @@ impl Player {
     fn base_tick(&mut self, env: &Env) {
         self.water_height = 0.0;
         self.lava_height = 0.0;
-        if self.update_fluid_height_and_push(env, FluidKind::Water, 0.014) {
-            self.fall_distance = 0.0;
-            self.in_water = true;
-        } else {
-            self.in_water = false;
-        }
+        self.update_in_water(env);
         // Lava in the overworld; the Nether's pushes three times as hard.
         self.update_fluid_height_and_push(env, FluidKind::Lava, 0.002_333_333_333_333_333_5);
 
@@ -1802,6 +1880,7 @@ impl Player {
     pub fn tick(&mut self, env: &Env, keys: Input) {
         self.old_position = self.position;
         self.moves.clear();
+        self.events.clear();
         self.walked = 0.0;
         self.base_tick(env);
 

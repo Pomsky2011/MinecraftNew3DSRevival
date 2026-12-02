@@ -10,6 +10,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.sounds.SoundEvent;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.AbortableIterationConsumer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -38,6 +41,16 @@ import net.minecraft.world.phys.AABB;
  * whole lane. {@link MovementTrace} writes the lanes into the trace, which is all a replay needs.
  */
 final class MovementLevel extends StubLevel {
+	/** The sounds played since they were last taken: id, volume and pitch bits, and where (hex doubles). */
+	final List<String> sounds = new ArrayList<>();
+
+	@Override
+	public void playSeededSound(Entity entity, double x, double y, double z, Holder<SoundEvent> sound, SoundSource source, float volume, float pitch, long seed) {
+		sounds.add(BuiltInRegistries.SOUND_EVENT.getKey(sound.value()) + " " + String.format("%08x %08x %016x %016x %016x",
+			Float.floatToRawIntBits(volume), Float.floatToRawIntBits(pitch),
+			Double.doubleToRawLongBits(x), Double.doubleToRawLongBits(y), Double.doubleToRawLongBits(z)));
+	}
+
 	/** The y of the floor's top face. */
 	static final int SURFACE = -60;
 

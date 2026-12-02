@@ -12,6 +12,7 @@ use lcer_assets::modeldata::{ModelData, SpriteRef};
 use lcer_assets::statemodels::StateModels;
 use lcer_core::biome::{BiomeId, BiomeTable, decode_section, quart_index};
 use lcer_core::block::{BlockTable, Layer, StateId};
+use lcer_core::blocksound::BlockSounds;
 use lcer_core::chunk::Chunk;
 use lcer_core::light::Light;
 use lcer_core::physics::Blocks;
@@ -33,6 +34,7 @@ pub struct Assets {
     colormaps: Colormaps,
     shapes: ShapeTable,
     support: SupportTable,
+    block_sounds: BlockSounds,
 }
 
 impl Assets {
@@ -123,6 +125,10 @@ impl Assets {
     pub fn support(&self) -> &SupportTable {
         &self.support
     }
+
+    pub fn block_sounds(&self) -> &BlockSounds {
+        &self.block_sounds
+    }
 }
 
 pub fn load_assets() -> Result<Assets, String> {
@@ -143,6 +149,8 @@ pub fn load_assets() -> Result<Assets, String> {
             .map_err(|e| format!("shapes.bin: {e}"))?,
         support: SupportTable::from_bytes(&read("support.bin")?)
             .map_err(|e| format!("support.bin: {e}"))?,
+        block_sounds: BlockSounds::from_bytes(&read("blocksounds.bin")?)
+            .map_err(|e| format!("blocksounds.bin: {e}"))?,
     })
 }
 

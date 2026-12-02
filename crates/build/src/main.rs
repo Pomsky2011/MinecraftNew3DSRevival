@@ -3,6 +3,7 @@
 
 mod biome;
 mod block;
+mod blocksound;
 mod icon;
 mod proof;
 mod release;
@@ -590,6 +591,38 @@ fn shapes(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The sounds blocks make, from the helper's dumps, as `blocksounds.bin` (after `blocks.bin` and
+/// `game-data/`).
+fn block_sounds(proof: &Proof, out: &Path) -> Result<()> {
+    let table = lcer_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
+        .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
+    let types = fs::read_to_string(out.join("game-data/sound_types.txt"))
+        .context("game-data/sound_types.txt (the game-data helper writes it)")?;
+    let info = fs::read_to_string(out.join("game-data/block_info.txt"))
+        .context("game-data/block_info.txt (the game-data helper writes it)")?;
+    let jar = Zip::open(&proof.client_jar.path)?;
+    let tag = |name: &str| tags::block_tag(&jar, name).map_err(|e| anyhow::anyhow!("tags: {e}"));
+    let sounds = blocksound::read(
+        &types,
+        &info,
+        &table,
+        &tag("inside_step_sound_blocks")?,
+        &tag("combination_step_sound_blocks")?,
+        &tag("crystal_sound_blocks")?,
+    )
+    .map_err(|e| anyhow::anyhow!("block sounds: {e}"))?;
+    let bytes = postcard::to_stdvec(&sounds)?;
+    lcer_core::blocksound::BlockSounds::from_bytes(&bytes)
+        .map_err(|e| anyhow::anyhow!("blocksounds.bin: {e}"))?;
+    fs::write(out.join("romfs/blocksounds.bin"), &bytes)?;
+    println!(
+        "Block sounds: {} sound types, {:.1} KB",
+        sounds.types.len(),
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 /// What each block needs beside it to stay, from the helper's dump, as `support.bin` (after
 /// `blocks.bin` and `game-data/`).
 fn support(out: &Path) -> Result<()> {
@@ -870,7 +903,8 @@ fn main() -> Result<()> {
         let repository = Path::new(REPOSITORY).canonicalize()?;
         let out = repository.join("assets").join(&proof.release);
         shapes(&proof, &out)?;
-        return support(&out);
+        support(&out)?;
+        return block_sounds(&proof, &out);
     }
     if cli.sky_only {
         let repository = Path::new(REPOSITORY).canonicalize()?;
@@ -918,6 +952,7 @@ fn main() -> Result<()> {
     game_data(&proof, &out)?;
     shapes(&proof, &out)?;
     support(&out)?;
+    block_sounds(&proof, &out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
     sky(&proof, &out)?;

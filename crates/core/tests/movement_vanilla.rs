@@ -91,6 +91,8 @@ struct Tick {
     velocity: [u64; 3],
     flags: u32,
     keys: u32,
+    /// The sounds the game played in this tick: event, volume bits, pitch bits.
+    sounds: Vec<(String, u32, u32)>,
 }
 
 struct Script {
@@ -124,12 +126,21 @@ fn parse(text: &str) -> Vec<Script> {
                 x_rot: f32::from_bits(u32::from_str_radix(w[6], 16).unwrap()),
                 ticks: Vec::new(),
             });
+        } else if w[0] == "sound" {
+            let tick = w[1].parse::<usize>().unwrap();
+            let bits = |i: usize| u32::from_str_radix(w[i], 16).unwrap();
+            scripts.last_mut().unwrap().ticks[tick].sounds.push((
+                w[2].to_string(),
+                bits(3),
+                bits(4),
+            ));
         } else {
             scripts.last_mut().unwrap().ticks.push(Tick {
                 position: [bits(w[1]), bits(w[2]), bits(w[3])],
                 velocity: [bits(w[4]), bits(w[5]), bits(w[6])],
                 flags: w[7].parse().unwrap(),
                 keys: w[8].parse().unwrap(),
+                sounds: Vec::new(),
             });
         }
     }
@@ -244,4 +255,88 @@ fn our_player_moves_as_the_games_does() {
         scripts.len(),
         failures.join("\n")
     );
+}
+
+/// Sounds the game makes in scripts where a block acts on a body inside it, not from walking or
+/// landing (honey's slide down a wall, a one-in-five chance each tick); not written yet.
+const NOT_WRITTEN: &[(&str, &str)] = &[("honey_slide", "minecraft:block.honey_block.slide")];
+
+#[test]
+fn our_player_sounds_as_the_games_does() {
+    let (Ok(table), Ok(trace), Ok(sounds)) = (
+        fs::read(BLOCKS),
+        fs::read_to_string(TRACE),
+        fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/1.21.11/romfs/blocksounds.bin"
+        )),
+    ) else {
+        eprintln!("note: blocks.bin, movement.txt or blocksounds.bin is absent");
+        return;
+    };
+    let table = BlockTable::from_bytes(&table).unwrap();
+    let block_sounds = lcer_core::blocksound::BlockSounds::from_bytes(&sounds).unwrap();
+    let lanes = Level::new(&table, &trace);
+    let env = Env {
+        table: &table,
+        blocks: &lanes,
+    };
+    let world = lcer_core::stepsound::World {
+        table: &table,
+        blocks: &lanes,
+        sounds: &block_sounds,
+    };
+    let (mut heard, mut failures) = (0, Vec::new());
+    for script in &parse(&trace) {
+        let start = Vec3::new(
+            script.start_x,
+            script.start_y,
+            f64::from(script.lane * 8) + 0.5,
+        );
+        let mut player = Player::new(start, script.yaw);
+        player.pitch = script.x_rot;
+        let mut steps = lcer_core::stepsound::StepSounds::default();
+        for (n, tick) in script.ticks.iter().enumerate() {
+            player.tick(&env, input(tick.keys));
+            if std::env::var("LCER_SOUND_DEBUG").is_ok_and(|n| n == script.name) {
+                eprintln!(
+                    "{} t{n} in_water {} events {:?}",
+                    script.name, player.in_water, player.events
+                );
+            }
+            let ours = steps.play(&world, &player.events, true);
+            let game: Vec<&(String, u32, u32)> = tick
+                .sounds
+                .iter()
+                .filter(|s| !NOT_WRITTEN.contains(&(script.name.as_str(), s.0.as_str())))
+                .collect();
+            heard += game.len();
+            let same = ours.len() == game.len()
+                && ours.iter().zip(&game).all(|(o, g)| {
+                    o.event == g.0
+                        && o.volume.to_bits() == g.1
+                        && (o.random_pitch || o.pitch.to_bits() == g.2)
+                });
+            if !same {
+                failures.push(format!(
+                    "{} tick {n}:\n   game {:?}\n   ours {:?}",
+                    script.name,
+                    game.iter()
+                        .map(|g| format!(
+                            "{} v{} p{}",
+                            g.0,
+                            f32::from_bits(g.1),
+                            f32::from_bits(g.2)
+                        ))
+                        .collect::<Vec<_>>(),
+                    ours.iter()
+                        .map(|o| format!("{} v{} p{}", o.event, o.volume, o.pitch))
+                        .collect::<Vec<_>>()
+                ));
+                break;
+            }
+        }
+    }
+    eprintln!("{heard} sounds heard in the game's traces");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

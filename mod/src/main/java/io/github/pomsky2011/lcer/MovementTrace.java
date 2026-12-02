@@ -132,7 +132,13 @@ public final class MovementTrace {
 			script("berry_walk", 20, floor, hold(40, "forward")),
 			script("powder_snow_walk", 21, floor, hold(60, "forward")),
 			script("powder_snow_fall", 21, 6.5, floor + 8, hold(60, "")),
-			script("bed_bounce", 22, 4.5, floor + 5, hold(90, ""))));
+			script("bed_bounce", 22, 4.5, floor + 5, hold(90, "")),
+			// Landing hard, for the sounds: grass, honey, a bed, and a fall too short to hurt.
+			script("fall_grass_short", 0, floor + 3, hold(30, "")),
+			script("fall_grass_small", 0, floor + 6, hold(40, "")),
+			script("fall_grass_big", 0, floor + 12, hold(40, "")),
+			script("fall_honey", 16, floor + 9, hold(40, "")),
+			script("fall_bed", 22, floor + 9, hold(60, ""))));
 		return all;
 	}
 
@@ -168,6 +174,10 @@ public final class MovementTrace {
 					| (k.jump() ? 16 : 0) | (k.shift() ? 32 : 0) | (k.sprint() ? 64 : 0);
 				out.println(tick++ + " " + bits(at.x) + ' ' + bits(at.y) + ' ' + bits(at.z) + ' '
 					+ bits(velocity.x) + ' ' + bits(velocity.y) + ' ' + bits(velocity.z) + ' ' + flags + ' ' + pressed);
+				for (String sound : level.sounds) {
+					out.println("sound " + (tick - 1) + ' ' + sound);
+				}
+				level.sounds.clear();
 			}
 		}
 	}

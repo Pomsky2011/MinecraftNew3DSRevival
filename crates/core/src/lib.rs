@@ -3,6 +3,7 @@
 
 pub mod biome;
 pub mod block;
+pub mod blocksound;
 pub mod chunk;
 pub mod clock;
 pub mod clouds;
@@ -19,5 +20,6 @@ pub mod raycast;
 pub mod region;
 pub mod shapes;
 pub mod sky;
+pub mod stepsound;
 pub mod support;
 pub mod time;
