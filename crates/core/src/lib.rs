@@ -13,6 +13,8 @@ pub mod mth;
 pub mod nbt;
 pub mod physics;
 pub mod random;
+pub mod raycast;
 pub mod region;
+pub mod shapes;
 pub mod sky;
 pub mod time;

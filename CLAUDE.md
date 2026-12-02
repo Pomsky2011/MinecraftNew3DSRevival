@@ -54,6 +54,7 @@ cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew blockStates         #
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew gameData            # registries, items, creative tabs, block info, entities, packets... → mod/build/game-data/ (what lcer-build keeps in assets/<release>/game-data/)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew animationVectors   # keyframe animations played (pose/tests/animation_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew skyEnvironmentVectors  # the game's attribute system over a made-up biome field (core/tests/sky_environment_vanilla.rs)
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew rayVectors         # the game's Level.clip on 6000 rays through a made-up mix of shapes (core/tests/raycast_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew skyVectors         # timelines played by the game's samplers (core/tests/sky_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # every model's setupAnim on sampled states (pose_vanilla.rs)
 ```

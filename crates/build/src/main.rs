@@ -6,6 +6,7 @@ mod block;
 mod icon;
 mod proof;
 mod release;
+mod shapes;
 mod sky;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -44,6 +45,10 @@ struct Cli {
     /// Development: only rewrite `romfs/sky.bin` and `romfs/clouds.bin` from the jar (vanilla's picture), without any other step.
     #[arg(long)]
     sky_only: bool,
+    /// Development: only rewrite `romfs/shapes.bin` from `blocks.bin` and `game-data/block_info.txt`
+    /// already in `assets/<release>/`.
+    #[arg(long)]
+    shapes_only: bool,
 }
 
 /// The game's own pack stack (DESIGN.md §3.5): the vanilla pack (the client jar, then the asset
@@ -558,6 +563,27 @@ fn sky(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The outline and interaction shapes, offsets and replaceable flags, from the helper's dump, as
+/// `shapes.bin` (after `blocks.bin` and `game-data/`, which it is matched to).
+fn shapes(out: &Path) -> Result<()> {
+    let table = lcer_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
+        .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
+    let text = fs::read_to_string(out.join("game-data/block_info.txt"))
+        .context("game-data/block_info.txt (the game-data helper writes it)")?;
+    let shapes = shapes::read(&text, &table).map_err(|e| anyhow::anyhow!("shapes: {e}"))?;
+    let bytes = postcard::to_stdvec(&shapes)?;
+    lcer_core::shapes::ShapeTable::from_bytes(&bytes)
+        .map_err(|e| anyhow::anyhow!("shapes.bin: {e}"))?;
+    fs::write(out.join("romfs/shapes.bin"), &bytes)?;
+    println!(
+        "Shapes: {} states, {} distinct shapes, {:.1} KB",
+        shapes.states.len(),
+        shapes.shapes.len(),
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 /// The cloud grid from the picture's alpha, as `clouds.bin`.
 fn clouds_from(png: &[u8], out: &Path) -> Result<()> {
     let image = lcer_assets::image::Image::decode_png(png)?;
@@ -812,6 +838,10 @@ fn main() -> Result<()> {
         let out = repository.join("assets").join(&proof.release);
         return write_blocks(&proof, text, &out);
     }
+    if cli.shapes_only {
+        let repository = Path::new(REPOSITORY).canonicalize()?;
+        return shapes(&repository.join("assets").join(&proof.release));
+    }
     if cli.sky_only {
         let repository = Path::new(REPOSITORY).canonicalize()?;
         let out = repository.join("assets").join(&proof.release);
@@ -856,6 +886,7 @@ fn main() -> Result<()> {
     models(&stack, &out, &sprites)?;
     blocks(&proof, &out)?;
     game_data(&proof, &out)?;
+    shapes(&out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
     sky(&proof, &out)?;

@@ -167,6 +167,16 @@ tasks.register('movementVectors', JavaExec) {
 	args "$out/movement.txt"
 }
 
+tasks.register('rayVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's own Level.clip on rays through a made-up mix of block shapes, for crates/core's ray cast test."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.RayVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors")
+	doFirst { out.mkdirs() }
+	args "$out/rays.txt"
+}
+
 tasks.register('blockStates', JavaExec) {
 	group = 'verification'
 	description = "Runs the block state helper lcer-build runs, on the dev classpath, into build/block-states/."
