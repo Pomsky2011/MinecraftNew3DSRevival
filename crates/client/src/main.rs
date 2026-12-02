@@ -9,6 +9,7 @@ mod controls;
 mod data;
 mod net;
 mod probe;
+mod skydraw;
 mod skyview;
 mod sound;
 mod viewer;
@@ -39,6 +40,7 @@ use lcer_assets::mixer::Listener;
 use viewer::{Mode, Pick, Sheet};
 
 static SHADER: &[u8] = include_shader!("../shaders/model.v.pica");
+static SKY_SHADER: &[u8] = include_shader!("../shaders/sky.v.pica");
 const SKY: u32 = 0x78_A7_FF_FF;
 /// Radians the model turns each frame while spinning.
 const SPIN: f32 = 0.012;
@@ -120,6 +122,10 @@ fn main() {
     let library = shader::Library::from_bytes(SHADER).expect("bad shader");
     let program = shader::Program::new(library.get(0).expect("no vertex shader")).unwrap();
     let transform = program.get_vertex_uniform("transform").unwrap();
+    let sky_library = shader::Library::from_bytes(SKY_SHADER).expect("bad sky shader");
+    let sky_program =
+        shader::Program::new(sky_library.get(0).expect("no sky vertex shader")).unwrap();
+    let sky_transform = sky_program.get_vertex_uniform("transform").unwrap();
     let mut attributes = attrib::Info::new();
     attributes
         .add_loader(attrib::Register::V0, attrib::Format::Float, 3)
@@ -397,6 +403,19 @@ fn main() {
                                 continue;
                             }
                         };
+                        let render_distance = (built.radius + 1).max(2);
+                        let sky_draw =
+                            match skydraw::SkyDraw::new(&attributes, (render_distance * 16) as f32)
+                            {
+                                Ok(sky_draw) => sky_draw,
+                                Err(e) => {
+                                    skin_lines.insert(0, format!("World: {e}"));
+                                    mode = Mode::Blocks;
+                                    index = 0;
+                                    selection_changed = true;
+                                    continue;
+                                }
+                            };
                         world_view = Some(WorldView {
                             sections,
                             pos: start,
@@ -421,9 +440,10 @@ fn main() {
                             bob: 0.0,
                             bob_o: 0.0,
                             sky,
+                            sky_draw,
                             // The loaded area's edge is a chunk and a half out from the middle of the
                             // middle chunk's: fog that ends a chunk past the radius hides it.
-                            render_distance: (built.radius + 1).max(2),
+                            render_distance,
                         });
                     }
                     Err(e) => {
@@ -537,6 +557,10 @@ fn main() {
             }
             let clear = view.sky.clear_colour();
             let (left_eye, right_eye) = world_eyes(view.fov());
+            let (left_sky, right_sky) = sky_eyes(view.fov());
+            let (yaw, pitch) = (view.yaw, view.pitch);
+            let below_horizon = view.eye()[1] < HORIZON_HEIGHT;
+            let fog_colour = view.sky.fog.map_or([0.5, 0.7, 1.0], |f| f.colour);
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
@@ -546,9 +570,50 @@ fn main() {
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
                 };
-                for (target, eye) in [(&mut left, &left_eye), (&mut right, &right_eye)] {
+                for (target, eye, sky_eye) in [
+                    (&mut left, &left_eye, &left_sky),
+                    (&mut right, &right_eye, &right_sky),
+                ] {
                     target.clear(ClearFlags::ALL, clear, 0);
                     frame.select_render_target(target).unwrap();
+                    // The sky first, behind everything: no depth, no fog, its own shader.
+                    if let Some(celestial) = &view.sky.celestial {
+                        // SAFETY: plain state calls within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                false,
+                                ctru_sys::GPU_ALWAYS,
+                                ctru_sys::GPU_WRITE_COLOR,
+                            )
+                        };
+                        skyview::unbind_fog();
+                        frame.bind_program(&sky_program);
+                        frame.set_attr_info(&attributes);
+                        view.sky_draw.draw(
+                            &mut frame,
+                            sky_transform,
+                            sky_eye,
+                            |m| {
+                                m.rotate_y(-yaw);
+                                m.rotate_x(-pitch);
+                            },
+                            celestial,
+                            fog_colour,
+                            below_horizon,
+                        );
+                        // Back to the world's own state.
+                        frame.bind_program(&program);
+                        frame.set_attr_info(&attributes);
+                        view.sky.bind_fog();
+                        // SAFETY: plain state calls within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                true,
+                                ctru_sys::GPU_GEQUAL,
+                                ctru_sys::GPU_WRITE_ALL,
+                            )
+                        };
+                    }
                     frame.bind_texture(TextureIndex::Texture1, view.sky.lightmap());
                     frame.bind_vertex_uniform(transform, eye * camera);
                     frame.set_cull_face(CullMode::BackCounterClockwise);
@@ -1161,6 +1226,7 @@ struct WorldView {
     bob_o: f32,
     /// The time of day, the light table and the fog.
     sky: skyview::SkyView,
+    sky_draw: skydraw::SkyDraw,
     /// The render distance the fog is set by, in chunks.
     render_distance: i32,
 }
@@ -1458,6 +1524,25 @@ fn world_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
     )
     .stereo_matrices(left, right)
 }
+
+/// The eyes for the sky: as the world's, but reaching far enough for the disc (512 blocks).
+fn sky_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
+    let spread = world_spread();
+    let (left, right) = StereoDisplacement::new(spread, 8.0);
+    Projection::perspective(
+        fov_degrees.to_radians(),
+        AspectRatio::TopScreen,
+        ClipPlanes {
+            near: 0.1,
+            far: 700.0,
+        },
+    )
+    .stereo_matrices(left, right)
+}
+
+/// The height the sky counts as the horizon: under it a dark disc shows below (a world that isn't
+/// flat has it at 63; a flat one's would be its lowest layer).
+const HORIZON_HEIGHT: f32 = 63.0;
 
 fn eyes() -> (Matrix4, Matrix4) {
     let spread = ctru::os::current_3d_slider_state() / 2.0;

@@ -29,6 +29,20 @@ const FAST: i64 = 60;
 pub const NEAR: f32 = 0.1;
 pub const FAR: f32 = 200.0;
 
+/// What the sky is drawn from this frame (the game's sky render state).
+#[derive(Clone, Debug)]
+pub struct Celestial {
+    pub sky_colour: [f32; 3],
+    /// The sun's, moon's and stars' turns about the world, in radians.
+    pub sun_angle: f32,
+    pub moon_angle: f32,
+    pub star_angle: f32,
+    pub star_brightness: f32,
+    /// The sunrise and sunset glow, as ARGB (clear when it isn't dawn or dusk).
+    pub sunrise: i32,
+    pub moon_phase: String,
+}
+
 pub struct SkyView {
     data: SkyData,
     /// For each of the biome table's biomes, its place among the sky's biomes with attributes.
@@ -42,6 +56,8 @@ pub struct SkyView {
     last_light: Option<LightmapInputs>,
     /// The fog the last `prepare` set, for the readout.
     pub fog: Option<Fog>,
+    /// The sky the last `prepare` worked out.
+    pub celestial: Option<Celestial>,
     lut: Box<citro3d_sys::C3D_FogLut>,
     /// The debug dial's step.
     preset: usize,
@@ -79,6 +95,7 @@ impl SkyView {
             lightmap,
             last_light: None,
             fog: None,
+            celestial: None,
             lut,
             preset: 0,
         })
@@ -162,10 +179,29 @@ impl SkyView {
             brightness: self.brightness,
             ..LightmapInputs::default()
         };
+        let colour = |name: &str| match environment.value(name, day_time, Some(&blend)) {
+            Some(Value::Colour(c)) => c,
+            other => panic!("{name}: {other:?}"),
+        };
+        let degrees = (std::f64::consts::PI / 180.0) as f32;
+        let sky = colour("minecraft:visual/sky_color");
+        let celestial = Celestial {
+            sky_colour: [16, 8, 0].map(|shift| ((sky as u32) >> shift & 0xFF) as f32 / 255.0),
+            sun_angle: float("minecraft:visual/sun_angle") * degrees,
+            moon_angle: float("minecraft:visual/moon_angle") * degrees,
+            star_angle: float("minecraft:visual/star_angle") * degrees,
+            star_brightness: float("minecraft:visual/star_brightness"),
+            sunrise: colour("minecraft:visual/sunrise_sunset_color"),
+            moon_phase: match environment.value("minecraft:visual/moon_phase", day_time, None) {
+                Some(Value::Name(n)) => n,
+                other => panic!("moon_phase: {other:?}"),
+            },
+        };
         if self.last_light != Some(inputs) {
             self.last_light = Some(inputs);
             self.upload_lightmap(&inputs);
         }
+        self.celestial = Some(celestial);
         self.fog = Some(fog);
         self.fill_lut(&fog);
     }

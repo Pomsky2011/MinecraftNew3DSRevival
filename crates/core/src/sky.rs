@@ -556,3 +556,96 @@ impl SkyData {
             .position(|b| b.name == name && b.has_attributes)
     }
 }
+
+/// How many stars the game tries to place; those that fall outside a shell round the origin (or
+/// too near it) are skipped, so about half remain.
+const STAR_ATTEMPTS: usize = 1500;
+
+/// The stars, as the game lays them out from its fixed seed (10842): each a square of side 0.3 to
+/// 0.5, turned to face the origin and at a random angle, 100 blocks out; its four corners in the
+/// order the game draws them. The sky turns them about the origin by the star angle.
+pub fn stars() -> Vec<[[f32; 3]; 4]> {
+    let mut random = crate::random::JavaRandom::new(10842);
+    let mut out = Vec::new();
+    for _ in 0..STAR_ATTEMPTS {
+        let g = random.next_float() * 2.0 - 1.0;
+        let h = random.next_float() * 2.0 - 1.0;
+        let j = random.next_float() * 2.0 - 1.0;
+        let k = 0.15 + random.next_float() * 0.1;
+        let length_squared = g * g + h * h + j * j;
+        if length_squared <= 0.010000001 || length_squared >= 1.0 {
+            continue;
+        }
+        let scale = 1.0 / mth::sqrt(length_squared) * 100.0;
+        let at = [g * scale, h * scale, j * scale];
+        let m = (random.next_double() * std::f32::consts::PI as f64 * 2.0) as f32;
+        // The square faces the origin: its z axis points from the star to it, and the angle `m`
+        // turns it about that axis.
+        let back = [-at[0], -at[1], -at[2]];
+        let basis = look_basis(back, [0.0, 1.0, 0.0]);
+        let (sin, cos) = (mth::sin(f64::from(-m)), mth::cos(f64::from(-m)));
+        let corner = |x: f32, y: f32| {
+            // About z by -m, then into the basis, then out to the star.
+            let (rx, ry) = (x * cos - y * sin, x * sin + y * cos);
+            let v = [
+                basis[0][0] * rx + basis[1][0] * ry,
+                basis[0][1] * rx + basis[1][1] * ry,
+                basis[0][2] * rx + basis[1][2] * ry,
+            ];
+            [v[0] + at[0], v[1] + at[1], v[2] + at[2]]
+        };
+        out.push([corner(k, -k), corner(k, k), corner(-k, k), corner(-k, -k)]);
+    }
+    out
+}
+
+/// The axes (left, up, forward) of a frame looking along `direction` with `up` roughly up
+/// (`Matrix3f.rotateTowards`).
+fn look_basis(direction: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
+    let normalise = |v: [f32; 3]| {
+        let inverse = 1.0 / mth::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+        [v[0] * inverse, v[1] * inverse, v[2] * inverse]
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let forward = normalise(direction);
+    let left = normalise(cross(up, forward));
+    let up = cross(forward, left);
+    [left, up, forward]
+}
+
+#[cfg(test)]
+mod star_tests {
+    use super::*;
+
+    #[test]
+    fn the_stars_are_the_games_fixed_layout() {
+        let stars = stars();
+        // About half of 1500 attempts land in the shell the game keeps.
+        assert!((600..=900).contains(&stars.len()), "{}", stars.len());
+        assert_eq!(stars, super::stars(), "the same every time");
+    }
+
+    #[test]
+    fn each_star_is_a_square_a_hundred_blocks_out_facing_the_origin() {
+        for quad in stars() {
+            let centre = [0, 1, 2].map(|i| quad.iter().map(|c| c[i]).sum::<f32>() / 4.0);
+            let distance = (centre[0].powi(2) + centre[1].powi(2) + centre[2].powi(2)).sqrt();
+            assert!((distance - 100.0).abs() < 0.01, "{distance}");
+            let side = |a: [f32; 3], b: [f32; 3]| {
+                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+            };
+            let (a, b) = (side(quad[0], quad[1]), side(quad[1], quad[2]));
+            assert!((a - b).abs() < 0.01 && (0.3..=0.5).contains(&a), "{a} {b}");
+            // The square's plane is across the line to the origin.
+            let across = [0, 1, 2].map(|i| quad[1][i] - quad[0][i]);
+            let dot: f32 = (0..3).map(|i| across[i] * centre[i]).sum();
+            assert!(dot.abs() < 0.2, "{dot}");
+        }
+    }
+}
