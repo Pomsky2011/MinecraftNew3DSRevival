@@ -137,6 +137,16 @@ tasks.register('poseVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('movementVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's own player moving through scripted key presses in a flat test level, for crates/core's physics tests."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.MovementTrace'
+	def out = file("../assets/${project.minecraft_version}/vectors")
+	doFirst { out.mkdirs() }
+	args "$out/movement.txt"
+}
+
 tasks.register('blockStates', JavaExec) {
 	group = 'verification'
 	description = "Runs the block state helper lcer-build runs, on the dev classpath, into build/block-states/."

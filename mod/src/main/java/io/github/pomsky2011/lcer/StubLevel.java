@@ -58,7 +58,7 @@ import net.minecraft.world.ticks.LevelTickAccess;
  * every feature enabled, plains everywhere, air without light, and nothing else. Whatever an entity asks beyond that
  * gets nothing (and that entity's renderer goes unasked).
  */
-final class StubLevel extends Level {
+class StubLevel extends Level {
 	private final Scoreboard scoreboard = new Scoreboard();
 	private final WorldBorder border = new WorldBorder();
 	private final TickRateManager ticks = new TickRateManager();
@@ -66,7 +66,7 @@ final class StubLevel extends Level {
 	private EnvironmentAttributeSystem attributes;
 
 	/** Chunks of air with no light: what a render state's light and block lookups get. */
-	final class Chunks extends ChunkSource {
+	class Chunks extends ChunkSource {
 		private final LevelLightEngine light = new LevelLightEngine(this, false, false);
 
 		@Override
