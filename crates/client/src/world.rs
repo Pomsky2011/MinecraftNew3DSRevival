@@ -22,7 +22,8 @@ use lcer_core::region::Region;
 use lcer_core::shapes::ShapeTable;
 use lcer_core::support::SupportTable;
 use lcer_mesh::{
-    Assets as MeshAssets, ChunkWindow, Colormaps, EntityQuad, FluidSprites, Quad, mesh_section,
+    Assets as MeshAssets, ChunkWindow, Colormaps, EntityQuad, FluidSprites, Quad, World,
+    mesh_section,
 };
 
 use crate::data::{self, Atlas};
@@ -53,6 +54,8 @@ pub enum DrawTex {
     Sheet(u8, usize),
     /// A texture of its own (`EntityTextures::own`).
     Own(u16),
+    /// A page of the game's font (signs' text).
+    Font(u16),
 }
 
 /// The textures block entities read, as the table lists them.
@@ -63,11 +66,20 @@ pub struct EntityTextures {
     pub sheets: Vec<Option<Atlas>>,
     /// Per texture: it, and how much of its padded GPU texture the image fills.
     pub own: Vec<Option<(Texture, [f32; 2])>>,
+    /// The game's font and its pages (with their GPU sizes), for signs' text.
+    pub font: Option<lcer_assets::font::Font>,
+    pub font_pages: Vec<Option<(Texture, (u32, u32))>>,
 }
 
 impl EntityTextures {
     fn load(table: &BlockEntityTable) -> Self {
         let sizes = data::load_texture_index().unwrap_or_default();
+        let font = fs::read(format!("{}font.bin", data::root()))
+            .map_err(|e| e.to_string())
+            .and_then(|b| lcer_assets::font::Font::from_bytes(&b).map_err(|e| e.to_string()));
+        if let Err(e) = &font {
+            println!("font.bin: {e}: signs' text isn't drawn");
+        }
         Self {
             sheets: table
                 .sheets
@@ -92,6 +104,19 @@ impl EntityTextures {
                     Some((texture, fill))
                 })
                 .collect(),
+            font: font.as_ref().ok().cloned(),
+            font_pages: font
+                .as_ref()
+                .map(|f| {
+                    f.textures
+                        .iter()
+                        .map(|id| {
+                            let (namespace, path) = id.split_once(':')?;
+                            data::load_texture(&format!("{namespace}:textures/{path}.png")).ok()
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 
@@ -106,6 +131,11 @@ impl EntityTextures {
                 .pages
                 .get(page),
             DrawTex::Own(i) => self.own.get(usize::from(i))?.as_ref().map(|(t, _)| t),
+            DrawTex::Font(i) => self
+                .font_pages
+                .get(usize::from(i))?
+                .as_ref()
+                .map(|(t, _)| t),
         }
     }
 }
@@ -685,6 +715,52 @@ fn section_draws(
         top = top.max(quad.positions[0][1] + origin[1]);
         by_page.entry((kind, tex)).or_default().extend(vertices);
         quads += 1;
+    }
+    // Signs' text.
+    if let (Some(table), Some(font), Some(chunk)) = (
+        mesh_assets.block_entities,
+        entities.font.as_ref(),
+        window.chunk(x, z),
+    ) {
+        let pages: Vec<Option<(u32, u32)>> = entities
+            .font_pages
+            .iter()
+            .map(|p| p.as_ref().map(|(_, size)| *size))
+            .collect();
+        let mut text = Vec::new();
+        for ((bx, by, bz), nbt) in lcer_core::sign::block_entities(&chunk.rest) {
+            if by >> 4 != i32::from(sy) {
+                continue;
+            }
+            let (Some(sign), Some(shape)) = (
+                lcer_core::sign::Sign::from_nbt(nbt),
+                table.shape(window.state(bx, by, bz).0),
+            ) else {
+                continue;
+            };
+            let corner = [
+                (bx - centre.0 * 16) as f32,
+                by as f32,
+                (bz - centre.1 * 16) as f32,
+            ];
+            let light = window.light(bx, by, bz);
+            crate::signdraw::sign_vertices(
+                font,
+                &pages,
+                table,
+                shape,
+                &sign,
+                corner,
+                (light.1, light.0),
+                &mut text,
+            );
+        }
+        for (page, vertex) in text {
+            by_page
+                .entry((Kind::Cutout, DrawTex::Font(page)))
+                .or_default()
+                .push(vertex);
+        }
     }
     let mut draws = Vec::new();
     for ((kind, tex), vertices) in by_page {

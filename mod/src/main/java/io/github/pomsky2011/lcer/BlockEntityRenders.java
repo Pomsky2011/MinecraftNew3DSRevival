@@ -54,6 +54,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.phys.Vec3;
@@ -81,6 +83,8 @@ import org.joml.Quaternionf;
  * text itself is the world's, laid out by the 3DS);</li>
  * <li>{@code other <what>} for anything else (items, blocks, custom geometry).</li>
  * </ul>
+ * A sign's state has a {@code sign <max line width> <line height>} line first (its text's box, in
+ * text pixels). Before the states, {@code dye <name> <text colour> <texture colour>} for each dye.
  * Floats are raw bits in hex, colours ARGB in hex; a {@code <matrix>} is the pose: JOML's sixteen
  * fields in their own order ({@code m00 m01 m02 m03 m10 ... m33}, column by column), its property
  * flags in hex, the normal matrix's nine and whether its normals are trusted. With
@@ -153,6 +157,10 @@ public final class BlockEntityRenders {
 			}
 		}
 
+		// Each dye's colours: what sign text and banner patterns are tinted by.
+		for (DyeColor dye : DyeColor.values()) {
+			out.println("dye " + dye.getName() + " " + Integer.toHexString(dye.getTextColor()) + " " + Integer.toHexString(dye.getTextureDiffuseColor()));
+		}
 		var registries = EntityRenders.registries();
 		StubLevel level = new StubLevel(registries,
 			registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD));
@@ -189,6 +197,9 @@ public final class BlockEntityRenders {
 					continue;
 				}
 				out.println("state " + name);
+				if (entity instanceof SignBlockEntity sign) {
+					out.println("sign " + sign.getMaxTextLineWidth() + " " + sign.getTextLineHeight());
+				}
 				draws.forEach(out::println);
 				states++;
 			}

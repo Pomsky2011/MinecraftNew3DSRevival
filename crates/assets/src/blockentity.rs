@@ -21,6 +21,16 @@ pub struct Recording {
     pub states: Vec<StateDraws>,
     /// `<what> <why>` for each state or renderer the game couldn't be asked about.
     pub failed: Vec<String>,
+    pub dyes: Vec<Dye>,
+}
+
+/// A dye's colours (`DyeColor`): sign text's, and the tint of what is dyed with it (banner
+/// patterns), ARGB.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dye {
+    pub name: String,
+    pub text: u32,
+    pub texture: u32,
 }
 
 /// One block state's draws, in the order its renderer submits them.
@@ -28,6 +38,8 @@ pub struct Recording {
 pub struct StateDraws {
     /// As its blockstate file names it: `minecraft:chest[facing=north,type=single,waterlogged=false]`.
     pub state: String,
+    /// A sign's text box: how wide a line may be and how far apart lines are, in text pixels.
+    pub sign_box: Option<[u16; 2]>,
     pub draws: Vec<Draw>,
 }
 
@@ -208,14 +220,33 @@ impl Recording {
                         .get(1)
                         .ok_or_else(|| fail("no state".into()))?
                         .to_string(),
+                    sign_box: None,
                     draws: Vec::new(),
                 }),
+                "dye" => {
+                    if tokens.len() != 4 {
+                        return Err(fail(format!("a dye line has {} fields", tokens.len())));
+                    }
+                    out.dyes.push(Dye {
+                        name: tokens[1].to_owned(),
+                        text: hex(tokens[2]).map_err(fail)?,
+                        texture: hex(tokens[3]).map_err(fail)?,
+                    });
+                }
                 kind => {
                     let state = out
                         .states
                         .last_mut()
                         .ok_or_else(|| fail(format!("{kind} before any state")))?;
                     match kind {
+                        "sign" => {
+                            let size = |t: Option<&&str>| {
+                                t.and_then(|t| t.parse().ok()).ok_or_else(|| {
+                                    fail("a sign line needs a width and a height".into())
+                                })
+                            };
+                            state.sign_box = Some([size(tokens.get(1))?, size(tokens.get(2))?]);
+                        }
                         "model" => {
                             if tokens.len() != 35 {
                                 return Err(fail(format!(
@@ -364,7 +395,7 @@ impl ModelDraw {
 }
 
 /// Bumped when the table's shape changes.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// What the app reads, `block_entities.bin`: every block state's block entity baked into quads at
 /// rest, with where sign text goes. States are in the block table's order
@@ -379,6 +410,8 @@ pub struct Table {
     pub sheets: Vec<String>,
     /// Textures of their own (`minecraft:entity/skeleton/skeleton`).
     pub textures: Vec<String>,
+    /// Every dye's colours, in the game's order (`DyeColor` ids).
+    pub dyes: Vec<Dye>,
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -386,6 +419,8 @@ pub struct Shape {
     pub quads: Vec<TableQuad>,
     /// Each line of sign text, front then back.
     pub texts: Vec<TextSlot>,
+    /// A sign's text box: line width and line height in text pixels.
+    pub sign_box: Option<[u16; 2]>,
 }
 
 /// A face of a block entity in its block (0 to 1 across), its UVs over its sprite or texture.
@@ -464,6 +499,7 @@ impl Table {
         let mut table = Table {
             format: FORMAT,
             states: vec![0; blocks.state_count()],
+            dyes: recording.dyes.clone(),
             ..Table::default()
         };
         let mut notes = Vec::new();
@@ -473,7 +509,10 @@ impl Table {
                 notes.push(format!("{}: no such state in the block table", state.state));
                 continue;
             };
-            let mut shape = Shape::default();
+            let mut shape = Shape {
+                sign_box: state.sign_box,
+                ..Shape::default()
+            };
             for draw in &state.draws {
                 match draw {
                     Draw::Model(draw) => {

@@ -397,6 +397,7 @@ fn a_block_entity_is_meshed_at_its_block_lit_by_its_own_light() {
         shapes: vec![EntityShape {
             quads: vec![quad],
             texts: Vec::new(),
+            sign_box: None,
         }],
         ..Table::default()
     };

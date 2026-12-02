@@ -15,6 +15,7 @@ mod net;
 mod particledraw;
 mod probe;
 mod selection;
+mod signdraw;
 mod skydraw;
 mod skyview;
 mod sound;

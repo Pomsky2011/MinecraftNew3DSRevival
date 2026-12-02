@@ -19,6 +19,11 @@ pub struct ChunkWindow<'a> {
 }
 
 impl<'a> ChunkWindow<'a> {
+    /// The chunk at (`x`, `z`), if it's loaded: for what meshing doesn't cover (block entities' data).
+    pub fn chunk(&self, x: i32, z: i32) -> Option<&'a Chunk> {
+        self.chunks.get(&(x, z))
+    }
+
     /// Over `chunks`, lit by `light` (which should cover the chunks to be meshed and a ring more).
     /// Fails if a section's biomes don't decode.
     pub fn new(

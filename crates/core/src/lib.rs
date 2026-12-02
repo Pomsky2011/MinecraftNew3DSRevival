@@ -23,6 +23,7 @@ pub mod random;
 pub mod raycast;
 pub mod region;
 pub mod shapes;
+pub mod sign;
 pub mod sky;
 pub mod stepsound;
 pub mod support;
