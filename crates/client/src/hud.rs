@@ -306,16 +306,6 @@ pub struct State {
     pub selected: usize,
     /// The player's block position.
     pub position: [i32; 3],
-    /// The last second's frames and slowest frame (ms), for finding a stutter.
-    pub fps: u32,
-    pub worst_ms: u32,
-    /// Of the last second: the slowest GPU frame (render call) that drew this screen, and the slowest
-    /// that didn't, in ms.
-    pub hud_frame_ms: u32,
-    pub plain_frame_ms: u32,
-    /// The last second's slowest frame, by part, in ms: input and screen swapping, the ticks,
-    /// meshing and aiming, preparing, rendering, and the rest of the loop (to the next frame).
-    pub stages: [u32; 6],
 }
 
 /// The left edge of hotbar slot `i`.
@@ -384,17 +374,6 @@ pub fn paint(painter: &mut Painter, state: &State) {
         painter.rect(bx, by, bw - 2.0, bh - 2.0, BUTTON_LIGHT);
         painter.rect(bx + 2.0, by + 2.0, bw - 4.0, bh - 4.0, BACKGROUND);
     }
-    // The frame rate, small, in the corner.
-    let rate = format!("{} fps, slowest {} ms", state.fps, state.worst_ms);
-    painter.text(&rate, 4.0, HEIGHT - 20.0, 1.0, WHITE, true);
-    let split = format!(
-        "render: {} ms with HUD, {} ms without",
-        state.hud_frame_ms, state.plain_frame_ms
-    );
-    painter.text(&split, 4.0, HEIGHT - 10.0, 1.0, WHITE, true);
-    let [a, b, c, d, e, f] = state.stages;
-    let parts = format!("worst: in {a} tick {b} mesh {c} prep {d} draw {e} out {f}");
-    painter.text(&parts, 4.0, HEIGHT - 30.0, 1.0, WHITE, true);
     // The pause button's bars.
     let [bx, by, bw, bh] = BUTTONS[2];
     let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);

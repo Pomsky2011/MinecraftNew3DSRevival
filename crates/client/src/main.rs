@@ -660,7 +660,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ngpu commands {:.0}% of {} KB  tap bottom screen: {:<22}",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ngpu commands {:.0}% of {} KB  tap bottom screen: {:<22}\nslowest frame: in {:.0} tick {:.0} mesh {:.0} prep {:.0} draw {:.0} out {:.0} ms   ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -700,7 +700,13 @@ fn main() {
                     view.pending.len(),
                     cmd_usage * 100.0,
                     CMD_BUFFER / 1024,
-                    LAYERS[usize::from(view.layer)]
+                    LAYERS[usize::from(view.layer)],
+                    view.stage_shown[0],
+                    view.stage_shown[1],
+                    view.stage_shown[2],
+                    view.stage_shown[3],
+                    view.stage_shown[4],
+                    view.stage_shown[5]
                 );
             }
             // The sprites' frames for this tick go to the GPU before the frame begins: inside it,
@@ -826,11 +832,6 @@ fn main() {
                     let state = hud::State {
                         selected: view.slot,
                         position: feet.map(|c| c.floor() as i32),
-                        fps: view.clock.fps.round() as u32,
-                        worst_ms: view.clock.worst_ms.round() as u32,
-                        hud_frame_ms: view.render_shown[0].round() as u32,
-                        plain_frame_ms: view.render_shown[1].round() as u32,
-                        stages: view.stage_shown.map(|v| v.round() as u32),
                     };
                     // Only when something on it changed: an untouched screen keeps its picture.
                     if view.hud_shown.as_ref() != Some(&state) {
