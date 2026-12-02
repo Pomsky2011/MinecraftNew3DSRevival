@@ -116,6 +116,16 @@ pub fn texel_index(width: u32, x: u32, y: u32) -> usize {
     (((y / 8) * (width / 8) + x / 8) * 64 + morton(x % 8, y % 8)) as usize
 }
 
+/// Where the texel at `index` (in a tiled level `width` wide) is: the inverse of `texel_index`.
+pub fn texel_position(width: u32, index: usize) -> (u32, u32) {
+    let (tile, within) = ((index / 64) as u32, (index % 64) as u32);
+    let bits = |shift: u32| (within >> shift) & 1;
+    let x = bits(0) | bits(2) << 1 | bits(4) << 2;
+    let y = bits(1) | bits(3) << 1 | bits(5) << 2;
+    let tiles_across = width / 8;
+    ((tile % tiles_across) * 8 + x, (tile / tiles_across) * 8 + y)
+}
+
 /// A texel's place within its 8×8 tile: the bits of x and y interleaved, x lowest.
 fn morton(x: u32, y: u32) -> u32 {
     (x & 1) | (y & 1) << 1 | (x & 2) << 1 | (y & 2) << 2 | (x & 4) << 2 | (y & 4) << 3
@@ -124,6 +134,13 @@ fn morton(x: u32, y: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texel_positions_undo_texel_indices() {
+        for (x, y) in [(0, 0), (7, 7), (8, 0), (13, 21), (1023, 511)] {
+            assert_eq!(texel_position(1024, texel_index(1024, x, y)), (x, y));
+        }
+    }
 
     #[test]
     fn formats_round_trip_their_own_precision() {

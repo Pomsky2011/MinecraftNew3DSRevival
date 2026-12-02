@@ -194,6 +194,21 @@ impl PageAnim {
     }
 
     /// The bytes of an upload, as they are now.
+    /// How many levels the page has.
+    pub fn level_count(&self) -> usize {
+        self.levels.len()
+    }
+
+    /// A level's bytes as the animator holds them, and its width.
+    pub fn level(&self, level: usize) -> (&[u8], u32) {
+        let l = &self.levels[level];
+        let end = self
+            .levels
+            .get(level + 1)
+            .map_or(self.body.len(), |next| next.offset);
+        (&self.body[l.offset..end], l.width)
+    }
+
     pub fn bytes(&self, upload: &Upload) -> &[u8] {
         let at = self.levels[upload.level].offset + upload.offset;
         &self.body[at..at + upload.len]

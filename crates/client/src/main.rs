@@ -830,7 +830,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ngpu commands {:.0}% of {} KB  tap bottom screen: {:<22}\nslowest frame: in {:.0} tick {:.0} mesh {:.0} prep {:.0} draw {:.0} out {:.0} ms   ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ngpu commands {:.0}% of {} KB  tap bottom screen: {:<22}\ntex check: {:<40}\nslowest frame: in {:.0} tick {:.0} mesh {:.0} prep {:.0} draw {:.0} out {:.0} ms   ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -874,6 +874,13 @@ fn main() {
                     cmd_usage * 100.0,
                     CMD_BUFFER / 1024,
                     LAYERS[usize::from(view.layer)],
+                    animator.as_ref().map_or_else(
+                        || "no animator".to_string(),
+                        |a| match &a.mismatch {
+                            Some((at, frame)) => format!("{at} differs (tick {frame})"),
+                            None => format!("ok ({} checks)", a.checks()),
+                        }
+                    ),
                     view.stage_shown[0],
                     view.stage_shown[1],
                     view.stage_shown[2],
@@ -886,6 +893,14 @@ fn main() {
             // copies are only queued (and the queue panics when full), here each runs and is waited for.
             if let (Some(animator), true) = (&mut animator, view.layer != 6) {
                 animator.update(&blocks, view.clock.total);
+            }
+            // Every couple of seconds, whether the animated pages on the GPU still hold what the
+            // animator says they do (hunting what spoils some sprites, 2026-12-02).
+            if let Some(animator) = &mut animator
+                && view.clock.total % 40 == 0
+                && animator.checks() < view.clock.total / 40 + 1
+            {
+                animator.check(view.clock.total);
             }
             // The light table and the fog for this frame, before it begins: the table is a copy.
             {

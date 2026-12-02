@@ -50,6 +50,10 @@ pub struct Animator {
     sprites: Vec<Sprite>,
     scratch: Vec<u8, LinearAllocator>,
     pub last: Stats,
+    /// The first place a page's texture was found to differ from the animator's own copy (which
+    /// it always should match), and when (frames since start); for the debug readout.
+    pub mismatch: Option<(String, u32)>,
+    checks: u32,
 }
 
 /// The `C3D_Tex` inside a wrapper texture, found by its parameter word and size matching the
@@ -132,6 +136,8 @@ impl Animator {
             sprites,
             scratch: Vec::with_capacity_in(SCRATCH, LinearAllocator),
             last: Stats::default(),
+            mismatch: None,
+            checks: 0,
         }))
     }
 
@@ -156,6 +162,44 @@ impl Animator {
     /// a citro3d frame: there the copies are only queued, and libctru's queue panics when it fills.
     pub fn update(&mut self, atlas: &Atlas, tick: u32) {
         self.show_all(atlas, true, |s| s.frame_at(tick));
+    }
+
+    /// Compares every page's texture with the animator's copy of it, level by level, keeping the
+    /// first place they differ (texels in level-0 coordinates). Something other than the animator
+    /// writing into a page shows up here.
+    pub fn check(&mut self, frame: u32) {
+        self.checks += 1;
+        if self.mismatch.is_some() {
+            return;
+        }
+        for (p, page) in self.pages.iter().enumerate() {
+            for level in 0..page.anim.level_count() {
+                let (ours, width) = page.anim.level(level);
+                let mut size = 0u32;
+                // SAFETY: the texture is alive as long as the atlas; reading its memory is plain.
+                let gpu = unsafe {
+                    let at = citro3d_sys::C3D_Tex2DGetImagePtr(page.tex, level as i32, &mut size)
+                        as *const u8;
+                    if at.is_null() || (size as usize) < ours.len() {
+                        continue;
+                    }
+                    std::slice::from_raw_parts(at, ours.len())
+                };
+                if let Some(at) = ours.iter().zip(gpu).position(|(a, b)| a != b) {
+                    let (x, y) = lcer_assets::pica::texel_position(width, at / 2);
+                    let found =
+                        format!("page {p} level {level} at ({}, {})", x << level, y << level);
+                    println!("Texture check: {found} differs (frame {frame})");
+                    self.mismatch = Some((found, frame));
+                    return;
+                }
+            }
+        }
+    }
+
+    /// How many checks have run.
+    pub fn checks(&self) -> u32 {
+        self.checks
     }
 
     /// Back to every sprite's first frame, which the viewer's own frames count on.
