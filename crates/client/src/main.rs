@@ -479,6 +479,10 @@ fn main() {
                             render_ms: [0.0; 2],
                             render_shown: [0.0; 2],
                             render_window: Instant::now(),
+                            stage_now: [0.0; 6],
+                            stage_mark: Instant::now(),
+                            stage_worst: [0.0; 6],
+                            stage_shown: [0.0; 6],
                             pending: Default::default(),
                             last_light_ms: 0.0,
                             last_mesh_ms: 0.0,
@@ -535,6 +539,13 @@ fn main() {
             }
             let held = hid.keys_held();
             let view = world_view.as_mut().unwrap();
+            // The rest of the last frame's loop, then the frame that ended is weighed.
+            view.stage(5);
+            let total: f32 = view.stage_now.iter().sum();
+            if total > view.stage_worst.iter().sum::<f32>() {
+                view.stage_worst = view.stage_now;
+            }
+            view.stage_now = [0.0; 6];
             if down.intersects(controls.fly) {
                 view.toggle_walking();
             }
@@ -587,7 +598,9 @@ fn main() {
             if let Some(sound) = &sound {
                 view.music_playing = sound.held_playing(sound::MUSIC);
             }
+            view.stage(0);
             view.advance(held, down, &controls, &ctx);
+            view.stage(1);
             if let Some(sound) = &mut sound {
                 for action in view.audio.drain(..) {
                     play_audio(sound, action, view.origin, &mut music_gain);
@@ -620,6 +633,7 @@ fn main() {
             // Sections an edit made out of date, a few milliseconds' worth a frame.
             view.mesh_pending(&ctx, 8.0);
             view.update_target(&ctx);
+            view.stage(2);
             let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
             // relies on): the world moves to the camera, then turns about it.
@@ -815,6 +829,7 @@ fn main() {
                         worst_ms: view.clock.worst_ms.round() as u32,
                         hud_frame_ms: view.render_shown[0].round() as u32,
                         plain_frame_ms: view.render_shown[1].round() as u32,
+                        stages: view.stage_shown.map(|v| v.round() as u32),
                     };
                     // Only when something on it changed: an untouched screen keeps its picture.
                     if view.hud_shown.as_ref() != Some(&state) {
@@ -834,6 +849,7 @@ fn main() {
             let fog = fog_blend.clone().color(view.sky.fog_constant());
             let [fog_start, fog_slope, fog_render_start, fog_render_slope] =
                 view.sky.fog_params(view.layer == 5);
+            view.stage(3);
             let render_started = Instant::now();
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
@@ -1120,11 +1136,14 @@ fn main() {
                 frame
             });
             // How long the render call took, by whether it drew the bottom screen.
+            view.stage(4);
             let took = render_started.elapsed().as_secs_f32() * 1000.0;
             let which = usize::from(!view.hud_due);
             view.render_ms[which] = view.render_ms[which].max(took);
             if view.render_window.elapsed().as_secs_f32() >= 1.0 {
                 view.render_shown = view.render_ms;
+                view.stage_shown = view.stage_worst;
+                view.stage_worst = [0.0; 6];
                 view.render_ms = [0.0; 2];
                 view.render_window = Instant::now();
             }
@@ -1811,6 +1830,12 @@ struct WorldView {
     render_ms: [f32; 2],
     render_shown: [f32; 2],
     render_window: Instant,
+    /// This frame's parts so far (ms), when the last part ended, and the slowest frame's parts of
+    /// this second and the last.
+    stage_now: [f32; 6],
+    stage_mark: Instant,
+    stage_worst: [f32; 6],
+    stage_shown: [f32; 6],
     /// Sections an edit made out of date, to mesh again, and what the last edit cost.
     pending: std::collections::VecDeque<(i32, i32, i8)>,
     last_light_ms: f32,
@@ -1916,6 +1941,13 @@ impl WorldView {
         // Vertical field 70 degrees, the screen 400 x 240: half-width tan is about 1.17 of the
         // distance; a margin on both.
         z > -REACH && x.abs() < z.max(0.0) * 1.5 + REACH && y.abs() < z.max(0.0) * 1.0 + REACH
+    }
+
+    /// Ends part `i` of this frame's timing.
+    fn stage(&mut self, i: usize) {
+        let now = Instant::now();
+        self.stage_now[i] += now.duration_since(self.stage_mark).as_secs_f32() * 1000.0;
+        self.stage_mark = now;
     }
 
     /// Where the player's feet are, in world coordinates.
