@@ -435,6 +435,7 @@ const MIP_LEVELS: u32 = 4;
 /// The helper in the mod's jar that writes the game's entity model geometry (DESIGN.md §3.8).
 const ENTITY_GEOMETRY: &str = "io.github.pomsky2011.lcer.EntityGeometry";
 const BLOCK_STATES: &str = "io.github.pomsky2011.lcer.BlockStates";
+const GAME_DATA: &str = "io.github.pomsky2011.lcer.GameData";
 
 /// Every entity model layer, from the game's own code run on the game's own Java against Fabric's
 /// intermediary copy of the game (DESIGN.md §3.8).
@@ -491,6 +492,16 @@ fn blocks(proof: &Proof, out: &Path) -> Result<()> {
     let text = out.join("blocks.txt");
     run_helper(proof, out, BLOCK_STATES, "block state", &[&text])?;
     write_blocks(proof, &text, out)
+}
+
+/// What only the game's code knows, as the helper's raw text dumps in `game-data/` (registry ids,
+/// items, creative tabs, block sounds, hardness and shapes, entity types, attributes, effects,
+/// potions, fluids, game rules, packet ids): kept as they are for later steps to convert, so the
+/// player's mod never needs running again for them (DESIGN.md §13, 2026-12-02).
+fn game_data(proof: &Proof, out: &Path) -> Result<()> {
+    let dir = out.join("game-data");
+    fs::create_dir_all(&dir)?;
+    run_helper(proof, out, GAME_DATA, "game data", &[&dir])
 }
 
 /// `blocks.bin` from a block table's text.
@@ -783,6 +794,7 @@ fn main() -> Result<()> {
     standalone(&stack, &out, &in_atlases)?;
     models(&stack, &out, &sprites)?;
     blocks(&proof, &out)?;
+    game_data(&proof, &out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
     colormaps(&stack, &out)?;

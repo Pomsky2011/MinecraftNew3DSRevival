@@ -651,6 +651,21 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   user supplies), and Java Edition's. Data still to export for this: language files, creative tabs,
   outline shapes, block sound types. Putting the neighbour updates inside the first interaction
   milestone makes step 5 the longest so far (the estimate moves from 2-4 weeks to 6-10).
+- 2026-12-02 (user): **step 5, piece 0: export everything the game's code holds, once**, so no later
+  step needs the mod changed or the player's export repeated. `GameData` (in the mod's jar, run by
+  `lcer-build` like the other helpers) writes raw text dumps to `assets/<release>/game-data/`
+  (gitignored: Mojang-derived): `registries.txt` (every built-in registry's numeric ids),
+  `items.txt` (default data components as JSON), `creative_tabs.txt` (each tab's row, column, icon
+  and stacks, and the search tab's), `block_info.txt` (per state: sound type, hardness, blast
+  resistance, tool need, push reaction, map colour, solid render, pathfinding, outline, interaction
+  and support shapes) with `sound_types.txt`, `entities.txt` (size, category, tracking, default
+  attributes), `attributes.txt`, `effects.txt` (with attribute modifiers), `potions.txt`,
+  `fluids.txt` (tick delay, drop off, slope distance, lava's per dimension), `game_rules.txt`,
+  `packets.txt` (each protocol phase's packet ids, both directions). Language files, sounds.json
+  and the data packs are in the jar and the asset index, which the build tool reads itself. The
+  dumps are converted to the app's binary tables by the step that first needs them. After the
+  player installs this mod build and exports a fresh proof (it pins the jar's SHA-256), nothing
+  here needs the mod again; a new release needs only its own run.
 
 ## 14. Steps
 
