@@ -17,6 +17,8 @@ fn show(v: &Value) -> String {
         Value::Colour(c) => format!("{:x}", *c as u32),
         Value::Bool(b) => b.to_string(),
         Value::Name(n) => n.strip_prefix("minecraft:").unwrap_or(n).to_string(),
+        // No timeline has music or ambience tracks.
+        Value::Music(_) | Value::Ambient(_) => unreachable!("{v:?}"),
     }
 }
 
@@ -27,6 +29,7 @@ fn base(shape: &Value, index: usize) -> Value {
         Value::Colour(_) => Value::Colour([0xFF78_A7FFu32, 0xCCFF_FFFF, 0x8033_6699][index] as i32),
         Value::Bool(_) => Value::Bool(index == 1),
         Value::Name(_) => Value::Name(String::new()),
+        Value::Music(_) | Value::Ambient(_) => shape.clone(),
     }
 }
 
