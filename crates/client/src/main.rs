@@ -10,6 +10,7 @@ mod controls;
 mod data;
 mod net;
 mod probe;
+mod selection;
 mod skydraw;
 mod skyview;
 mod sound;
@@ -212,6 +213,11 @@ fn main() {
         .func(texenv::Mode::BOTH, texenv::CombineFunc::Replace)
         .color(0xFF_FF_00_FF);
 
+    // The mark on the block aimed at: its own vertex colours (and alpha), nothing else.
+    let mark_stage = texenv::TexEnv::new()
+        .src(texenv::Mode::BOTH, texenv::Source::PrimaryColor, None, None)
+        .func(texenv::Mode::BOTH, texenv::CombineFunc::Replace);
+
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
     // What each button does when walking: the defaults, or the user's controls.txt.
@@ -355,29 +361,10 @@ fn main() {
                         let sections = built
                             .sections
                             .into_iter()
-                            .map(|section| SectionView {
-                                centre: section.centre,
-                                draws: section
-                                    .draws
-                                    .into_iter()
-                                    .map(|d| {
-                                        let count = d.vertices.len();
-                                        let mut linear =
-                                            Vec::with_capacity_in(count, LinearAllocator);
-                                        linear.extend_from_slice(&d.vertices);
-                                        let mut info = buffer::Info::new();
-                                        info.add(
-                                            buffer::Buffer::new_in_linear(linear),
-                                            attributes.permutation(),
-                                        )
-                                        .unwrap();
-                                        (d.page, info, count, d.kind)
-                                    })
-                                    .collect(),
-                            })
+                            .map(|section| section_view(section, &attributes))
                             .collect();
                         println!(
-                            "\n{}\nC-stick look  3D slider  X water  L fly/walk  Y back  START quit",
+                            "\n{}\nC-stick look  3D slider  Y back  START quit",
                             controls.describe()
                         );
                         for problem in &control_problems {
@@ -415,8 +402,34 @@ fn main() {
                                 continue;
                             }
                         };
+                        let table = assets.table();
+                        let hotbar = [
+                            "minecraft:stone",
+                            "minecraft:cobblestone",
+                            "minecraft:oak_planks",
+                            "minecraft:oak_log",
+                            "minecraft:glass",
+                            "minecraft:bricks",
+                            "minecraft:sand",
+                            "minecraft:torch",
+                            "minecraft:oak_slab",
+                        ]
+                        .map(|name| {
+                            let block = table.block_by_name(name).expect("a hotbar block");
+                            table.default_state(block)
+                        });
                         world_view = Some(WorldView {
                             sections,
+                            edit: built.edit,
+                            hotbar,
+                            slot: 0,
+                            target: None,
+                            attack_delay: 0,
+                            place_delay: 0,
+                            time_hold: 0,
+                            outline: controls.outline,
+                            mark: selection::Mark::default(),
+                            retired: Vec::new(),
                             pos: start,
                             prev_pos: start,
                             yaw,
@@ -469,21 +482,22 @@ fn main() {
             }
             let held = hid.keys_held();
             let view = world_view.as_mut().unwrap();
-            if down.contains(KeyPad::SELECT) {
-                view.debug = (view.debug + 1) % 3;
-            }
-            if down.contains(KeyPad::X) {
-                view.water = (view.water + 1) % WATER_OPACITY.len() as u8;
-            }
-            if down.contains(KeyPad::L) {
+            if down.intersects(controls.fly) {
                 view.toggle_walking();
             }
-            view.advance(
-                held,
-                down,
-                &controls,
-                world_assets.as_ref().unwrap().table(),
-            );
+            let ctx = Ctx {
+                models: &models,
+                assets: world_assets.as_ref().unwrap(),
+                atlas: &blocks,
+                attributes: &attributes,
+            };
+            view.advance(held, down, &controls, &ctx);
+            // Sections replaced a few frames ago are finished with.
+            view.retired.retain_mut(|(age, _)| {
+                *age += 1;
+                *age <= 4
+            });
+            view.update_target(&ctx);
             let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
             // relies on): the world moves to the camera, then turns about it.
@@ -509,7 +523,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \n{} (L)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  ZR time  ZL fast  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -522,7 +536,6 @@ fn main() {
                     view.clock.fps,
                     view.clock.tps,
                     view.clock.worst_ms,
-                    view.debug,
                     f32::from(WATER_OPACITY[view.water as usize]) / 64.0,
                     if view.walking { "walking" } else { "flying" },
                     u8::from(view.player.on_ground),
@@ -537,7 +550,18 @@ fn main() {
                     view.sky.time.time_of_day(),
                     view.sky.time.days(),
                     view.sky.fog.map_or(0.0, |f| f.render_start),
-                    view.sky.fog.map_or(0.0, |f| f.render_end)
+                    view.sky.fog.map_or(0.0, |f| f.render_end),
+                    view.slot + 1,
+                    {
+                        let table = world_assets.as_ref().unwrap().table();
+                        table
+                            .name(table.block_of(view.hotbar[view.slot]))
+                            .to_string()
+                    },
+                    view.target.map_or_else(
+                        || "nothing".to_string(),
+                        |h| format!("{},{},{} {:?}", h.block.0, h.block.1, h.block.2, h.face)
+                    )
                 );
             }
             // The sprites' frames for this tick go to the GPU before the frame begins: inside it,
@@ -592,6 +616,53 @@ fn main() {
                 }
             }
             let clear = view.sky.clear_colour();
+            // The mark on the block aimed at, in the meshes' coordinates (from the middle chunk's
+            // corner), before the frame begins: it is a buffer.
+            {
+                use lcer_core::physics::Blocks;
+                let (eye_world, _) = view.aim();
+                let origin = view.origin;
+                let eye = [
+                    eye_world[0] - f64::from(origin[0]),
+                    eye_world[1],
+                    eye_world[2] - f64::from(origin[1]),
+                ];
+                let boxes: Vec<lcer_core::shapes::Box6> = match view.target {
+                    Some(hit) => {
+                        let (x, y, z) = hit.block;
+                        view.blocks
+                            .state(x, y, z)
+                            .map(|state| {
+                                let shifted = [
+                                    f64::from(x - origin[0]),
+                                    f64::from(y),
+                                    f64::from(z - origin[1]),
+                                ];
+                                world_assets
+                                    .as_ref()
+                                    .unwrap()
+                                    .shapes()
+                                    .outline(state, x, z)
+                                    .iter()
+                                    .map(|b| {
+                                        [
+                                            b[0] + shifted[0],
+                                            b[1] + shifted[1],
+                                            b[2] + shifted[2],
+                                            b[3] + shifted[0],
+                                            b[4] + shifted[1],
+                                            b[5] + shifted[2],
+                                        ]
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default()
+                    }
+                    None => Vec::new(),
+                };
+                let vertices = selection::vertices(view.outline, &boxes, eye);
+                view.mark.prepare(&vertices, &attributes);
+            }
             let (left_eye, right_eye) = world_eyes(view.fov());
             let (left_sky, right_sky) = sky_eyes(view.fov());
             let (yaw, pitch) = (view.yaw, view.pitch);
@@ -749,6 +820,49 @@ fn main() {
                                     .unwrap();
                             }
                         }
+                    }
+                    // The mark on the block aimed at, over everything, tested against the terrain.
+                    if let Some(info) = view.mark.current() {
+                        skyview::unbind_fog();
+                        frame.bind_program(&sky_program);
+                        frame.set_attr_info(&attributes);
+                        frame.set_texenvs(&[mark_stage.clone()]);
+                        frame.set_cull_face(CullMode::None);
+                        // SAFETY: plain state calls within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                true,
+                                ctru_sys::GPU_GEQUAL,
+                                ctru_sys::GPU_WRITE_COLOR,
+                            );
+                            citro3d_sys::C3D_AlphaTest(false, ctru_sys::GPU_GREATER, 0);
+                            let dst = match view.outline {
+                                controls::Outline::Dark => ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                                controls::Outline::White => ctru_sys::GPU_ONE,
+                            };
+                            citro3d_sys::C3D_AlphaBlend(
+                                ctru_sys::GPU_BLEND_ADD,
+                                ctru_sys::GPU_BLEND_ADD,
+                                ctru_sys::GPU_SRC_ALPHA,
+                                dst,
+                                ctru_sys::GPU_ONE,
+                                ctru_sys::GPU_ZERO,
+                            );
+                        }
+                        frame.bind_vertex_uniform(sky_transform, eye * camera);
+                        frame
+                            .draw_arrays(buffer::Primitive::Triangles, info, None)
+                            .unwrap();
+                        frame.bind_program(&program);
+                        frame.set_attr_info(&attributes);
+                        // SAFETY: a plain state call within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                true,
+                                ctru_sys::GPU_GEQUAL,
+                                ctru_sys::GPU_WRITE_ALL,
+                            )
+                        };
                     }
                 }
                 frame
@@ -1233,9 +1347,46 @@ impl EntityVoices {
 /// Each eye's projection, the eyes spread by the 3D slider (zero when it's down).
 /// One chunk section's draws: page, vertices, their count, and how each is drawn.
 struct SectionView {
+    /// Which section: its chunk's x and z and its height in sections.
+    key: (i32, i32, i8),
     centre: [f32; 3],
     draws: Vec<(usize, buffer::Info, usize, world::Kind)>,
 }
+
+/// A section's draws as buffers on the GPU.
+fn section_view(section: world::SectionDraws, attributes: &attrib::Info) -> SectionView {
+    SectionView {
+        key: section.key,
+        centre: section.centre,
+        draws: section
+            .draws
+            .into_iter()
+            .map(|d| {
+                let count = d.vertices.len();
+                let mut linear = Vec::with_capacity_in(count, LinearAllocator);
+                linear.extend_from_slice(&d.vertices);
+                let mut info = buffer::Info::new();
+                info.add(
+                    buffer::Buffer::new_in_linear(linear),
+                    attributes.permutation(),
+                )
+                .unwrap();
+                (d.page, info, count, d.kind)
+            })
+            .collect(),
+    }
+}
+
+/// What the world mode reads when it changes a block.
+struct Ctx<'a> {
+    models: &'a lcer_assets::modeldata::ModelData,
+    assets: &'a world::Assets,
+    atlas: &'a data::Atlas,
+    attributes: &'a attrib::Info,
+}
+
+/// How far the player reaches, in blocks (creative's).
+const REACH: f64 = 5.0;
 
 /// A built world and the camera flying through it.
 struct WorldView {
@@ -1275,6 +1426,23 @@ struct WorldView {
     /// The time of day, the light table and the fog.
     sky: skyview::SkyView,
     sky_draw: skydraw::SkyDraw,
+    /// What changing a block needs (the light, where the meshes are built round).
+    edit: world::Edit,
+    /// The nine blocks that can be placed, and which is held.
+    hotbar: [lcer_core::block::StateId; 9],
+    slot: usize,
+    /// What the player is pointing at, as of the last frame.
+    target: Option<lcer_core::raycast::Hit>,
+    /// Ticks until the next block can be broken or placed while the button is held.
+    attack_delay: i32,
+    place_delay: i32,
+    /// How long the time button has been held, in ticks: a tap steps the time of day, a hold runs it.
+    time_hold: u32,
+    /// How the block aimed at is marked, and its buffer.
+    outline: controls::Outline,
+    mark: selection::Mark,
+    /// Sections replaced by an edit, kept a few frames while the GPU may still be drawing them.
+    retired: Vec<(u32, SectionView)>,
     /// The clouds, if their grid loaded.
     clouds: Option<clouddraw::CloudDraw>,
     /// How far they reach, in chunks.
@@ -1384,17 +1552,14 @@ impl WorldView {
     }
 
     /// A frame: the look, which follows real time, then the ticks the time banked pays for.
-    fn advance(
-        &mut self,
-        held: KeyPad,
-        down: KeyPad,
-        controls: &controls::Controls,
-        table: &BlockTable,
-    ) {
+    fn advance(&mut self, held: KeyPad, down: KeyPad, controls: &controls::Controls, ctx: &Ctx) {
         self.pressed |= down;
-        // ZR steps the time of day through sunrise, noon, sunset and midnight.
-        if down.contains(KeyPad::ZR) {
-            self.sky.next_preset();
+        // The hotbar steps a slot on a press.
+        if down.intersects(controls.hotbar_next) {
+            self.slot = (self.slot + 1) % self.hotbar.len();
+        }
+        if down.intersects(controls.hotbar_previous) {
+            self.slot = (self.slot + self.hotbar.len() - 1) % self.hotbar.len();
         }
         let dt = self.clock.frame();
         // A very long frame (a stall) doesn't whip the view round.
@@ -1402,16 +1567,159 @@ impl WorldView {
         for _ in 0..self.clock.ticks_due() {
             self.prev_pos = self.pos;
             if self.walking {
-                self.walk(held, controls, table);
+                self.walk(held, controls, ctx.assets.table());
             } else {
-                self.tick(held);
+                self.tick(held, controls);
             }
             self.pressed = KeyPad::empty();
             self.tick_fov();
-            self.sky.tick(
-                held.contains(KeyPad::ZL),
-                self.walking && self.player.eye_in_water(),
+            // The time button: a tap steps the time of day, a hold runs it fast.
+            let fast = if held.intersects(controls.time) {
+                self.time_hold += 1;
+                self.time_hold > 10
+            } else {
+                if (1..=10).contains(&self.time_hold) {
+                    self.sky.next_preset();
+                }
+                self.time_hold = 0;
+                false
+            };
+            self.sky
+                .tick(fast, self.walking && self.player.eye_in_water());
+            self.interact(held, controls, ctx);
+        }
+    }
+
+    /// The eye in world coordinates, between the last tick and this one, and the unit vector it
+    /// looks along.
+    fn aim(&self) -> ([f64; 3], [f64; 3]) {
+        let eye = self.eye();
+        let (sin_yaw, cos_yaw) = self.yaw.sin_cos();
+        let (sin_pitch, cos_pitch) = self.pitch.sin_cos();
+        (
+            [
+                f64::from(self.origin[0]) + f64::from(eye[0]),
+                f64::from(eye[1]),
+                f64::from(self.origin[1]) + f64::from(eye[2]),
+            ],
+            [
+                f64::from(-sin_yaw * cos_pitch),
+                f64::from(sin_pitch),
+                f64::from(-cos_yaw * cos_pitch),
+            ],
+        )
+    }
+
+    /// What the player is pointing at: the first block along the view within reach (5 blocks in
+    /// creative).
+    fn update_target(&mut self, ctx: &Ctx) {
+        let (eye, look) = self.aim();
+        let end = [0, 1, 2].map(|i| eye[i] + look[i] * REACH);
+        let blocks = &self.blocks;
+        self.target = lcer_core::raycast::clip(
+            eye,
+            end,
+            |x, y, z| lcer_core::physics::Blocks::state(blocks, x, y, z),
+            ctx.assets.shapes(),
+        );
+    }
+
+    /// One tick of breaking and placing: the held buttons act at once and then every few ticks (the
+    /// game's delays of 5 and 4).
+    fn interact(&mut self, held: KeyPad, controls: &controls::Controls, ctx: &Ctx) {
+        self.attack_delay = (self.attack_delay - 1).max(0);
+        self.place_delay = (self.place_delay - 1).max(0);
+        if !held.intersects(controls.attack) {
+            self.attack_delay = 0;
+        }
+        if !held.intersects(controls.place) {
+            self.place_delay = 0;
+        }
+        let Some(hit) = self.target else { return };
+        if held.intersects(controls.attack) && self.attack_delay == 0 {
+            self.attack_delay = 5;
+            let air = ctx.assets.table().default_state(
+                ctx.assets
+                    .table()
+                    .block_by_name("minecraft:air")
+                    .expect("air"),
             );
+            self.set_block(ctx, hit.block, air);
+        }
+        if held.intersects(controls.place) && self.place_delay == 0 {
+            self.place_delay = 4;
+            self.place(ctx, &hit);
+        }
+    }
+
+    /// Builds the held block against the face that was hit (or in the block itself if it can be
+    /// built over), unless something stands in the way.
+    fn place(&mut self, ctx: &Ctx, hit: &lcer_core::raycast::Hit) {
+        use lcer_core::physics::Blocks;
+        let (table, shapes) = (ctx.assets.table(), ctx.assets.shapes());
+        let (x, y, z) = hit.block;
+        let Some(clicked) = self.blocks.state(x, y, z) else {
+            return;
+        };
+        let at = if shapes.replaceable(clicked) {
+            hit.block
+        } else {
+            let (dx, dy, dz) = hit.face.offset();
+            (x + dx, y + dy, z + dz)
+        };
+        let Some(there) = self.blocks.state(at.0, at.1, at.2) else {
+            return;
+        };
+        if !shapes.replaceable(there) {
+            return;
+        }
+        let state = self.hotbar[self.slot];
+        // Not where the player stands.
+        if self.walking {
+            let body = self.player.bounds();
+            let hits = table.physics(state).boxes.iter().any(|b| {
+                (0..3).all(|i| {
+                    let origin = [at.0, at.1, at.2][i] as f64;
+                    b[i] + origin < body.max[i] && b[i + 3] + origin > body.min[i]
+                })
+            });
+            if hits {
+                return;
+            }
+        }
+        self.set_block(ctx, at, state);
+    }
+
+    /// Sets a block and swaps in the sections that meshed again, keeping the ones they replace a
+    /// few frames.
+    fn set_block(&mut self, ctx: &Ctx, at: (i32, i32, i32), state: lcer_core::block::StateId) {
+        let Some(remeshed) = self.edit.set_block(
+            &mut self.blocks,
+            ctx.models,
+            ctx.assets,
+            ctx.atlas,
+            at,
+            state,
+        ) else {
+            return;
+        };
+        for r in remeshed {
+            let old = self.sections.iter().position(|s| s.key == r.key);
+            match (old, r.draws) {
+                (Some(i), Some(draws)) => {
+                    let old = std::mem::replace(
+                        &mut self.sections[i],
+                        section_view(draws, ctx.attributes),
+                    );
+                    self.retired.push((0, old));
+                }
+                (Some(i), None) => {
+                    let old = self.sections.swap_remove(i);
+                    self.retired.push((0, old));
+                }
+                (None, Some(draws)) => self.sections.push(section_view(draws, ctx.attributes)),
+                (None, None) => {}
+            }
         }
     }
 
@@ -1525,8 +1833,13 @@ impl WorldView {
 
     /// One game tick of movement: the D-pad on the level (the circle pad is left out: the user's
     /// D-pad drives it too), A and B up and down, R quickens. Blocks a tick, 20 ticks a second.
-    fn tick(&mut self, held: KeyPad) {
-        let speed = if held.contains(KeyPad::R) { 2.4 } else { 0.6 };
+    fn tick(&mut self, held: KeyPad, controls: &controls::Controls) {
+        // Flying is faster than walking, and faster still with the sprint button if there is one.
+        let speed = if held.intersects(controls.sprint) {
+            2.4
+        } else {
+            1.0
+        };
         let forward = [-self.yaw.sin(), -self.yaw.cos()];
         let right = [self.yaw.cos(), -self.yaw.sin()];
         let mut by = |along: [f32; 2], sign: f32| {

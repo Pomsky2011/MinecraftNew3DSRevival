@@ -493,6 +493,11 @@ impl Player {
     }
 
     /// How high the eyes are above the feet, as the game's dimensions of the pose give it.
+    /// The box the body fills now.
+    pub fn bounds(&self) -> Aabb {
+        self.bounds
+    }
+
     /// Whether the eyes are in water (`isEyeInFluid(WATER)`).
     pub fn eye_in_water(&self) -> bool {
         self.eye_in_water

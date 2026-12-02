@@ -1,5 +1,6 @@
 //! A window of loaded chunks as the world the mesher reads.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use lcer_core::biome::{BiomeId, BiomeTable, decode_section, quart_index};
@@ -14,7 +15,7 @@ pub struct ChunkWindow<'a> {
     light: &'a Light,
     air: StateId,
     /// Each section's biomes, decoded once.
-    biomes: HashMap<(i32, i32, i8), [BiomeId; 64]>,
+    biomes: Cow<'a, HashMap<(i32, i32, i8), [BiomeId; 64]>>,
 }
 
 impl<'a> ChunkWindow<'a> {
@@ -43,7 +44,27 @@ impl<'a> ChunkWindow<'a> {
             chunks,
             light,
             air,
-            biomes: grids,
+            biomes: Cow::Owned(grids),
+        })
+    }
+
+    /// Over `chunks` and `light` with biome grids already decoded (the world keeps them, so an edit
+    /// need not decode every section again).
+    pub fn with_biomes(
+        blocks: &BlockTable,
+        chunks: &'a HashMap<(i32, i32), Chunk>,
+        light: &'a Light,
+        biomes: &'a HashMap<(i32, i32, i8), [BiomeId; 64]>,
+    ) -> Result<Self, ChunkError> {
+        let air = blocks
+            .block_by_name("minecraft:air")
+            .map(|b| blocks.default_state(b))
+            .ok_or(ChunkError::Invalid("no air in the block table"))?;
+        Ok(Self {
+            chunks,
+            light,
+            air,
+            biomes: Cow::Borrowed(biomes),
         })
     }
 }

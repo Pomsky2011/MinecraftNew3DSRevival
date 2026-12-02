@@ -3,20 +3,33 @@
 //! D-pad drives it too). The file has a line per action, `jump = A`, `# comments` and blank lines
 //! allowed; an action it doesn't name keeps its default, and a line it can't read is reported.
 //!
-//! Actions: forward, back, left, right, jump, sneak, sprint (held, or toggled). Options, `on` or
+//! Actions: forward, back, left, right, jump, sneak, sprint (held, or toggled; unset by default, a
+//! double tap of forward sprints as in the game), break (held, repeating; R), place (L), previous and
+//! next (ZL and ZR step the hotbar), fly (SELECT; toggles walking and flying), time (X: a tap steps the
+//! time of day, a hold runs it fast; a debug dial). `none` leaves an action without a button.
+//! Options, `on` or
 //! `off`: toggle_sprint and toggle_sneak (a press flips the action and a second press ends it, as
 //! the game's options of the same names), view_bobbing (the camera's sway while walking; on, as the
 //! game has it), brightness (a number, 0 to 1, how far dim light is lifted; 0.5 as in the game), cloud_range (chunks the clouds reach, 1 to 32; 16), auto_jump (hop onto a block a step high without pressing jump; off, as in the game).
 //! Buttons: A B X Y L R ZL ZR
 //! START SELECT, DUP DDOWN DLEFT DRIGHT, CPADUP CPADDOWN CPADLEFT CPADRIGHT, and CSTICKUP CSTICKDOWN
-//! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick, and X, L, Y, START, ZL, ZR and SELECT keep their
-//! jobs in the world (water opacity, fly or walk, back, quit, 3D depth, the debug view), so a
-//! walking action on one of them works and does that too.
+//! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick; Y (back to the viewer) and START (quit) keep their
+//! jobs in the world. Outline: `dark` (the game's thin outline round the block's shape) or `white`
+//! (the shape tinted white), as `outline = dark`.
 
 use ctru::prelude::KeyPad;
 use lcer_core::physics::Input;
 
 use crate::data;
+
+/// How the block aimed at is marked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outline {
+    /// A thin dark outline round its shape, as the game has it.
+    Dark,
+    /// Its shape tinted white.
+    White,
+}
 
 /// The buttons that do each action.
 #[derive(Clone, Copy, Debug)]
@@ -28,6 +41,14 @@ pub struct Controls {
     pub jump: KeyPad,
     pub sneak: KeyPad,
     pub sprint: KeyPad,
+    pub attack: KeyPad,
+    pub place: KeyPad,
+    pub hotbar_previous: KeyPad,
+    pub hotbar_next: KeyPad,
+    pub fly: KeyPad,
+    pub time: KeyPad,
+    /// How the block aimed at is marked.
+    pub outline: Outline,
     pub toggle_sprint: bool,
     pub toggle_sneak: bool,
     pub view_bobbing: bool,
@@ -48,7 +69,15 @@ impl Default for Controls {
             right: KeyPad::DPAD_RIGHT,
             jump: KeyPad::A,
             sneak: KeyPad::B,
-            sprint: KeyPad::R,
+            // Sprinting is a double tap of forward, as in the game.
+            sprint: KeyPad::empty(),
+            attack: KeyPad::R,
+            place: KeyPad::L,
+            hotbar_previous: KeyPad::ZL,
+            hotbar_next: KeyPad::ZR,
+            fly: KeyPad::SELECT,
+            time: KeyPad::X,
+            outline: Outline::Dark,
             toggle_sprint: false,
             toggle_sneak: false,
             view_bobbing: true,
@@ -61,6 +90,7 @@ impl Default for Controls {
 
 fn button(name: &str) -> Option<KeyPad> {
     Some(match name.to_ascii_uppercase().as_str() {
+        "NONE" => KeyPad::empty(),
         "A" => KeyPad::A,
         "B" => KeyPad::B,
         "X" => KeyPad::X,
@@ -112,6 +142,17 @@ impl Controls {
                 continue;
             };
             let (action, name) = (action.trim().to_ascii_lowercase(), name.trim());
+            if action == "outline" {
+                match name.to_ascii_lowercase().as_str() {
+                    "dark" => controls.outline = Outline::Dark,
+                    "white" => controls.outline = Outline::White,
+                    _ => problems.push(format!(
+                        "controls.txt line {}: outline is dark or white",
+                        n + 1
+                    )),
+                }
+                continue;
+            }
             if action == "cloud_range" {
                 match name.parse::<u32>() {
                     Ok(v) if (1..=32).contains(&v) => controls.cloud_range = v,
@@ -161,6 +202,12 @@ impl Controls {
                 "jump" => controls.jump = key,
                 "sneak" => controls.sneak = key,
                 "sprint" => controls.sprint = key,
+                "break" | "attack" => controls.attack = key,
+                "place" => controls.place = key,
+                "previous" => controls.hotbar_previous = key,
+                "next" => controls.hotbar_next = key,
+                "fly" => controls.fly = key,
+                "time" => controls.time = key,
                 _ => problems.push(format!("controls.txt line {}: no action {action}", n + 1)),
             }
         }
@@ -196,20 +243,35 @@ impl Controls {
                 (KeyPad::R, "R"),
                 (KeyPad::ZL, "ZL"),
                 (KeyPad::ZR, "ZR"),
+                (KeyPad::START, "START"),
+                (KeyPad::SELECT, "SELECT"),
             ]
             .iter()
             .find(|(pad, _)| *pad == k)
             .map_or("?", |(_, n)| *n)
         };
+        let named = |k: KeyPad| {
+            if k.is_empty() { "none" } else { name(k) }
+        };
         format!(
-            "move {}{}{}{}  jump {}  sneak {}  sprint {}",
+            "move {}{}{}{}  jump {}  sneak {}  sprint {}  break {}  place {}  hotbar {}{}  fly {}  time {}",
             name(self.forward),
             name(self.back),
             name(self.left),
             name(self.right),
             name(self.jump),
             name(self.sneak),
-            name(self.sprint)
+            if self.sprint.is_empty() {
+                "double-tap forward"
+            } else {
+                named(self.sprint)
+            },
+            named(self.attack),
+            named(self.place),
+            named(self.hotbar_previous),
+            named(self.hotbar_next),
+            named(self.fly),
+            named(self.time)
         )
     }
 }

@@ -16,6 +16,7 @@ use lcer_core::chunk::Chunk;
 use lcer_core::light::Light;
 use lcer_core::physics::Blocks;
 use lcer_core::region::Region;
+use lcer_core::shapes::ShapeTable;
 use lcer_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
 
 use crate::data::{self, Atlas};
@@ -29,6 +30,7 @@ pub struct Assets {
     states: StateModels,
     biomes: BiomeTable,
     colormaps: Colormaps,
+    shapes: ShapeTable,
 }
 
 impl Assets {
@@ -52,6 +54,32 @@ pub struct ChunkBlocks {
 }
 
 impl ChunkBlocks {
+    /// Sets a block, returning what was there; none if its chunk isn't loaded or it is out of the
+    /// world's height. A section this makes new takes the biomes of the nearest one of its chunk,
+    /// as the game's chunks give them above and below what they hold.
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: StateId) -> Option<StateId> {
+        if !(self.min_y..self.min_y + self.height).contains(&y) {
+            return None;
+        }
+        let chunk = self.chunks.get_mut(&(x >> 4, z >> 4))?;
+        let section = i8::try_from(y >> 4).ok()?;
+        let had = chunk.sections.iter().any(|s| s.y == section);
+        let old = chunk.block((x & 15) as usize, y, (z & 15) as usize);
+        chunk.set_block((x & 15) as usize, y, (z & 15) as usize, state, self.air)?;
+        if !had {
+            let near = chunk
+                .sections
+                .iter()
+                .filter(|s| s.y != section)
+                .min_by_key(|s| (i32::from(s.y) - i32::from(section)).abs())
+                .map(|s| s.y);
+            if let Some(grid) = near.and_then(|n| self.biomes.get(&(x >> 4, z >> 4, n)).copied()) {
+                self.biomes.insert((x >> 4, z >> 4, section), grid);
+            }
+        }
+        Some(old.unwrap_or(self.air))
+    }
+
     /// The biome of the four-block cell `(qx, qy, qz)` (block coordinates over four), the height
     /// held within the world's as the game's chunks do.
     pub fn biome_at_quart(&self, qx: i32, qy: i32, qz: i32) -> BiomeId {
@@ -85,6 +113,10 @@ impl Assets {
     pub fn biomes(&self) -> &BiomeTable {
         &self.biomes
     }
+
+    pub fn shapes(&self) -> &ShapeTable {
+        &self.shapes
+    }
 }
 
 pub fn load_assets() -> Result<Assets, String> {
@@ -101,6 +133,8 @@ pub fn load_assets() -> Result<Assets, String> {
             .map_err(|e| format!("biomes.bin: {e}"))?,
         colormaps: Colormaps::from_bytes(&read("colormaps.bin")?)
             .map_err(|e| format!("colormaps.bin: {e}"))?,
+        shapes: ShapeTable::from_bytes(&read("shapes.bin")?)
+            .map_err(|e| format!("shapes.bin: {e}"))?,
     })
 }
 
@@ -113,6 +147,8 @@ pub struct Draw {
 
 /// What one chunk section draws, and where it is (for skipping it when it's out of view).
 pub struct SectionDraws {
+    /// Which section: its chunk's x and z and its height in sections.
+    pub key: (i32, i32, i8),
     /// In blocks from the middle chunk's corner.
     pub centre: [f32; 3],
     pub draws: Vec<Draw>,
@@ -132,6 +168,8 @@ pub struct Built {
     pub origin: [i32; 2],
     /// How many chunks out from the middle one are loaded.
     pub radius: i32,
+    /// What changing a block needs to relight and mesh again.
+    pub edit: Edit,
 }
 
 /// How a batch is drawn: what happens to its texels' alpha.
@@ -228,34 +266,8 @@ pub fn build(
 
     let window = ChunkWindow::new(&assets.blocks, &assets.biomes, &chunks, &light)
         .map_err(|e| format!("biomes: {e}"))?;
-    let fluids = fluid_sprites(atlas);
-    let mesh_assets = MeshAssets {
-        blocks: &assets.blocks,
-        models,
-        states: &assets.states,
-        biomes: &assets.biomes,
-        colormaps: &assets.colormaps,
-        blend_radius: 1,
-        leaf_depth: 0.0,
-        overlay_lift: 0.004,
-        fluid_sprites: fluids,
-    };
-    let is_water = |sprite: SpriteRef| {
-        fluids.is_some_and(|f| [f.water_still, f.water_flow, f.water_overlay].contains(&sprite))
-    };
+    let mesh_assets = mesh_assets(models, assets, atlas);
 
-    let kind_of = |layer: Layer, leaves: bool, overlay: bool| match (layer, leaves) {
-        (Layer::Translucent, _) => Kind::Translucent,
-        (_, true) => Kind::Leaves,
-        // An overlay is drawn after the whole blocks, so it lands over its base whatever the pages'
-        // order.
-        (Layer::Solid | Layer::Cutout, false) if overlay => Kind::Overlay,
-        (Layer::Solid, false) => Kind::Opaque,
-        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
-    };
-    // One draw call takes at most this many vertices (the wrapper's range is a u16, and the first
-    // radius-1 test lost whole trees from the tail of a bigger one). A multiple of 6.
-    const PER_DRAW: usize = 30_000;
     let mut sections: Vec<SectionDraws> = Vec::new();
     let mut used: BTreeSet<usize> = BTreeSet::new();
     let (mut quads, mut top) = (0usize, f32::MIN);
@@ -265,55 +277,12 @@ pub fn build(
                 continue;
             };
             for section in chunk.sections.iter().filter(|s| s.has_blocks) {
-                let mesh = mesh_section(&window, &mesh_assets, x, i32::from(section.y), z);
-                let origin = [
-                    ((x - cx) * 16) as f32,
-                    f32::from(section.y) * 16.0,
-                    ((z - cz) * 16) as f32,
-                ];
-                let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
-                for layer in [
-                    Layer::Solid,
-                    Layer::Cutout,
-                    Layer::Tripwire,
-                    Layer::Translucent,
-                ] {
-                    for quad in mesh.layer(layer) {
-                        // Enclosed faces (no light at all) can't be seen lit; leave them out.
-                        if quad.sky == 0 && quad.block == 0 {
-                            continue;
-                        }
-                        let Some((page, bush, vertices)) = vertices(quad, origin, atlas) else {
-                            continue;
-                        };
-                        top = top.max(quad.positions[0][1] + origin[1]);
-                        if let SpriteRef::Blocks(i) = quad.sprite {
-                            used.insert(usize::from(i));
-                        }
-                        let kind = if layer == Layer::Translucent && is_water(quad.sprite) {
-                            Kind::Water
-                        } else {
-                            kind_of(layer, quad.leaves && !bush, quad.overlay)
-                        };
-                        by_page.entry((kind, page)).or_default().extend(vertices);
-                        quads += 1;
-                    }
-                }
-                let mut draws = Vec::new();
-                for ((kind, page), vertices) in by_page {
-                    for part in vertices.chunks(PER_DRAW) {
-                        draws.push(Draw {
-                            kind,
-                            page,
-                            vertices: part.to_vec(),
-                        });
-                    }
-                }
-                if !draws.is_empty() {
-                    sections.push(SectionDraws {
-                        centre: [origin[0] + 8.0, origin[1] + 8.0, origin[2] + 8.0],
-                        draws,
-                    });
+                let out = section_draws(&window, &mesh_assets, atlas, (cx, cz), (x, section.y, z));
+                quads += out.quads;
+                top = top.max(out.top);
+                used.extend(out.used);
+                if let Some(draws) = out.draws {
+                    sections.push(draws);
                 }
             }
         }
@@ -337,6 +306,11 @@ pub fn build(
         quads,
         sprites: used.into_iter().collect(),
         radius,
+        edit: Edit {
+            light,
+            centre: (cx, cz),
+            radius,
+        },
         blocks: ChunkBlocks {
             biomes: chunk_biomes(&chunks, &assets.biomes)?,
             plains: assets
@@ -427,4 +401,199 @@ fn chunk_biomes(
         }
     }
     Ok(grids)
+}
+
+/// One draw call takes at most this many vertices (the wrapper's range is a u16, and the first
+/// radius-1 test lost whole trees from the tail of a bigger one). A multiple of 6.
+const PER_DRAW: usize = 30_000;
+
+fn mesh_assets<'a>(models: &'a ModelData, assets: &'a Assets, atlas: &Atlas) -> MeshAssets<'a> {
+    MeshAssets {
+        blocks: &assets.blocks,
+        models,
+        states: &assets.states,
+        biomes: &assets.biomes,
+        colormaps: &assets.colormaps,
+        blend_radius: 1,
+        leaf_depth: 0.0,
+        overlay_lift: 0.004,
+        fluid_sprites: fluid_sprites(atlas),
+    }
+}
+
+fn is_water(fluids: Option<FluidSprites>, sprite: SpriteRef) -> bool {
+    fluids.is_some_and(|f| [f.water_still, f.water_flow, f.water_overlay].contains(&sprite))
+}
+
+fn kind_of(layer: Layer, leaves: bool, overlay: bool) -> Kind {
+    match (layer, leaves) {
+        (Layer::Translucent, _) => Kind::Translucent,
+        (_, true) => Kind::Leaves,
+        // An overlay is drawn after the whole blocks, so it lands over its base whatever the pages'
+        // order.
+        (Layer::Solid | Layer::Cutout, false) if overlay => Kind::Overlay,
+        (Layer::Solid, false) => Kind::Opaque,
+        (Layer::Cutout | Layer::Tripwire, false) => Kind::Cutout,
+    }
+}
+
+/// What meshing a section gave.
+struct SectionOut {
+    /// None if it draws nothing.
+    draws: Option<SectionDraws>,
+    quads: usize,
+    /// The highest quad's height.
+    top: f32,
+    /// The blocks atlas sprites its quads show.
+    used: Vec<usize>,
+}
+
+/// Meshes one section of chunk `(x, z)` into draws, positioned from `centre`'s chunk corner.
+fn section_draws(
+    window: &ChunkWindow,
+    mesh_assets: &MeshAssets,
+    atlas: &Atlas,
+    centre: (i32, i32),
+    (x, sy, z): (i32, i8, i32),
+) -> SectionOut {
+    let mesh = mesh_section(window, mesh_assets, x, i32::from(sy), z);
+    let origin = [
+        ((x - centre.0) * 16) as f32,
+        f32::from(sy) * 16.0,
+        ((z - centre.1) * 16) as f32,
+    ];
+    let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
+    let (mut quads, mut top) = (0usize, f32::MIN);
+    let mut used = Vec::new();
+    for layer in [
+        Layer::Solid,
+        Layer::Cutout,
+        Layer::Tripwire,
+        Layer::Translucent,
+    ] {
+        for quad in mesh.layer(layer) {
+            // Enclosed faces (no light at all) can't be seen lit; leave them out.
+            if quad.sky == 0 && quad.block == 0 {
+                continue;
+            }
+            let Some((page, bush, vertices)) = vertices(quad, origin, atlas) else {
+                continue;
+            };
+            top = top.max(quad.positions[0][1] + origin[1]);
+            if let SpriteRef::Blocks(i) = quad.sprite {
+                used.push(usize::from(i));
+            }
+            let kind = if layer == Layer::Translucent
+                && is_water(mesh_assets.fluid_sprites, quad.sprite)
+            {
+                Kind::Water
+            } else {
+                kind_of(layer, quad.leaves && !bush, quad.overlay)
+            };
+            by_page.entry((kind, page)).or_default().extend(vertices);
+            quads += 1;
+        }
+    }
+    let mut draws = Vec::new();
+    for ((kind, page), vertices) in by_page {
+        for part in vertices.chunks(PER_DRAW) {
+            draws.push(Draw {
+                kind,
+                page,
+                vertices: part.to_vec(),
+            });
+        }
+    }
+    SectionOut {
+        draws: (!draws.is_empty()).then(|| SectionDraws {
+            key: (x, z, sy),
+            centre: [origin[0] + 8.0, origin[1] + 8.0, origin[2] + 8.0],
+            draws,
+        }),
+        quads,
+        top,
+        used,
+    }
+}
+
+/// What changing blocks needs: the world's light to keep up to date, and where the meshes are
+/// built round.
+pub struct Edit {
+    light: Light,
+    /// The middle chunk, and how far out the meshed chunks go.
+    centre: (i32, i32),
+    radius: i32,
+}
+
+/// A section meshed again after an edit: which, and what it draws now (none: nothing).
+pub struct Remeshed {
+    pub key: (i32, i32, i8),
+    pub draws: Option<SectionDraws>,
+}
+
+impl Edit {
+    /// Sets the block at (`x`, `y`, `z`) to `state`, brings the light up to date and meshes again
+    /// the sections it changed. None if the place isn't in the loaded world; the sections come back
+    /// for the caller to swap in.
+    pub fn set_block(
+        &mut self,
+        blocks: &mut ChunkBlocks,
+        models: &ModelData,
+        assets: &Assets,
+        atlas: &Atlas,
+        (x, y, z): (i32, i32, i32),
+        state: StateId,
+    ) -> Option<Vec<Remeshed>> {
+        blocks.set_block(x, y, z, state)?;
+        let changed = self.light.update(
+            &assets.blocks,
+            |cx, cz| blocks.chunks.get(&(cx, cz)),
+            x,
+            y,
+            z,
+        );
+        // The cells whose faces may look different: the block itself and what its light changed,
+        // and a cell round either (a face takes the light of the cell it faces).
+        let (mut lo, mut hi) = ([x, y, z], [x, y, z]);
+        if let Some((a, b)) = changed {
+            for i in 0..3 {
+                lo[i] = lo[i].min(a[i]);
+                hi[i] = hi[i].max(b[i]);
+            }
+        }
+        let mut sections = Vec::new();
+        for cz in (lo[2] - 1) >> 4..=(hi[2] + 1) >> 4 {
+            for cx in (lo[0] - 1) >> 4..=(hi[0] + 1) >> 4 {
+                if (cx - self.centre.0).abs() > self.radius
+                    || (cz - self.centre.1).abs() > self.radius
+                {
+                    continue;
+                }
+                for sy in (lo[1] - 1) >> 4..=(hi[1] + 1) >> 4 {
+                    if let Ok(sy) = i8::try_from(sy) {
+                        if blocks
+                            .chunks
+                            .get(&(cx, cz))
+                            .is_some_and(|c| c.sections.iter().any(|s| s.y == sy && s.has_blocks))
+                        {
+                            sections.push((cx, cz, sy));
+                        }
+                    }
+                }
+            }
+        }
+        let window =
+            ChunkWindow::with_biomes(&assets.blocks, &blocks.chunks, &self.light, &blocks.biomes)
+                .ok()?;
+        let mesh = mesh_assets(models, assets, atlas);
+        Some(
+            sections
+                .into_iter()
+                .map(|(cx, cz, sy)| Remeshed {
+                    key: (cx, cz, sy),
+                    draws: section_draws(&window, &mesh, atlas, self.centre, (cx, sy, cz)).draws,
+                })
+                .collect(),
+        )
+    }
 }
