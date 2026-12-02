@@ -54,6 +54,9 @@ public final class SettleVectors {
 		new Family("panes",
 			new String[] {"glass_pane", "iron_bars", "copper_bars", "oak_fence_gate"},
 			new String[] {"stone", "oak_slab", "oak_leaves", "pumpkin", "glass", "oak_fence", "oak_planks", "cobblestone_wall", "barrier", "red_shulker_box", "hopper"}, 4242, 35),
+		new Family("chests",
+			new String[] {"chest", "trapped_chest", "copper_chest", "exposed_copper_chest", "waxed_copper_chest", "waxed_oxidized_copper_chest"},
+			new String[] {"stone", "stone", "ender_chest", "barrel"}, 1357, 30),
 	};
 
 	/** The inner region that is recorded, so what is beside every cell is inside the level. */

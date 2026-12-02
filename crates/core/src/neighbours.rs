@@ -322,6 +322,9 @@ pub fn update_shape(
     if is_wall(table, state) {
         return wall_update(table, shapes, state, pos, dir, blocks);
     }
+    if crate::chest::is_chest(table, state) {
+        return crate::chest::update(table, state, pos, dir, blocks);
+    }
     if !horizontal(dir) {
         return state;
     }

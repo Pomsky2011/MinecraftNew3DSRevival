@@ -2496,6 +2496,8 @@ impl WorldView {
         let Some(state) = self.rules.place(table, item, &context, &surroundings) else {
             return;
         };
+        // A chest joins a lone chest beside it.
+        let state = lcer_core::chest::place(table, state, &context, at, &self.blocks);
         // Not where it couldn't stay (a torch in the air, a sapling on stone).
         let near = |face: lcer_core::block::Face| {
             let (dx, dy, dz) = face.offset();
@@ -2608,14 +2610,19 @@ impl WorldView {
         use lcer_core::neighbours::{UPDATE_ORDER, settle, update_shape};
         use lcer_core::physics::Blocks;
         let table = ctx.assets.table();
-        let settled = settle(
-            table,
-            ctx.assets.shapes(),
-            ctx.assets.support(),
-            state,
-            at,
-            &self.blocks,
-        );
+        // A chest's placement already chose its half; its partner answers it below.
+        let settled = if lcer_core::chest::is_chest(table, state) {
+            state
+        } else {
+            settle(
+                table,
+                ctx.assets.shapes(),
+                ctx.assets.support(),
+                state,
+                at,
+                &self.blocks,
+            )
+        };
         self.set_block(ctx, at, settled);
         let mut queue = std::collections::VecDeque::from([at]);
         let mut changes = 0;

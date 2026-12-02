@@ -13,7 +13,7 @@ use lcer_core::shapes::ShapeTable;
 use lcer_core::support::SupportTable;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11");
-const FAMILIES: [&str; 5] = ["stairs", "fences", "panes", "walls", "support"];
+const FAMILIES: [&str; 6] = ["stairs", "fences", "panes", "walls", "support", "chests"];
 
 /// The harness's level: where it picks one of `states` by a hash of the place (`RayLevel`).
 struct Mix {

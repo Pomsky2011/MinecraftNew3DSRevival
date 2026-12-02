@@ -5,6 +5,7 @@ pub mod ambience;
 pub mod biome;
 pub mod block;
 pub mod blocksound;
+pub mod chest;
 pub mod chunk;
 pub mod clock;
 pub mod clouds;
