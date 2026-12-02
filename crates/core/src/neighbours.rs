@@ -205,9 +205,8 @@ fn wall_shape(
         state = set(table, state, face_name(side), sides[i].name()).unwrap_or(state);
     }
     let [n, e, s, w] = sides;
-    let up = if is_wall(table, above) && table.property(above, "up") == Some("true") {
-        true
-    } else if (n == Side::None && s == Side::None && w == Side::None && e == Side::None)
+    let up = if (is_wall(table, above) && table.property(above, "up") == Some("true"))
+        || (n == Side::None && s == Side::None && w == Side::None && e == Side::None)
         || (n == Side::None) != (s == Side::None)
         || (e == Side::None) != (w == Side::None)
     {
