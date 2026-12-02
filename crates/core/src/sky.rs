@@ -437,7 +437,7 @@ impl Blend {
     /// four-block cell, which is `Some(index into SkyData::biomes)` for one with attributes.
     pub fn around(
         position: [f64; 3],
-        mut biome_at: impl FnMut(i32, i32, i32) -> Option<usize>,
+        biome_at: impl FnMut(i32, i32, i32) -> Option<usize>,
     ) -> Blend {
         let mut blend = Blend::default();
         gaussian(position.map(|c| c * 0.25), biome_at, |w, b| {
