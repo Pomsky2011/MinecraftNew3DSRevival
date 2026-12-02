@@ -425,25 +425,21 @@ fn main() {
                                 continue;
                             }
                         };
-                        let table = assets.table();
                         let hotbar = [
                             "minecraft:stone",
-                            "minecraft:cobblestone",
                             "minecraft:oak_planks",
                             "minecraft:oak_log",
-                            "minecraft:glass",
-                            "minecraft:bricks",
-                            "minecraft:sand",
-                            "minecraft:torch",
+                            "minecraft:oak_stairs",
                             "minecraft:oak_slab",
-                        ]
-                        .map(|name| {
-                            let block = table.block_by_name(name).expect("a hotbar block");
-                            table.default_state(block)
-                        });
+                            "minecraft:torch",
+                            "minecraft:oak_trapdoor",
+                            "minecraft:lantern",
+                            "minecraft:lever",
+                        ];
                         world_view = Some(WorldView {
                             sections,
                             edit: built.edit,
+                            rules: lcer_core::placement::Rules::builtin(),
                             hotbar,
                             slot: 0,
                             target: None,
@@ -586,12 +582,7 @@ fn main() {
                     view.sky.fog.map_or(0.0, |f| f.render_start),
                     view.sky.fog.map_or(0.0, |f| f.render_end),
                     view.slot + 1,
-                    {
-                        let table = world_assets.as_ref().unwrap().table();
-                        table
-                            .name(table.block_of(view.hotbar[view.slot]))
-                            .to_string()
-                    },
+                    view.hotbar[view.slot].to_string(),
                     view.target.map_or_else(
                         || "nothing".to_string(),
                         |h| format!("{},{},{} {:?}", h.block.0, h.block.1, h.block.2, h.face)
@@ -1503,7 +1494,9 @@ struct WorldView {
     /// What changing a block needs (the light, where the meshes are built round).
     edit: world::Edit,
     /// The nine blocks that can be placed, and which is held.
-    hotbar: [lcer_core::block::StateId; 9],
+    hotbar: [&'static str; 9],
+    /// How block items place (the game's rules, found from its own placement).
+    rules: lcer_core::placement::Rules,
     slot: usize,
     /// What the player is pointing at, as of the last frame.
     target: Option<lcer_core::raycast::Hit>,
@@ -1730,13 +1723,13 @@ impl WorldView {
         }
         if held.intersects(controls.place) && self.place_delay == 0 {
             self.place_delay = 4;
-            self.place(ctx, &hit);
+            self.place(ctx, &hit, held.intersects(controls.sneak));
         }
     }
 
     /// Builds the held block against the face that was hit (or in the block itself if it can be
     /// built over), unless something stands in the way.
-    fn place(&mut self, ctx: &Ctx, hit: &lcer_core::raycast::Hit) {
+    fn place(&mut self, ctx: &Ctx, hit: &lcer_core::raycast::Hit, sneaking: bool) {
         use lcer_core::physics::Blocks;
         let (table, shapes) = (ctx.assets.table(), ctx.assets.shapes());
         let (x, y, z) = hit.block;
@@ -1755,7 +1748,27 @@ impl WorldView {
         if !shapes.replaceable(there) {
             return;
         }
-        let state = self.hotbar[self.slot];
+        // What the game would place there for this click, by the rules found from its own placement.
+        let (cx, cy, cz) = hit.block;
+        let context = lcer_core::placement::Context {
+            face: hit.face,
+            click: [
+                (hit.location[0] - f64::from(cx)) as f32,
+                (hit.location[1] - f64::from(cy)) as f32,
+                (hit.location[2] - f64::from(cz)) as f32,
+            ],
+            // The game's yaw and pitch (the view's are the other way about).
+            yaw: 180.0 - self.yaw.to_degrees(),
+            pitch: -self.pitch.to_degrees(),
+            sneaking,
+        };
+        let surroundings = self.surroundings(table, at);
+        let Some(state) = self
+            .rules
+            .place(table, self.hotbar[self.slot], &context, &surroundings)
+        else {
+            return;
+        };
         // Not where the player stands.
         if self.walking {
             let body = self.player.bounds();
@@ -1770,6 +1783,31 @@ impl WorldView {
             }
         }
         self.set_block(ctx, at, state);
+    }
+
+    /// What the place `at` is like for a block being put there: water in it, and which neighbours
+    /// hold a full face toward it.
+    fn surroundings(
+        &self,
+        table: &BlockTable,
+        at: (i32, i32, i32),
+    ) -> lcer_core::placement::Surroundings {
+        use lcer_core::block::{Face, FluidKind};
+        use lcer_core::physics::Blocks;
+        let water = self
+            .blocks
+            .state(at.0, at.1, at.2)
+            .and_then(|s| table.fluid(s))
+            .is_some_and(|f| f.kind == FluidKind::Water && f.amount == 8 && !f.falling);
+        let mut sturdy = [false; 6];
+        for face in Face::ALL {
+            let (dx, dy, dz) = face.offset();
+            sturdy[face as usize] = self
+                .blocks
+                .state(at.0 + dx, at.1 + dy, at.2 + dz)
+                .is_some_and(|s| table.face_full(s, face.opposite()));
+        }
+        lcer_core::placement::Surroundings { water, sturdy }
     }
 
     /// Sets a block and relights; the sections it makes out of date are meshed again over the next
