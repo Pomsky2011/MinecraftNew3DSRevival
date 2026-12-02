@@ -235,8 +235,15 @@ pub fn read(source: &dyn Source) -> Result<SkyData, String> {
             },
             Some(other) => return Err(format!("{path}: timelines {other} isn't modelled")),
         }
+        let number = |key: &str| {
+            json.get(key)
+                .and_then(Json::as_f64)
+                .ok_or_else(|| format!("{path}: no {key}"))
+        };
         data.dimensions.push(Dimension {
             name: format!("minecraft:{name}"),
+            ambient_light: number("ambient_light")? as f32,
+            min_y: number("min_y")? as i32,
             attributes,
             timelines,
         });

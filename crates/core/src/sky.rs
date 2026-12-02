@@ -148,7 +148,7 @@ fn colour(a: i32, r: i32, g: i32, b: i32) -> i32 {
     (a & 0xFF) << 24 | (r & 0xFF) << 16 | (g & 0xFF) << 8 | b & 0xFF
 }
 
-fn srgb_lerp(f: f32, i: i32, j: i32) -> i32 {
+pub fn srgb_lerp(f: f32, i: i32, j: i32) -> i32 {
     colour(
         lerp_int(f, channel(i, 24), channel(j, 24)),
         lerp_int(f, channel(i, 16), channel(j, 16)),
@@ -300,6 +300,11 @@ impl Entry {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Dimension {
     pub name: String,
+    /// How much of the dark is lifted everywhere (`ambient_light`: 0 in the Overworld, 0.1 in the
+    /// Nether, 0.25 in the End).
+    pub ambient_light: f32,
+    /// The lowest block layer (`min_y`), under which the void starts to darken the fog.
+    pub min_y: i32,
     pub attributes: Vec<(String, Entry)>,
     pub timelines: Vec<String>,
 }
