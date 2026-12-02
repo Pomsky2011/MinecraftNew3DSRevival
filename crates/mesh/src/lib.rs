@@ -9,6 +9,8 @@ mod colour;
 mod fluid;
 mod window;
 
+use lcer_assets::blockentity::Table as BlockEntityTable;
+pub use lcer_assets::blockentity::{Cut, TextureRef};
 use lcer_assets::modeldata::{FIXED_ONE, ModelData, SpriteRef};
 use lcer_assets::statemodels::StateModels;
 use lcer_core::biome::{BiomeId, BiomeTable};
@@ -45,6 +47,8 @@ pub struct Assets<'a> {
     pub overlay_lift: f32,
     /// The sprites water and lava show; none leaves fluids out.
     pub fluid_sprites: Option<FluidSprites>,
+    /// Block entities (chests, signs, beds…) baked at rest; none leaves them out.
+    pub block_entities: Option<&'a BlockEntityTable>,
 }
 
 /// One quad, with positions in blocks from the section's corner.
@@ -66,6 +70,22 @@ pub struct Quad {
     pub overlay: bool,
 }
 
+/// A face of a block entity, with positions in blocks from the section's corner. Its texture is
+/// any atlas's sprite or a texture of its own, so it isn't a `Quad`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EntityQuad {
+    pub positions: [[f32; 3]; 4],
+    /// Over the sprite or texture, 0 to 1.
+    pub uvs: [[f32; 2]; 4],
+    pub texture: TextureRef,
+    /// The draw's tint times the level's two lights on the face, 0..=255; and the tint's alpha.
+    pub colour: [u8; 4],
+    /// The light at the block entity's own block, as the game lights it.
+    pub sky: u8,
+    pub block: u8,
+    pub cut: Cut,
+}
+
 /// The quads of one section, by the pass that draws them.
 #[derive(Default, Debug)]
 pub struct SectionMesh {
@@ -73,6 +93,8 @@ pub struct SectionMesh {
     pub cutout: Vec<Quad>,
     pub translucent: Vec<Quad>,
     pub tripwire: Vec<Quad>,
+    /// Block entities' faces, each saying how it's cut.
+    pub entities: Vec<EntityQuad>,
 }
 
 impl SectionMesh {
@@ -95,12 +117,31 @@ impl SectionMesh {
     }
 
     pub fn len(&self) -> usize {
-        self.solid.len() + self.cutout.len() + self.translucent.len() + self.tripwire.len()
+        self.solid.len()
+            + self.cutout.len()
+            + self.translucent.len()
+            + self.tripwire.len()
+            + self.entities.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+}
+
+/// How bright an entity's face is for its normal: the level's two lights (`minecraft_mix_light`), a
+/// floor of 0.4 and the rest from lights toward (0.2, 1, -0.7) and (-0.2, 1, 0.7).
+pub fn entity_shade(normal: [f32; 3]) -> f32 {
+    fn unit(v: [f32; 3]) -> [f32; 3] {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+        v.map(|c| c / l)
+    }
+    let n = unit(normal);
+    let dot = |l: [f32; 3]| {
+        let l = unit(l);
+        (l[0] * n[0] + l[1] * n[1] + l[2] * n[2]).max(0.0)
+    };
+    ((dot([0.2, 1.0, -0.7]) + dot([-0.2, 1.0, 0.7])) * 0.6 + 0.4).min(1.0)
 }
 
 /// How bright a face is for its direction when the model asks for shading: the game's own.
@@ -156,6 +197,26 @@ pub fn mesh_section(world: &dyn World, assets: &Assets, cx: i32, sy: i32, cz: i3
                         [x, y, z],
                         [ax, ay, az],
                     );
+                }
+                if let Some(shape) = assets.block_entities.and_then(|t| t.shape(state.0)) {
+                    let (sky, block) = world.light(ax, ay, az);
+                    let corner = [x as f32, y as f32, z as f32];
+                    for quad in &shape.quads {
+                        let shade = entity_shade(quad.normal);
+                        let [a, r, g, b] = quad.colour.to_be_bytes();
+                        let lit = |c: u8| (f32::from(c) * shade).round() as u8;
+                        mesh.entities.push(EntityQuad {
+                            positions: quad
+                                .positions
+                                .map(|p| [p[0] + corner[0], p[1] + corner[1], p[2] + corner[2]]),
+                            uvs: quad.uvs,
+                            texture: quad.texture,
+                            colour: [lit(r), lit(g), lit(b), a],
+                            sky,
+                            block,
+                            cut: quad.cut,
+                        });
+                    }
                 }
                 let mut random = JavaRandom::new(position_seed(ax, ay, az));
                 let picked = assets.states.models(state, &mut random);

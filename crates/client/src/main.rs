@@ -1208,11 +1208,17 @@ fn main() {
                             }
                         }
                         for section in &visible {
-                            for (page, info, _, kind) in &section.draws {
+                            for (tex, info, _, kind) in &section.draws {
                                 if *kind != wanted {
                                     continue;
                                 }
-                                frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
+                                let Some(texture) = world_assets
+                                    .as_ref()
+                                    .and_then(|a| a.entity_textures.get(&blocks, *tex))
+                                else {
+                                    continue;
+                                };
+                                frame.bind_texture(TextureIndex::Texture0, texture);
                                 frame
                                     .draw_arrays(buffer::Primitive::Triangles, info, None)
                                     .unwrap();
@@ -1912,7 +1918,7 @@ struct SectionView {
     /// Which section: its chunk's x and z and its height in sections.
     key: (i32, i32, i8),
     centre: [f32; 3],
-    draws: Vec<(usize, buffer::Info, usize, world::Kind)>,
+    draws: Vec<(world::DrawTex, buffer::Info, usize, world::Kind)>,
 }
 
 /// A section's draws as buffers on the GPU.
@@ -1933,7 +1939,7 @@ fn section_view(section: world::SectionDraws, attributes: &attrib::Info) -> Sect
                     attributes.permutation(),
                 )
                 .unwrap();
-                (d.page, info, count, d.kind)
+                (d.tex, info, count, d.kind)
             })
             .collect(),
     }

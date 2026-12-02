@@ -40,6 +40,7 @@ import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.state.CameraRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.model.AtlasManager;
 import net.minecraft.client.resources.model.MaterialSet;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -72,8 +73,8 @@ import org.joml.Quaternionf;
  * or {@code failed <type> renderer <exception>}); {@code state <block state>}, then for each draw:
  * <ul>
  * <li>{@code model <layer> <part path or -> <render type> <texture> <atlas> <sprite> <colour>
- * <matrix>}: a model (or one part of one) drawn with the sprite of an atlas (or {@code - -}, the
- * render type's texture whole), then a {@code pose <layer> <part path> <x y z xRot yRot zRot xScale
+ * <matrix>}: a model (or one part of one) drawn with the sprite of an atlas, named by its
+ * definition ({@code minecraft:chests}), or {@code - -}, the render type's texture whole, then a {@code pose <layer> <part path> <x y z xRot yRot zRot xScale
  * yScale zScale> <visible> <skipDraw>} line for each of its parts its {@code setupAnim} left off
  * its baked pose or hidden;</li>
  * <li>{@code text <x> <y> <colour> <light> <outline colour> <matrix>}: a line of text (signs; the
@@ -272,8 +273,23 @@ public final class BlockEntityRenders {
 		return copy;
 	}
 
+	/** A sprite as {@code <atlas> <sprite>}, the atlas by its definition's id ({@code minecraft:chests}), as lcer-build names atlases. */
 	static String sprite(TextureAtlasSprite sprite) {
-		return sprite == null ? "- -" : sprite.atlasLocation() + " " + sprite.contents().name();
+		if (sprite == null) {
+			return "- -";
+		}
+		String atlas = sprite.atlasLocation().toString();
+		try {
+			for (Object config : (List<?>) EntityRenders.staticField(AtlasManager.class, List.class).get(null)) {
+				AtlasManager.AtlasConfig known = (AtlasManager.AtlasConfig) config;
+				if (known.textureId().equals(sprite.atlasLocation())) {
+					atlas = known.definitionLocation().toString();
+				}
+			}
+		} catch (IllegalAccessException e) {
+			throw new IllegalStateException(e);
+		}
+		return atlas + " " + sprite.contents().name();
 	}
 
 	/** Notes what a renderer submits, with where, instead of drawing it. */

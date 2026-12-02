@@ -5,6 +5,11 @@
 //! This reads that record and bakes a draw into the vertices the game makes of it, walking the
 //! model's parts as `ModelPart.render` walks them, with JOML's arithmetic (`crate::joml`).
 
+use std::collections::HashMap;
+
+use lcer_core::block::{BlockTable, StateId};
+use serde::{Deserialize, Serialize};
+
 use crate::entitymodel::Layer;
 use crate::joml::{Mat3, Mat4, Quat, Vec3, normalize};
 
@@ -356,4 +361,232 @@ impl ModelDraw {
             }
         }
     }
+}
+
+/// Bumped when the table's shape changes.
+pub const FORMAT: u32 = 1;
+
+/// What the app reads, `block_entities.bin`: every block state's block entity baked into quads at
+/// rest, with where sign text goes. States are in the block table's order
+/// (`lcer_core::block::StateId`); many share a shape.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Table {
+    pub format: u32,
+    /// Per state, its shape's index plus one; 0 has no block entity drawn.
+    pub states: Vec<u32>,
+    pub shapes: Vec<Shape>,
+    /// The atlases sprites come from, by lcer-build's name for them (`chests`).
+    pub sheets: Vec<String>,
+    /// Textures of their own (`minecraft:entity/skeleton/skeleton`).
+    pub textures: Vec<String>,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub quads: Vec<TableQuad>,
+    /// Each line of sign text, front then back.
+    pub texts: Vec<TextSlot>,
+}
+
+/// A face of a block entity in its block (0 to 1 across), its UVs over its sprite or texture.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TableQuad {
+    pub positions: [[f32; 3]; 4],
+    pub uvs: [[f32; 2]; 4],
+    pub normal: [f32; 3],
+    pub texture: TextureRef,
+    /// ARGB, `0xffffffff` untinted.
+    pub colour: u32,
+    pub cut: Cut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TextureRef {
+    /// A sprite of `Table::sheets[sheet]`, by its index in that atlas.
+    Sprite { sheet: u8, sprite: u16 },
+    /// `Table::textures[i]`.
+    Own(u16),
+}
+
+/// How the game's render type treats alpha.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Cut {
+    Solid,
+    Cutout,
+    Translucent,
+}
+
+/// A line of sign text: its start in the text's pixels, colours, and the pose's matrix
+/// (`m[col][row]`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TextSlot {
+    pub x: f32,
+    pub y: f32,
+    pub colour: u32,
+    pub light: u32,
+    pub outline: u32,
+    pub matrix: [[f32; 4]; 4],
+}
+
+/// The state `name` (`minecraft:chest[facing=north,type=single]`) in `blocks`.
+pub fn state_by_name(blocks: &BlockTable, name: &str) -> Option<StateId> {
+    let (id, rest) = name.split_once('[').unwrap_or((name, "]"));
+    let block = blocks.block_by_name(id)?;
+    let given: Vec<(&str, &str)> = rest
+        .strip_suffix(']')?
+        .split(',')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split_once('='))
+        .collect::<Option<_>>()?;
+    let properties = blocks.properties(block);
+    if given.len() != properties.len() {
+        return None;
+    }
+    let values: Vec<usize> = properties
+        .iter()
+        .map(|p| {
+            let (_, value) = given.iter().find(|(k, _)| *k == p.name)?;
+            p.values.iter().position(|v| v == value)
+        })
+        .collect::<Option<_>>()?;
+    blocks.state(block, &values)
+}
+
+impl Table {
+    /// Bakes every state's model draws at rest. `sprite(sheet, sprite)` finds a sprite's index in
+    /// lcer-build's atlas of that name. Returns the table and notes on what was left out.
+    pub fn build(
+        recording: &Recording,
+        layers: &HashMap<&str, &Layer>,
+        blocks: &BlockTable,
+        sprite: &dyn Fn(&str, &str) -> Option<u16>,
+    ) -> (Table, Vec<String>) {
+        let mut table = Table {
+            format: FORMAT,
+            states: vec![0; blocks.state_count()],
+            ..Table::default()
+        };
+        let mut notes = Vec::new();
+        let mut seen: HashMap<Vec<u8>, u32> = HashMap::new();
+        for state in &recording.states {
+            let Some(id) = state_by_name(blocks, &state.state) else {
+                notes.push(format!("{}: no such state in the block table", state.state));
+                continue;
+            };
+            let mut shape = Shape::default();
+            for draw in &state.draws {
+                match draw {
+                    Draw::Model(draw) => {
+                        if let Err(e) = table.add(&mut shape, draw, layers, sprite) {
+                            notes.push(format!("{}: {e}", state.state));
+                        }
+                    }
+                    Draw::Text(text) => shape.texts.push(TextSlot {
+                        x: text.x,
+                        y: text.y,
+                        colour: text.colour,
+                        light: text.light,
+                        outline: text.outline,
+                        matrix: text.pose.matrix.m,
+                    }),
+                    Draw::Other(what) => notes.push(format!("{}: not drawn: {what}", state.state)),
+                }
+            }
+            if shape.quads.is_empty() && shape.texts.is_empty() {
+                continue;
+            }
+            let key = postcard::to_stdvec(&shape).expect("a shape serialises");
+            let next = table.shapes.len() as u32;
+            let index = *seen.entry(key).or_insert(next);
+            if index == next {
+                table.shapes.push(shape);
+            }
+            table.states[id.0 as usize] = index + 1;
+        }
+        (table, notes)
+    }
+
+    fn add(
+        &mut self,
+        shape: &mut Shape,
+        draw: &ModelDraw,
+        layers: &HashMap<&str, &Layer>,
+        sprite: &dyn Fn(&str, &str) -> Option<u16>,
+    ) -> Result<(), String> {
+        let layer = layers
+            .get(draw.layer.as_str())
+            .ok_or_else(|| format!("no layer {}", draw.layer))?;
+        let (cut, both_sides) = match draw.render_type.as_str() {
+            "entity_solid" => (Cut::Solid, false),
+            "entity_cutout" => (Cut::Cutout, false),
+            "entity_cutout_no_cull" | "entity_cutout_no_cull_z_offset" => (Cut::Cutout, true),
+            "entity_no_outline" | "entity_translucent" => (Cut::Translucent, false),
+            other => return Err(format!("render type {other} not drawn")),
+        };
+        let texture = match &draw.sprite {
+            Some((atlas, name)) => {
+                let sheet = atlas.strip_prefix("minecraft:").unwrap_or(atlas);
+                let index = sprite(sheet, name)
+                    .ok_or_else(|| format!("no sprite {name} in the {sheet} atlas"))?;
+                TextureRef::Sprite {
+                    sheet: index_of(&mut self.sheets, sheet) as u8,
+                    sprite: index,
+                }
+            }
+            None => {
+                let own = draw
+                    .texture
+                    .strip_suffix(".png")
+                    .map(|t| t.replacen("textures/", "", 1))
+                    .ok_or_else(|| format!("texture {} isn't a png", draw.texture))?;
+                TextureRef::Own(index_of(&mut self.textures, &own) as u16)
+            }
+        };
+        let vertices = draw.bake(layer)?;
+        for face in vertices.as_chunks::<4>().0 {
+            let quad = TableQuad {
+                positions: std::array::from_fn(|i| face[i].position),
+                uvs: std::array::from_fn(|i| face[i].uv),
+                normal: face[0].normal,
+                texture,
+                colour: draw.colour,
+                cut,
+            };
+            if both_sides {
+                shape.quads.push(TableQuad {
+                    positions: std::array::from_fn(|i| quad.positions[3 - i]),
+                    uvs: std::array::from_fn(|i| quad.uvs[3 - i]),
+                    normal: quad.normal.map(|c| -c),
+                    ..quad.clone()
+                });
+            }
+            shape.quads.push(quad);
+        }
+        Ok(())
+    }
+
+    /// The shape the state with this index draws, if any.
+    pub fn shape(&self, state: u16) -> Option<&Shape> {
+        let index = *self.states.get(usize::from(state))?;
+        self.shapes.get(index.checked_sub(1)? as usize)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Table, String> {
+        let table: Table = postcard::from_bytes(bytes).map_err(|e| e.to_string())?;
+        if table.format != FORMAT {
+            return Err(format!(
+                "block_entities.bin is format {}, this build reads {FORMAT}: run lcer-build again",
+                table.format
+            ));
+        }
+        Ok(table)
+    }
+}
+
+/// `name`'s index in `list`, added if it isn't there.
+fn index_of(list: &mut Vec<String>, name: &str) -> usize {
+    list.iter().position(|n| n == name).unwrap_or_else(|| {
+        list.push(name.to_owned());
+        list.len() - 1
+    })
 }

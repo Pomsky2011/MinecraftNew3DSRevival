@@ -101,6 +101,7 @@ fn states() -> StateModels {
         format: FORMAT,
         states: vec![0, 1, 1, 1, 1],
         shapes: vec![Shape::default(), cube],
+        particles: Vec::new(),
     }
 }
 
@@ -159,6 +160,7 @@ fn mesh(world: &Grid) -> lcer_mesh::SectionMesh {
         blend_radius: 1,
         leaf_depth: LEAF_DEPTH,
         overlay_lift: OVERLAY_LIFT,
+        block_entities: None,
         fluid_sprites: None,
     };
     mesh_section(world, &assets, 0, 0, 0)
@@ -275,6 +277,7 @@ fn the_leaf_depth_trick_adds_a_darker_copy_inside_each_exposed_face_but_the_bott
         blend_radius: 1,
         leaf_depth: 0.4,
         overlay_lift: OVERLAY_LIFT,
+        block_entities: None,
         fluid_sprites: None,
     };
     let world = Grid::new(&[((3, 3, 3), LEAVES)]);
@@ -333,6 +336,7 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
         format: FORMAT,
         states: vec![0, 1, 1, 1, 1],
         shapes: vec![Shape::default(), cube],
+        particles: Vec::new(),
     };
     let (blocks, biomes) = (blocks(), biomes());
     let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
@@ -345,6 +349,7 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
         blend_radius: 1,
         leaf_depth: 0.0,
         overlay_lift: 0.01,
+        block_entities: None,
         fluid_sprites: None,
     };
     let m = mesh_section(&Grid::new(&[((3, 3, 3), STONE)]), &assets, 0, 0, 0);
@@ -368,4 +373,56 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
     };
     assert!((z(1) - 3.0).abs() < 1e-6);
     assert!((z(2) - 2.99).abs() < 1e-5);
+}
+
+#[test]
+fn a_block_entity_is_meshed_at_its_block_lit_by_its_own_light() {
+    use lcer_assets::blockentity::{Cut, Shape as EntityShape, Table, TableQuad, TextureRef};
+    // Glass (state 2) given a block entity of one upward face, halfway up.
+    let quad = TableQuad {
+        positions: [
+            [0.0, 0.5, 0.0],
+            [0.0, 0.5, 1.0],
+            [1.0, 0.5, 1.0],
+            [1.0, 0.5, 0.0],
+        ],
+        uvs: [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
+        normal: [0.0, 1.0, 0.0],
+        texture: TextureRef::Own(0),
+        colour: 0xFF80_4020,
+        cut: Cut::Cutout,
+    };
+    let table = Table {
+        states: vec![0, 0, 1, 0, 0],
+        shapes: vec![EntityShape {
+            quads: vec![quad],
+            texts: Vec::new(),
+        }],
+        ..Table::default()
+    };
+    let (blocks, models, states, biomes) = (blocks(), cube_models(), states(), biomes());
+    let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
+    let assets = Assets {
+        blocks: &blocks,
+        models: &models,
+        states: &states,
+        biomes: &biomes,
+        colormaps: &maps,
+        blend_radius: 1,
+        leaf_depth: LEAF_DEPTH,
+        overlay_lift: OVERLAY_LIFT,
+        block_entities: Some(&table),
+        fluid_sprites: None,
+    };
+    let mut world = Grid::new(&[((3, 4, 5), GLASS)]);
+    world.lights.insert((3, 4, 5), (7, 2));
+    let m = mesh_section(&world, &assets, 0, 0, 0);
+    assert_eq!(m.entities.len(), 1);
+    let e = m.entities[0];
+    assert_eq!(e.positions[0], [3.0, 4.5, 5.0]);
+    assert_eq!((e.sky, e.block, e.cut), (7, 2, Cut::Cutout));
+    // Facing up: both of the level's lights fall on it, full brightness; the tint as it is.
+    assert_eq!(e.colour, [0x80, 0x40, 0x20, 0xFF]);
+    // The glass's own faces are still there.
+    assert_eq!(m.translucent.len(), 6);
 }

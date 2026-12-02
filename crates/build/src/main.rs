@@ -737,12 +737,15 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
     let text = out.join("entity_geometry.txt");
     let renders = out.join("entity_renders.txt");
     let animations = out.join("entity_animations.txt");
+    let block_entities = out.join("block_entities.txt");
+    // A mod jar from before block entities were recorded leaves the last file unwritten.
+    let _ = fs::remove_file(&block_entities);
     run_helper(
         proof,
         out,
         ENTITY_GEOMETRY,
         "entity model",
-        &[&text, &renders, &animations],
+        &[&text, &renders, &animations, &block_entities],
     )?;
     let mut models = EntityModels::parse(&fs::read_to_string(&text)?)
         .map_err(|e| anyhow::anyhow!("{}: {e}", text.display()))?;
@@ -797,6 +800,74 @@ fn entity_models(proof: &Proof, out: &Path, sprites: &ModelSprites) -> Result<()
     );
     for note in notes {
         println!("  note: {note}");
+    }
+    write_block_entities(out, &models, &block_entities)?;
+    Ok(())
+}
+
+/// Every block state's block entity baked at rest, as `block_entities.bin` (DESIGN.md §3.8), from
+/// what the helper recorded of the game's own renderers.
+fn write_block_entities(out: &Path, models: &EntityModels, recorded: &Path) -> Result<()> {
+    let Ok(text) = fs::read_to_string(recorded) else {
+        println!(
+            "Block entities: not recorded (the installed mod is older than block entities): \
+             install the current mod jar and run its ownership check again to draw them"
+        );
+        return Ok(());
+    };
+    let recording = lcer_assets::blockentity::Recording::parse(&text)
+        .map_err(|e| anyhow::anyhow!("{}: {e}", recorded.display()))?;
+    let blocks = lcer_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
+        .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
+    let layers: HashMap<&str, _> = models.layers.iter().map(|l| (l.id.as_str(), l)).collect();
+    // Each atlas's sprites by id, as its index lists them.
+    let mut sheets: HashMap<String, HashMap<String, u16>> = HashMap::new();
+    for sheet in [
+        "blocks",
+        "chests",
+        "signs",
+        "beds",
+        "banner_patterns",
+        "shulker_boxes",
+        "decorated_pot",
+    ] {
+        let index: serde_json::Value =
+            serde_json::from_slice(&fs::read(out.join(format!("romfs/atlases/{sheet}.json")))?)?;
+        let ids = index["sprites"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(i, s)| Some((s["id"].as_str()?.to_owned(), i as u16)))
+            .collect();
+        sheets.insert(sheet.to_owned(), ids);
+    }
+    let sprite = |sheet: &str, id: &str| sheets.get(sheet)?.get(id).copied();
+    let (table, notes) =
+        lcer_assets::blockentity::Table::build(&recording, &layers, &blocks, &sprite);
+    let bytes = postcard::to_stdvec(&table)?;
+    fs::write(out.join("romfs/block_entities.bin"), &bytes)?;
+    let drawn = table.states.iter().filter(|&&s| s != 0).count();
+    let quads: usize = table.shapes.iter().map(|s| s.quads.len()).sum();
+    println!(
+        "Block entities: {drawn} states in {} shapes ({quads} quads), {:.1} KB; {} renderers, \
+         {} states the game couldn't be asked about",
+        table.shapes.len(),
+        bytes.len() as f64 / 1e3,
+        recording.renderers.len(),
+        recording.failed.len()
+    );
+    // Many states share a note (every rotation of a banner): one line per kind.
+    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    for note in notes {
+        let kind = note
+            .split_once(": ")
+            .map_or(note.as_str(), |(_, k)| k)
+            .to_owned();
+        *kinds.entry(kind).or_default() += 1;
+    }
+    for (kind, n) in kinds {
+        println!("  note: {kind} ({n} states)");
     }
     Ok(())
 }

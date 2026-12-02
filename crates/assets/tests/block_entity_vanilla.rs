@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::fs;
 
-use lcer_assets::blockentity::{Draw, Recording};
+use lcer_assets::blockentity::{Draw, Recording, Table};
 use lcer_assets::entitymodel::EntityModels;
 
 const VECTORS: &str = concat!(
@@ -80,4 +80,58 @@ fn every_block_entity_draw_bakes_as_the_game_bakes_it() {
     }
     assert!(wrong.is_empty());
     assert!(draws > 0);
+}
+
+/// The app's table built from the same record, against lcer-build's last block table and atlas
+/// indexes: every state found, every sprite found, nothing left out but what isn't a model.
+#[test]
+fn the_table_finds_every_state_and_sprite() {
+    let romfs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11/romfs");
+    let (Ok(geometry), Ok(blocks)) = (
+        fs::read_to_string(format!("{VECTORS}/entity_geometry.txt")),
+        fs::read(format!("{romfs}/blocks.bin")),
+    ) else {
+        eprintln!("No vectors or no romfs: run `./gradlew blockEntityVectors` and lcer-build.");
+        return;
+    };
+    let models = EntityModels::parse(&geometry).unwrap();
+    let layers: HashMap<&str, _> = models.layers.iter().map(|l| (l.id.as_str(), l)).collect();
+    let recording =
+        Recording::parse(&fs::read_to_string(format!("{VECTORS}/block_entities.txt")).unwrap())
+            .unwrap();
+    let blocks = lcer_core::block::BlockTable::from_bytes(&blocks).unwrap();
+    let sprite = |sheet: &str, id: &str| {
+        let index: serde_json::Value =
+            serde_json::from_slice(&fs::read(format!("{romfs}/atlases/{sheet}.json")).ok()?)
+                .ok()?;
+        let at = index["sprites"]
+            .as_array()?
+            .iter()
+            .position(|s| s["id"] == id)?;
+        Some(at as u16)
+    };
+    let (table, notes) = Table::build(&recording, &layers, &blocks, &sprite);
+    let drawn = table.states.iter().filter(|&&s| s != 0).count();
+    let quads: usize = table.shapes.iter().map(|s| s.quads.len()).sum();
+    eprintln!(
+        "{drawn} states drawn, {} shapes, {quads} quads, sheets {:?}, {} own textures",
+        table.shapes.len(),
+        table.sheets,
+        table.textures.len()
+    );
+    let unexpected: Vec<_> = notes
+        .iter()
+        .filter(|n| !n.contains("not drawn: "))
+        .collect();
+    for n in unexpected.iter().take(10) {
+        eprintln!("  {n}");
+    }
+    assert!(unexpected.is_empty());
+    // Every recorded state with a model draw draws.
+    let with_models = recording
+        .states
+        .iter()
+        .filter(|s| s.draws.iter().any(|d| matches!(d, Draw::Model(_))))
+        .count();
+    assert_eq!(drawn, with_models);
 }

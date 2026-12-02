@@ -8,6 +8,8 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
+use citro3d::texture::Texture;
+use lcer_assets::blockentity::{Cut, Table as BlockEntityTable, TextureRef};
 use lcer_assets::modeldata::{ModelData, SpriteRef};
 use lcer_assets::statemodels::StateModels;
 use lcer_core::biome::{BiomeId, BiomeTable, decode_section, quart_index};
@@ -19,7 +21,9 @@ use lcer_core::physics::Blocks;
 use lcer_core::region::Region;
 use lcer_core::shapes::ShapeTable;
 use lcer_core::support::SupportTable;
-use lcer_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
+use lcer_mesh::{
+    Assets as MeshAssets, ChunkWindow, Colormaps, EntityQuad, FluidSprites, Quad, mesh_section,
+};
 
 use crate::data::{self, Atlas};
 use crate::viewer::Vertex;
@@ -35,6 +39,75 @@ pub struct Assets {
     shapes: ShapeTable,
     support: SupportTable,
     block_sounds: BlockSounds,
+    /// Block entities baked at rest, if this build has them (`block_entities.bin`).
+    block_entities: Option<BlockEntityTable>,
+    pub entity_textures: EntityTextures,
+}
+
+/// Which texture a draw reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DrawTex {
+    /// A page of the blocks atlas.
+    Blocks(usize),
+    /// A page of a block entity atlas (`EntityTextures::sheets`).
+    Sheet(u8, usize),
+    /// A texture of its own (`EntityTextures::own`).
+    Own(u16),
+}
+
+/// The textures block entities read, as the table lists them.
+#[derive(Default)]
+pub struct EntityTextures {
+    /// Per sheet: its atlas, or none for the blocks atlas (which the world has already) or one
+    /// that didn't load.
+    pub sheets: Vec<Option<Atlas>>,
+    /// Per texture: it, and how much of its padded GPU texture the image fills.
+    pub own: Vec<Option<(Texture, [f32; 2])>>,
+}
+
+impl EntityTextures {
+    fn load(table: &BlockEntityTable) -> Self {
+        let sizes = data::load_texture_index().unwrap_or_default();
+        Self {
+            sheets: table
+                .sheets
+                .iter()
+                .map(|name| {
+                    (name != "blocks")
+                        .then(|| data::load_atlas(name).map_err(|e| println!("{e}")).ok())
+                        .flatten()
+                })
+                .collect(),
+            own: table
+                .textures
+                .iter()
+                .map(|id| {
+                    let size = sizes.get(id)?;
+                    let (namespace, path) = id.split_once(':')?;
+                    let (texture, (w, h)) =
+                        data::load_texture(&format!("{namespace}:textures/{path}.png"))
+                            .map_err(|e| println!("{e}"))
+                            .ok()?;
+                    let fill = [size.width as f32 / w as f32, size.height as f32 / h as f32];
+                    Some((texture, fill))
+                })
+                .collect(),
+        }
+    }
+
+    /// The texture a draw reads, the blocks atlas given for its own pages.
+    pub fn get<'a>(&'a self, blocks: &'a Atlas, tex: DrawTex) -> Option<&'a Texture> {
+        match tex {
+            DrawTex::Blocks(page) => blocks.pages.get(page),
+            DrawTex::Sheet(sheet, page) => self
+                .sheets
+                .get(usize::from(sheet))?
+                .as_ref()?
+                .pages
+                .get(page),
+            DrawTex::Own(i) => self.own.get(usize::from(i))?.as_ref().map(|(t, _)| t),
+        }
+    }
 }
 
 impl Assets {
@@ -159,13 +232,32 @@ pub fn load_assets() -> Result<Assets, String> {
             .map_err(|e| format!("support.bin: {e}"))?,
         block_sounds: BlockSounds::from_bytes(&read("blocksounds.bin")?)
             .map_err(|e| format!("blocksounds.bin: {e}"))?,
-    })
+        entity_textures: EntityTextures::default(),
+        block_entities: None,
+    }
+    .with_block_entities(read("block_entities.bin").ok()))
+}
+
+impl Assets {
+    /// Block entities from `block_entities.bin`, if the build wrote one (it needs a mod new
+    /// enough to record them); without it they are left out.
+    fn with_block_entities(mut self, bytes: Option<Vec<u8>>) -> Self {
+        match bytes.map(|b| BlockEntityTable::from_bytes(&b)) {
+            Some(Ok(table)) => {
+                self.entity_textures = EntityTextures::load(&table);
+                self.block_entities = Some(table);
+            }
+            Some(Err(e)) => println!("block_entities.bin: {e}"),
+            None => println!("No block_entities.bin: block entities aren't drawn"),
+        }
+        self
+    }
 }
 
 /// One draw: vertices on one atlas page, drawn a certain way.
 pub struct Draw {
     pub kind: Kind,
-    pub page: usize,
+    pub tex: DrawTex,
     pub vertices: Vec<Vertex>,
 }
 
@@ -301,7 +393,14 @@ pub fn build(
                 continue;
             };
             for section in chunk.sections.iter().filter(|s| s.has_blocks) {
-                let out = section_draws(&window, &mesh_assets, atlas, (cx, cz), (x, section.y, z));
+                let out = section_draws(
+                    &window,
+                    &mesh_assets,
+                    atlas,
+                    &assets.entity_textures,
+                    (cx, cz),
+                    (x, section.y, z),
+                );
                 quads += out.quads;
                 top = top.max(out.top);
                 used.extend(out.used);
@@ -410,6 +509,60 @@ fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, bool
     Some((placement.page, bush, [0, 1, 2, 0, 2, 3].map(corner)))
 }
 
+/// A block entity quad's six vertices on its texture, and the texture.
+fn entity_vertices(
+    quad: &EntityQuad,
+    origin: [f32; 3],
+    blocks: &Atlas,
+    entities: &EntityTextures,
+) -> Option<(DrawTex, [Vertex; 6])> {
+    // Where (0, 0) to (1, 1) of the sprite or texture lands on its page, top left first.
+    let (tex, [u0, v0, du, dv]) = match quad.texture {
+        TextureRef::Sprite { sheet, sprite } => {
+            let atlas = match entities.sheets.get(usize::from(sheet))? {
+                Some(atlas) => atlas,
+                None => blocks,
+            };
+            let placement = atlas.sprites.get(usize::from(sprite))?;
+            let (page_w, page_h) = atlas.sizes[placement.page];
+            let [x, y] = placement.frame_at(0);
+            let tex = if std::ptr::eq(atlas, blocks) {
+                DrawTex::Blocks(placement.page)
+            } else {
+                DrawTex::Sheet(sheet, placement.page)
+            };
+            (
+                tex,
+                [
+                    x as f32 / page_w as f32,
+                    y as f32 / page_h as f32,
+                    placement.width as f32 / page_w as f32,
+                    placement.height as f32 / page_h as f32,
+                ],
+            )
+        }
+        TextureRef::Own(i) => {
+            let (_, [fill_u, fill_v]) = entities.own.get(usize::from(i))?.as_ref()?;
+            (DrawTex::Own(i), [0.0, 0.0, *fill_u, *fill_v])
+        }
+    };
+    let [r, g, b, a] = quad.colour.map(|c| f32::from(c) / 255.0);
+    // The shader takes the fourth component for the light; the tint's alpha (banner layers are
+    // opaque white) isn't carried.
+    let _ = a;
+    let colour = [r, g, b, f32::from(quad.block) * 16.0 + f32::from(quad.sky)];
+    let corner = |i: usize| {
+        let p = quad.positions[i];
+        let [u, v] = quad.uvs[i];
+        Vertex {
+            position: [p[0] + origin[0], p[1] + origin[1], p[2] + origin[2]],
+            uv: [u0 + u * du, 1.0 - (v0 + v * dv)],
+            colour,
+        }
+    };
+    Some((tex, [0, 1, 2, 0, 2, 3].map(corner)))
+}
+
 /// Every section's biomes of `chunks`, decoded.
 fn chunk_biomes(
     chunks: &HashMap<(i32, i32), Chunk>,
@@ -443,6 +596,7 @@ fn mesh_assets<'a>(models: &'a ModelData, assets: &'a Assets, atlas: &Atlas) -> 
         leaf_depth: 0.0,
         overlay_lift: 0.004,
         fluid_sprites: fluid_sprites(atlas),
+        block_entities: assets.block_entities.as_ref(),
     }
 }
 
@@ -478,6 +632,7 @@ fn section_draws(
     window: &ChunkWindow,
     mesh_assets: &MeshAssets,
     atlas: &Atlas,
+    entities: &EntityTextures,
     centre: (i32, i32),
     (x, sy, z): (i32, i8, i32),
 ) -> SectionOut {
@@ -487,7 +642,7 @@ fn section_draws(
         f32::from(sy) * 16.0,
         ((z - centre.1) * 16) as f32,
     ];
-    let mut by_page: BTreeMap<(Kind, usize), Vec<Vertex>> = BTreeMap::new();
+    let mut by_page: BTreeMap<(Kind, DrawTex), Vec<Vertex>> = BTreeMap::new();
     let (mut quads, mut top) = (0usize, f32::MIN);
     let mut used = Vec::new();
     for layer in [
@@ -511,16 +666,32 @@ fn section_draws(
             } else {
                 kind_of(layer, quad.leaves && !bush, quad.overlay)
             };
-            by_page.entry((kind, page)).or_default().extend(vertices);
+            by_page
+                .entry((kind, DrawTex::Blocks(page)))
+                .or_default()
+                .extend(vertices);
             quads += 1;
         }
     }
+    for quad in &mesh.entities {
+        let Some((tex, vertices)) = entity_vertices(quad, origin, atlas, entities) else {
+            continue;
+        };
+        let kind = match quad.cut {
+            Cut::Solid => Kind::Opaque,
+            Cut::Cutout => Kind::Cutout,
+            Cut::Translucent => Kind::Translucent,
+        };
+        top = top.max(quad.positions[0][1] + origin[1]);
+        by_page.entry((kind, tex)).or_default().extend(vertices);
+        quads += 1;
+    }
     let mut draws = Vec::new();
-    for ((kind, page), vertices) in by_page {
+    for ((kind, tex), vertices) in by_page {
         for part in vertices.chunks(PER_DRAW) {
             draws.push(Draw {
                 kind,
-                page,
+                tex,
                 vertices: part.to_vec(),
             });
         }
@@ -648,7 +819,15 @@ impl Edit {
         let mesh = mesh_assets(models, assets, atlas);
         Some(Remeshed {
             key: (cx, cz, sy),
-            draws: section_draws(&window, &mesh, atlas, self.centre, (cx, sy, cz)).draws,
+            draws: section_draws(
+                &window,
+                &mesh,
+                atlas,
+                &assets.entity_textures,
+                self.centre,
+                (cx, sy, cz),
+            )
+            .draws,
         })
     }
 }

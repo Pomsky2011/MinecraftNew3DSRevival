@@ -310,6 +310,7 @@ fn a_real_world_is_meshed_and_drawn() {
         blend_radius: 2,
         leaf_depth: LEAF_DEPTH,
         overlay_lift: OVERLAY_LIFT,
+        block_entities: None,
         fluid_sprites: fluid_sprites(),
     };
 

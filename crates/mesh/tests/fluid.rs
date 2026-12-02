@@ -123,6 +123,7 @@ fn mesh(world: &Grid) -> SectionMesh {
         format: FORMAT,
         states: vec![0; blocks.state_count()],
         shapes: vec![Shape::default()],
+        particles: Vec::new(),
     };
     let maps = Colormaps::new(vec![0; 196608], vec![0; 196608], vec![0; 196608]).unwrap();
     let assets = Assets {
@@ -134,6 +135,7 @@ fn mesh(world: &Grid) -> SectionMesh {
         blend_radius: 1,
         leaf_depth: 0.0,
         overlay_lift: 0.0,
+        block_entities: None,
         fluid_sprites: Some(FluidSprites {
             water_still: STILL,
             water_flow: FLOW,
