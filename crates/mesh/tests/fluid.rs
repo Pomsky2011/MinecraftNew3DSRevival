@@ -40,6 +40,7 @@ fn blocks() -> BlockTable {
         face_full,
         skips_same,
         layer,
+        phys: 0,
     };
     let mut states = vec![
         state(flags::AIR, 0, 0, Layer::Solid),
@@ -73,6 +74,7 @@ fn blocks() -> BlockTable {
         ],
         states,
         tints: vec![],
+        physics: vec![],
     })
     .unwrap()
 }

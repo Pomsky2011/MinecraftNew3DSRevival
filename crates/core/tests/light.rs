@@ -18,6 +18,7 @@ fn table() -> BlockTable {
     let attrs = [(0, 0), (0, 15), (15, 0), (0, 1)];
     BlockTable::new(TableData {
         tints: vec![],
+        physics: vec![],
         blocks: ["air", "stone", "lamp", "water"].map(block).to_vec(),
         states: attrs
             .iter()
@@ -30,6 +31,7 @@ fn table() -> BlockTable {
                 face_full: 0,
                 skips_same: 0,
                 layer: Layer::Solid,
+                phys: 0,
             })
             .collect(),
     })

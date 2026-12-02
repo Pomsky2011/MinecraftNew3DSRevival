@@ -15,10 +15,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.BlockAndTintGetter;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.ColorResolver;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
 
 /**
  * The blocks and their states, which the game has only as code (DESIGN.md §13, 2026-11-01): run by
@@ -30,6 +33,12 @@ import net.minecraft.world.level.block.state.properties.Property;
  * <value>...} for each property, values in the game's order; and {@code state <id> <value
  * index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape occludes light> <full faces> <skips same> <solid> <render layer name>} for each state, indices
  * into that property's values, in the order of the block's own state list.
+ *
+ * After each state, one {@code phys <friction> <speed factor> <jump factor> <offset> <boxes> <box>...}
+ * line for what moving through it asks (DESIGN.md §14 step 4): the three factors as the bits of the
+ * floats, whether the block's position shifts its shape, and its collision shape as the game caches
+ * it (an empty block getter at the origin) as boxes of six doubles each (minX minY minZ maxX maxY
+ * maxZ, as hex bits), each box a word.
  */
 public final class BlockStates {
 	private BlockStates() {}
@@ -68,6 +77,7 @@ public final class BlockStates {
 						.append(' ').append(state.isSolid() ? 1 : 0)
 						.append(' ').append(ItemBlockRenderTypes.getChunkRenderType(state).name());
 					out.println(line);
+					out.println(physics(state));
 					states++;
 				}
 				blocks++;
@@ -79,6 +89,25 @@ public final class BlockStates {
 			tints = writeTints(out);
 		}
 		EntityGeometry.progress("Wrote " + blocks + " blocks and " + states + " states (" + tints + " tinted) to " + args[0]);
+	}
+
+	/** The {@code phys} line of a state. */
+	private static String physics(BlockState state) {
+		Block block = state.getBlock();
+		VoxelShape shape = state.getCollisionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+		List<AABB> boxes = shape.toAabbs();
+		StringBuilder line = new StringBuilder("phys ")
+			.append(Float.floatToRawIntBits(block.getFriction())).append(' ')
+			.append(Float.floatToRawIntBits(block.getSpeedFactor())).append(' ')
+			.append(Float.floatToRawIntBits(block.getJumpFactor())).append(' ')
+			.append(state.hasOffsetFunction() ? 1 : 0).append(' ')
+			.append(boxes.size());
+		for (AABB box : boxes) {
+			for (double c : new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ}) {
+				line.append(' ').append(Long.toHexString(Double.doubleToRawLongBits(c)));
+			}
+		}
+		return line.toString();
 	}
 
 	/** Bit d set when the state's face toward Direction d (in the game's order) is a full square. */

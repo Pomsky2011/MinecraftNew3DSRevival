@@ -1,6 +1,10 @@
 //! Reads the block state helper's text (`BlockStates.java`) into the table `core` loads.
 
-use lcer_core::block::{BlockData, Layer, PropertyData, StateData, TableData, Tint, TintData};
+use std::collections::HashMap;
+
+use lcer_core::block::{
+    BlockData, Layer, Physics, PropertyData, StateData, TableData, Tint, TintData,
+};
 
 /// One record a line: `block <name> <states> <default id>`, `prop <name> <value>...`, and
 /// `state <id> <value index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape light>`.
@@ -11,6 +15,8 @@ pub fn parse(text: &str) -> Result<TableData, String> {
     let mut first_state = 0usize;
     let mut declared = 0usize;
     let mut tints: Vec<(u32, u8, Tint)> = Vec::new();
+    // Each distinct `phys` line once, by its text.
+    let mut physics_of: HashMap<&str, u32> = HashMap::new();
     for (n, line) in text.lines().enumerate() {
         let at = |e: String| format!("line {}: {e}", n + 1);
         let mut words = line.split(' ');
@@ -124,8 +130,28 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                     face_full: face_full as u8,
                     skips_same: skips_same as u8,
                     layer,
+                    phys: 0,
                     flags,
                 });
+            }
+            Some("phys") => {
+                // `phys <friction bits> <speed bits> <jump bits> <offset> <boxes> <hex bits>...`
+                let state = table
+                    .states
+                    .last_mut()
+                    .ok_or_else(|| at("phys before a state".into()))?;
+                let rest = &line[5..];
+                let index = match physics_of.get(rest) {
+                    Some(&index) => index,
+                    None => {
+                        let physics = parse_physics(rest).map_err(&at)?;
+                        table.physics.push(physics);
+                        let index = table.physics.len() as u32 - 1;
+                        physics_of.insert(rest, index);
+                        index
+                    }
+                };
+                state.phys = index;
             }
             Some("tint") => {
                 let java_id = number(words.next()).map_err(&at)?;
@@ -165,6 +191,37 @@ pub fn parse(text: &str) -> Result<TableData, String> {
 }
 
 /// Finishes the block before: its state count, and its default as an offset.
+/// The words of a `phys` line after its name.
+fn parse_physics(rest: &str) -> Result<Physics, String> {
+    let mut words = rest.split(' ');
+    let float = |word: Option<&str>| number(word).map(f32::from_bits);
+    let friction = float(words.next())?;
+    let speed_factor = float(words.next())?;
+    let jump_factor = float(words.next())?;
+    let offset = number(words.next())? != 0;
+    let count = number(words.next())? as usize;
+    let mut coordinates = Vec::with_capacity(count * 6);
+    for word in words {
+        let bits = u64::from_str_radix(word, 16).map_err(|_| format!("{word:?} isn't hex"))?;
+        coordinates.push(f64::from_bits(bits));
+    }
+    if coordinates.len() != count * 6 {
+        return Err(format!(
+            "{count} boxes need {} numbers, {} given",
+            count * 6,
+            coordinates.len()
+        ));
+    }
+    let boxes = coordinates.as_chunks::<6>().0.to_vec();
+    Ok(Physics {
+        friction,
+        speed_factor,
+        jump_factor,
+        offset,
+        boxes,
+    })
+}
+
 fn close(
     table: &mut TableData,
     default_id: u32,
@@ -216,6 +273,35 @@ mod tests {
         assert_eq!(
             table.states[4].flags,
             1 | 4 | lcer_core::block::flags::SOLID
+        );
+    }
+
+    #[test]
+    fn reads_a_physics_line_per_state_keeping_each_distinct_one_once() {
+        let text = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0 0 0 SOLID\n\
+            phys 1058642330 1065353216 1065353216 0 0\n\
+            block minecraft:stone 2 1\nprop a x y\n\
+            state 1 0 | 0 1 0 0 0 0 15 0 63 0 SOLID\n\
+            phys 1058642330 1065353216 1065353216 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff0000000000000\n\
+            state 2 1 | 0 1 0 0 0 0 15 0 63 0 SOLID\n\
+            phys 1058642330 1065353216 1065353216 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff0000000000000\n";
+        let table = parse(text).unwrap();
+        // Air's empty shape and stone's full one, the second stone state sharing the first's.
+        assert_eq!(table.physics.len(), 2);
+        assert_eq!(
+            table.states.iter().map(|s| s.phys).collect::<Vec<_>>(),
+            [0, 1, 1]
+        );
+        assert!(table.physics[0].boxes.is_empty());
+        assert_eq!(table.physics[1].boxes, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
+        assert_eq!(table.physics[1].friction, 0.6);
+        assert!(parse("phys 0 0 0 0 0\n").is_err());
+        assert!(
+            parse(&text.replace(
+                "0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff",
+                "0 2 0 0 0 3ff0000000000000 3ff0000000000000 3ff"
+            ))
+            .is_err()
         );
     }
 
@@ -317,6 +403,33 @@ mod tests {
         );
         assert_eq!(table.tint(state("minecraft:water"), 0), Some(Tint::Water));
         assert_eq!(table.tint(state("minecraft:stone"), 0), None);
+        // What movement asks, as the game caches it.
+        let full = [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
+        assert_eq!(table.physics(state("minecraft:stone")).boxes, full);
+        assert_eq!(table.physics(state("minecraft:grass_block")).boxes, full);
+        assert!(table.physics(state("minecraft:air")).boxes.is_empty());
+        assert_eq!(
+            table.physics(state("minecraft:stone_slab")).boxes,
+            [[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]]
+        );
+        assert_eq!(table.physics(state("minecraft:grass_block")).friction, 0.6);
+        assert_eq!(table.physics(state("minecraft:ice")).friction, 0.98);
+        assert_eq!(
+            table.physics(state("minecraft:soul_sand")).speed_factor,
+            0.4
+        );
+        assert_eq!(
+            table.physics(state("minecraft:honey_block")).jump_factor,
+            0.5
+        );
+        // A fence is a block wide at the player's feet and a block and a half tall.
+        assert!(
+            table
+                .physics(state("minecraft:oak_fence"))
+                .boxes
+                .iter()
+                .any(|b| b[4] == 1.5)
+        );
         assert_eq!(
             table.layer(state("minecraft:stone")),
             lcer_core::block::Layer::Solid

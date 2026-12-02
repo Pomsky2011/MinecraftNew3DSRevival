@@ -120,6 +120,34 @@ pub struct BlockData {
     pub default: u32,
 }
 
+/// What moving through a state asks of it, as the game caches it per state (DESIGN.md §14 step 4).
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Physics {
+    /// How slippery the block is to stand on (0.6, ice 0.98).
+    pub friction: f32,
+    /// How much it slows walking through it (soul sand, honey), 1 for none.
+    pub speed_factor: f32,
+    /// How much it dampens jumping (honey), 1 for none.
+    pub jump_factor: f32,
+    /// The block's position shifts its shape (flowers, bamboo), by an offset not stored here.
+    pub offset: bool,
+    /// The collision shape as boxes, `[min x, min y, min z, max x, max y, max z]` in the block.
+    pub boxes: Vec<[f64; 6]>,
+}
+
+impl Default for Physics {
+    /// What a state with no data of its own gets: ordinary, with nothing to collide with.
+    fn default() -> Self {
+        Self {
+            friction: 0.6,
+            speed_factor: 1.0,
+            jump_factor: 1.0,
+            offset: false,
+            boxes: Vec::new(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct StateData {
     pub java_id: u32,
@@ -133,16 +161,21 @@ pub struct StateData {
     /// Bit set when a state of its own kind beside it that way hides its face (glass against glass).
     pub skips_same: u8,
     pub layer: Layer,
+    /// Its entry in the table's `physics`.
+    pub phys: u32,
 }
 
 /// The table as `lcer-build` writes it (postcard): the blocks, and all their states in the same
 /// order.
-#[derive(Clone, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
 pub struct TableData {
     pub blocks: Vec<BlockData>,
     pub states: Vec<StateData>,
     /// By state, then mask.
     pub tints: Vec<TintData>,
+    /// What each state asks of movement, deduplicated; a state's `phys` indexes it. Empty for a table
+    /// from before the helper said, which gives every state the default.
+    pub physics: Vec<Physics>,
 }
 
 /// Which fluid a state holds.
@@ -187,7 +220,17 @@ pub struct BlockTable {
 }
 
 impl BlockTable {
-    pub fn new(data: TableData) -> Result<Self, String> {
+    pub fn new(mut data: TableData) -> Result<Self, String> {
+        if data.physics.is_empty() {
+            data.physics.push(Physics::default());
+        }
+        if data
+            .states
+            .iter()
+            .any(|s| s.phys as usize >= data.physics.len())
+        {
+            return Err("a state's physics is out of range".into());
+        }
         let mut first = Vec::with_capacity(data.blocks.len() + 1);
         let mut total = 0u32;
         for block in &data.blocks {
@@ -412,6 +455,11 @@ impl BlockTable {
 
     pub fn has_flag(&self, state: StateId, flag: u8) -> bool {
         self.data.states[state.0 as usize].flags & flag != 0
+    }
+
+    /// What moving through `state` asks of it: friction, speed and jump factors, collision boxes.
+    pub fn physics(&self, state: StateId) -> &Physics {
+        &self.data.physics[self.data.states[state.0 as usize].phys as usize]
     }
 
     /// The fluid in `state`: the water and lava blocks by their `level`, anything waterlogged, and

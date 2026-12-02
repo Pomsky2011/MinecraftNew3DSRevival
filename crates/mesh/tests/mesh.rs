@@ -46,6 +46,7 @@ fn blocks() -> BlockTable {
                 face_full,
                 skips_same,
                 layer,
+                phys: 0,
             })
             .collect(),
         tints: vec![TintData {
@@ -53,6 +54,7 @@ fn blocks() -> BlockTable {
             mask: 1,
             tint: Tint::Grass,
         }],
+        physics: vec![],
     })
     .unwrap()
 }

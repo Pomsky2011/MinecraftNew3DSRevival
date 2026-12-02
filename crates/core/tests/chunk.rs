@@ -41,12 +41,14 @@ fn table() -> BlockTable {
             face_full: 0,
             skips_same: 0,
             layer: Layer::Solid,
+            phys: 0,
         })
         .collect();
     BlockTable::new(TableData {
         blocks,
         states,
         tints: vec![],
+        physics: vec![],
     })
     .unwrap()
 }

@@ -17,9 +17,11 @@ fn table() -> BlockTable {
         face_full: 0,
         skips_same: 0,
         layer: Layer::Solid,
+        phys: 0,
     };
     BlockTable::new(TableData {
         tints: vec![],
+        physics: vec![],
         blocks: vec![
             BlockData {
                 name: "minecraft:air".into(),
