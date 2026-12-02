@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::block::StateId;
+use crate::block::{Face, StateId};
 
 /// One box of a shape: `[min x, min y, min z, max x, max y, max z]` within the block.
 pub type Box6 = [f64; 6];
@@ -27,6 +27,9 @@ pub struct StateShape {
     pub moves: bool,
     /// Whether a block may be placed where this one is (tall grass, snow layers, water).
     pub replaceable: bool,
+    /// The faces a thing can be built against: bit `Face as u8` is set where the block's support shape
+    /// fills the whole side (the game's `isFaceSturdy`; glass has it, a fence gate has only when shut).
+    pub sturdy: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -80,6 +83,57 @@ impl ShapeTable {
     pub fn replaceable(&self, state: StateId) -> bool {
         self.state(state).replaceable
     }
+
+    /// Whether `state`'s side `face` is sturdy (`BlockState.isFaceSturdy`).
+    pub fn sturdy(&self, state: StateId, face: Face) -> bool {
+        self.state(state).sturdy >> face as u8 & 1 != 0
+    }
+}
+
+/// Whether the boxes of a shape together fill the whole of the side `face` (`Block.isFaceFull`): the
+/// boxes that reach that side, flattened onto it, cover the unit square.
+pub fn fills_face(boxes: &[Box6], face: Face) -> bool {
+    let axis = match face {
+        Face::West | Face::East => 0,
+        Face::Down | Face::Up => 1,
+        Face::North | Face::South => 2,
+    };
+    let positive = matches!(face, Face::East | Face::Up | Face::South);
+    let reaches = |b: &&Box6| {
+        if positive {
+            (b[axis + 3] - 1.0).abs() < 1e-7
+        } else {
+            b[axis].abs() < 1e-7
+        }
+    };
+    let (u, v) = match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let side: Vec<&Box6> = boxes.iter().filter(reaches).collect();
+    if side.is_empty() {
+        return false;
+    }
+    // Cover the square cell by cell between the box edges.
+    let mut us = vec![0.0, 1.0];
+    let mut vs = vec![0.0, 1.0];
+    for b in &side {
+        us.extend([b[u], b[u + 3]]);
+        vs.extend([b[v], b[v + 3]]);
+    }
+    for list in [&mut us, &mut vs] {
+        list.retain(|c| (0.0..=1.0).contains(c));
+        list.sort_by(f64::total_cmp);
+        list.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
+    }
+    us.windows(2).all(|uw| {
+        vs.windows(2).all(|vw| {
+            let (cu, cv) = ((uw[0] + uw[1]) / 2.0, (vw[0] + vw[1]) / 2.0);
+            side.iter()
+                .any(|b| b[u] < cu && cu < b[u + 3] && b[v] < cv && cv < b[v + 3])
+        })
+    })
 }
 
 /// `Mth.getSeed(x, 0, z)`: the game multiplies `x` as an int (so it wraps) and `z` as a long.
@@ -144,6 +198,7 @@ impl ShapeBuilder {
                 offset: [0.0; 3],
                 moves: false,
                 replaceable: false,
+                sturdy: 0,
             };
             states
         ];
@@ -172,6 +227,26 @@ impl ShapeBuilder {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn faces_fill_by_the_boxes_that_reach_them() {
+        let cube = [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
+        let slab = [[0.0, 0.0, 0.0, 1.0, 0.5, 1.0]];
+        let post = [[0.375, 0.0, 0.375, 0.625, 1.0, 0.625]];
+        // Two boxes that together cover the top.
+        let halves = [
+            [0.0, 0.0, 0.0, 0.5, 1.0, 1.0],
+            [0.5, 0.0, 0.0, 1.0, 1.0, 1.0],
+        ];
+        assert!(fills_face(&cube, Face::Up));
+        assert!(fills_face(&slab, Face::Down) && !fills_face(&slab, Face::Up));
+        assert!(!fills_face(&slab, Face::North));
+        assert!(!fills_face(&post, Face::Up));
+        assert!(fills_face(&halves, Face::Up) && fills_face(&halves, Face::Down));
+        // Only the second box reaches the east side, and it fills it.
+        assert!(fills_face(&halves, Face::East));
+        assert!(!fills_face(&[], Face::Up));
+    }
+
     use super::*;
 
     #[test]
@@ -224,6 +299,7 @@ mod tests {
                 interaction: 0,
                 offset: [-0.25, 0.0, -0.25],
                 moves: true,
+                sturdy: 0,
                 replaceable: false,
             },
         );

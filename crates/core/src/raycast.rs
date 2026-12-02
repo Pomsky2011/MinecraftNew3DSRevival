@@ -335,6 +335,7 @@ mod tests {
                     interaction: 0,
                     offset: [0.0; 3],
                     moves: false,
+                    sturdy: 0,
                     replaceable: false,
                 },
             );

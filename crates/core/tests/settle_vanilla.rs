@@ -9,9 +9,10 @@ use std::fs;
 use lcer_core::block::{BlockTable, StateId};
 use lcer_core::neighbours::settle;
 use lcer_core::physics::Blocks;
+use lcer_core::shapes::ShapeTable;
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/1.21.11");
-const FAMILIES: [&str; 1] = ["stairs"];
+const FAMILIES: [&str; 3] = ["stairs", "fences", "panes"];
 
 /// The harness's level: where it picks one of `states` by a hash of the place (`RayLevel`).
 struct Mix {
@@ -45,6 +46,8 @@ fn blocks_settle_as_the_game_settles_them() {
         return;
     };
     let table = BlockTable::from_bytes(&blocks).unwrap();
+    let shapes =
+        ShapeTable::from_bytes(&fs::read(format!("{ROOT}/romfs/shapes.bin")).unwrap()).unwrap();
     let air = table.default_state(table.block_by_name("minecraft:air").unwrap());
     for family in FAMILIES {
         let Ok(text) = fs::read_to_string(format!("{ROOT}/vectors/settle_{family}.txt")) else {
@@ -83,7 +86,7 @@ fn blocks_settle_as_the_game_settles_them() {
                 Some(before),
                 "{family}: the level differs at {pos:?}"
             );
-            let ours = settle(&table, before, pos, &mix);
+            let ours = settle(&table, &shapes, before, pos, &mix);
             checked += 1;
             changed += usize::from(before != after);
             if ours != after && failures.len() < 8 {

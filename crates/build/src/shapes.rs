@@ -1,10 +1,10 @@
 //! Reads the game's dump of block shapes (`game-data/block_info.txt`, written by the mod's helper)
 //! into the table `core` aims and places with: for each state the outline and interaction shapes as
-//! boxes, the offset at the origin and whether the outline follows it, and whether it is
-//! replaceable. States are matched to ours by the game's id.
+//! boxes, the offset at the origin and whether the outline follows it, whether it is
+//! replaceable, and which sides are sturdy. States are matched to ours by the game's id.
 
-use lcer_core::block::BlockTable;
-use lcer_core::shapes::{Box6, ShapeBuilder, ShapeTable, StateShape};
+use lcer_core::block::{BlockTable, Face};
+use lcer_core::shapes::{Box6, ShapeBuilder, ShapeTable, StateShape, fills_face};
 
 fn bits(word: &str) -> Result<f64, String> {
     u64::from_str_radix(word, 16)
@@ -59,6 +59,7 @@ pub fn read(text: &str, table: &BlockTable) -> Result<ShapeTable, String> {
                         offset: [0.0; 3],
                         moves: false,
                         replaceable: false,
+                        sturdy: 0,
                     },
                 ));
             }
@@ -73,6 +74,17 @@ pub fn read(text: &str, table: &BlockTable) -> Result<ShapeTable, String> {
                 }
                 shape.moves = words.next() == Some("1");
                 shape.replaceable = words.next() == Some("1");
+            }
+            Some("support") => {
+                let shapes = boxes(&mut words).map_err(&at)?;
+                let shape = &mut current
+                    .as_mut()
+                    .ok_or_else(|| at("a shape before a state".into()))?
+                    .1;
+                shape.sturdy = Face::ALL
+                    .iter()
+                    .filter(|f| fills_face(&shapes, **f))
+                    .fold(0, |bits, f| bits | 1 << *f as u8);
             }
             Some(kind @ ("outline" | "interaction")) => {
                 let shapes = boxes(&mut words).map_err(&at)?;

@@ -38,6 +38,12 @@ public final class SettleVectors {
 		new Family("stairs",
 			new String[] {"oak_stairs", "stone_stairs"},
 			new String[] {"stone", "stone", "oak_slab"}, 1234, 25),
+		new Family("fences",
+			new String[] {"oak_fence", "nether_brick_fence", "oak_fence_gate"},
+			new String[] {"stone", "oak_slab", "oak_leaves", "pumpkin", "glass", "oak_stairs", "oak_planks", "iron_bars", "cobblestone_wall", "hopper", "chest"}, 77, 35),
+		new Family("panes",
+			new String[] {"glass_pane", "iron_bars", "copper_bars", "oak_fence_gate"},
+			new String[] {"stone", "oak_slab", "oak_leaves", "pumpkin", "glass", "oak_fence", "oak_planks", "cobblestone_wall", "barrier", "red_shulker_box", "hopper"}, 4242, 35),
 	};
 
 	/** The inner region that is recorded, so what is beside every cell is inside the level. */
@@ -71,7 +77,7 @@ public final class SettleVectors {
 						for (int z = -HALF; z < HALF; z++) {
 							BlockPos pos = new BlockPos(x, y, z);
 							BlockState before = level.getBlockState(pos);
-							if (before.isAir()) {
+							if (before.isAir() || !java.util.Arrays.asList(family.blocks()).contains(BuiltInRegistries.BLOCK.getKey(before.getBlock()).getPath())) {
 								continue;
 							}
 							BlockState after = Block.updateFromNeighbourShapes(before, level, pos);

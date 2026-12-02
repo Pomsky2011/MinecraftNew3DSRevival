@@ -6,7 +6,8 @@
 
 use crate::block::{BlockTable, Face, StateId};
 use crate::physics::Blocks;
-use crate::placement::{clockwise, face_named, set};
+use crate::placement::{clockwise, face_name, face_named, set};
+use crate::shapes::ShapeTable;
 
 /// A position in the world.
 pub type Pos = (i32, i32, i32);
@@ -57,6 +58,74 @@ fn can_take_shape(
     !is_stairs(table, next)
         || facing(table, next) != facing(table, state)
         || table.property(next, "half") != table.property(state, "half")
+}
+
+fn name_of(table: &BlockTable, state: StateId) -> &str {
+    table.name(table.block_of(state))
+}
+
+fn is_fence(table: &BlockTable, state: StateId) -> bool {
+    name_of(table, state).ends_with("_fence")
+}
+
+fn is_gate(table: &BlockTable, state: StateId) -> bool {
+    name_of(table, state).ends_with("_fence_gate")
+}
+
+fn is_wall(table: &BlockTable, state: StateId) -> bool {
+    name_of(table, state).ends_with("_wall")
+}
+
+/// Panes and bars (the game's `IronBarsBlock`).
+fn is_pane(table: &BlockTable, state: StateId) -> bool {
+    let name = name_of(table, state);
+    name.ends_with("glass_pane") || name.ends_with("_bars")
+}
+
+/// Blocks that never count as solid for a connection even if they have a full face
+/// (`Block.isExceptionForConnection`).
+fn connection_exception(table: &BlockTable, state: StateId) -> bool {
+    let name = name_of(table, state);
+    name.ends_with("_leaves")
+        || name.ends_with("shulker_box")
+        || matches!(
+            name,
+            "minecraft:barrier"
+                | "minecraft:carved_pumpkin"
+                | "minecraft:jack_o_lantern"
+                | "minecraft:melon"
+                | "minecraft:pumpkin"
+        )
+}
+
+/// Whether the gate is open along `dir`, the way it joins a fence or wall from there
+/// (`FenceGateBlock.connectsToDirection`).
+fn gate_connects(table: &BlockTable, gate: StateId, dir: Face) -> bool {
+    facing(table, gate).is_some_and(|f| !across(f, clockwise(dir)))
+}
+
+/// Whether a fence joins the block `other` that lies in direction `dir` from it
+/// (`FenceBlock.connectsTo`); wooden fences and the nether brick one don't join each other.
+fn fence_connects(
+    table: &BlockTable,
+    shapes: &ShapeTable,
+    fence: StateId,
+    other: StateId,
+    dir: Face,
+) -> bool {
+    let back = dir.opposite();
+    let same = is_fence(table, other)
+        && (name_of(table, other) == "minecraft:nether_brick_fence")
+            == (name_of(table, fence) == "minecraft:nether_brick_fence");
+    let gate = is_gate(table, other) && gate_connects(table, other, back);
+    (!connection_exception(table, other) && shapes.sturdy(other, back)) || same || gate
+}
+
+/// Whether panes and bars join the block `other` in direction `dir` (`IronBarsBlock.attachsTo`).
+fn pane_connects(table: &BlockTable, shapes: &ShapeTable, other: StateId, dir: Face) -> bool {
+    (!connection_exception(table, other) && shapes.sturdy(other, dir.opposite()))
+        || is_pane(table, other)
+        || is_wall(table, other)
 }
 
 /// The way the stairs next to `pos` in direction `dir` face, if they are stairs on `half`.
@@ -115,22 +184,74 @@ fn stairs_shape(table: &BlockTable, state: StateId, pos: Pos, blocks: &dyn Block
 /// the game's `updateShape` gives, for the families written so far (the rest stay as they are).
 pub fn update_shape(
     table: &BlockTable,
+    shapes: &ShapeTable,
     state: StateId,
     pos: Pos,
     dir: Face,
     blocks: &dyn Blocks,
 ) -> StateId {
-    if is_stairs(table, state) && horizontal(dir) {
+    if !horizontal(dir) {
+        return state;
+    }
+    if is_stairs(table, state) {
         let shape = stairs_shape(table, state, pos, blocks);
         return set(table, state, "shape", shape).unwrap_or(state);
+    }
+    if is_gate(table, state) {
+        // A gate sinks into a wall on either side of it (across the way it faces).
+        let Some(f) = facing(table, state) else {
+            return state;
+        };
+        if across(f, clockwise(f)) && !across(clockwise(f), dir) {
+            let wall = |d: Face| {
+                let p = at(pos, d);
+                blocks
+                    .state(p.0, p.1, p.2)
+                    .is_some_and(|s| is_wall(table, s))
+            };
+            let in_wall = wall(dir) || wall(dir.opposite());
+            return set(
+                table,
+                state,
+                "in_wall",
+                if in_wall { "true" } else { "false" },
+            )
+            .unwrap_or(state);
+        }
+        return state;
+    }
+    let fence = is_fence(table, state);
+    if fence || is_pane(table, state) {
+        let p = at(pos, dir);
+        let Some(other) = blocks.state(p.0, p.1, p.2) else {
+            return state;
+        };
+        let joins = if fence {
+            fence_connects(table, shapes, state, other, dir)
+        } else {
+            pane_connects(table, shapes, other, dir)
+        };
+        return set(
+            table,
+            state,
+            face_name(dir),
+            if joins { "true" } else { "false" },
+        )
+        .unwrap_or(state);
     }
     state
 }
 
 /// `state` at `pos` with all six neighbours' influence applied, in the game's order
 /// (`Block.updateFromNeighbourShapes`).
-pub fn settle(table: &BlockTable, state: StateId, pos: Pos, blocks: &dyn Blocks) -> StateId {
-    UPDATE_ORDER
-        .into_iter()
-        .fold(state, |s, dir| update_shape(table, s, pos, dir, blocks))
+pub fn settle(
+    table: &BlockTable,
+    shapes: &ShapeTable,
+    state: StateId,
+    pos: Pos,
+    blocks: &dyn Blocks,
+) -> StateId {
+    UPDATE_ORDER.into_iter().fold(state, |s, dir| {
+        update_shape(table, shapes, s, pos, dir, blocks)
+    })
 }

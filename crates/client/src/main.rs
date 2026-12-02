@@ -1762,7 +1762,7 @@ impl WorldView {
             pitch: -self.pitch.to_degrees(),
             sneaking,
         };
-        let surroundings = self.surroundings(table, at);
+        let surroundings = self.surroundings(ctx, at);
         let Some(state) = self
             .rules
             .place(table, self.hotbar[self.slot], &context, &surroundings)
@@ -1787,13 +1787,10 @@ impl WorldView {
 
     /// What the place `at` is like for a block being put there: water in it, and which neighbours
     /// hold a full face toward it.
-    fn surroundings(
-        &self,
-        table: &BlockTable,
-        at: (i32, i32, i32),
-    ) -> lcer_core::placement::Surroundings {
+    fn surroundings(&self, ctx: &Ctx, at: (i32, i32, i32)) -> lcer_core::placement::Surroundings {
         use lcer_core::block::{Face, FluidKind};
         use lcer_core::physics::Blocks;
+        let table = ctx.assets.table();
         let water = self
             .blocks
             .state(at.0, at.1, at.2)
@@ -1805,7 +1802,7 @@ impl WorldView {
             sturdy[face as usize] = self
                 .blocks
                 .state(at.0 + dx, at.1 + dy, at.2 + dz)
-                .is_some_and(|s| table.face_full(s, face.opposite()));
+                .is_some_and(|s| ctx.assets.shapes().sturdy(s, face.opposite()));
         }
         lcer_core::placement::Surroundings { water, sturdy }
     }
@@ -1817,7 +1814,7 @@ impl WorldView {
         use lcer_core::neighbours::{UPDATE_ORDER, settle, update_shape};
         use lcer_core::physics::Blocks;
         let table = ctx.assets.table();
-        let settled = settle(table, state, at, &self.blocks);
+        let settled = settle(table, ctx.assets.shapes(), state, at, &self.blocks);
         self.set_block(ctx, at, settled);
         let mut queue = std::collections::VecDeque::from([at]);
         let mut changes = 0;
@@ -1828,7 +1825,14 @@ impl WorldView {
                 let Some(current) = self.blocks.state(n.0, n.1, n.2) else {
                     continue;
                 };
-                let new = update_shape(table, current, n, dir.opposite(), &self.blocks);
+                let new = update_shape(
+                    table,
+                    ctx.assets.shapes(),
+                    current,
+                    n,
+                    dir.opposite(),
+                    &self.blocks,
+                );
                 // A chain of changes ends; the game stops it at a depth too.
                 if new != current && changes < 256 {
                     changes += 1;
