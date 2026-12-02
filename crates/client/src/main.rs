@@ -1281,6 +1281,7 @@ impl WorldView {
         self.player.yaw = 180.0 - self.yaw.to_degrees();
         // The view's pitch is positive looking up; the game's is positive looking down.
         self.player.pitch = -self.pitch.to_degrees();
+        self.player.auto_jump = controls.auto_jump;
         let env = Env {
             table,
             blocks: &self.blocks,

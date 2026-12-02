@@ -50,6 +50,14 @@ impl Vec3 {
         self.x * self.x + self.y * self.y + self.z * self.z
     }
 
+    fn cross(self, o: Vec3) -> Vec3 {
+        Vec3::new(
+            self.y * o.z - self.z * o.y,
+            self.z * o.x - self.x * o.z,
+            self.x * o.y - self.y * o.x,
+        )
+    }
+
     fn length(self) -> f64 {
         self.length_sqr().sqrt()
     }
@@ -418,6 +426,9 @@ pub struct Player {
     /// block), and how strong the bob is asking to be (walking speed, at most 0.1, on the ground).
     pub walked: f32,
     pub bob_target: f32,
+    /// The auto-jump option: hop onto a block that is in the way, as the game's option of that name.
+    pub auto_jump: bool,
+    auto_jump_time: i32,
     /// Where the player was when the tick began, and the moves of this tick (from, to, the move asked).
     old_position: Vec3,
     moves: Vec<(Vec3, Vec3, Vec3)>,
@@ -461,6 +472,8 @@ impl Player {
             stuck: Vec3::ZERO,
             walked: 0.0,
             bob_target: 0.0,
+            auto_jump: false,
+            auto_jump_time: 0,
             old_position: position,
             moves: Vec::new(),
         };
@@ -873,6 +886,7 @@ impl Player {
             (self.position.x - before.x) as f32,
             (self.position.z - before.z) as f32,
         );
+        self.update_auto_jump(env, dx, dz);
         self.walked += mth::sqrt(dx * dx + dz * dz) * 0.6;
         let equal = |a: f64, b: f64| (b - a).abs() < f64::from(1.0E-5_f32);
         let hit_x = !equal(movement.x, collided.x);
@@ -1129,6 +1143,176 @@ impl Player {
                     }
                 }
                 _ => self.visit_blocks(env, from, to, &mut visited),
+            }
+        }
+    }
+
+    // ---- auto-jump ----
+
+    /// Whether a block is there to stop a body: its collision shape has something in it.
+    fn has_collision(env: &Env, x: i32, y: i32, z: i32) -> bool {
+        env.blocks
+            .state(x, y, z)
+            .is_some_and(|s| !env.table.physics(s).boxes.is_empty())
+    }
+
+    /// The top of a block's collision shape, relative to the block, none for an empty one.
+    fn shape_top(env: &Env, x: i32, y: i32, z: i32) -> Option<f64> {
+        let state = env.blocks.state(x, y, z)?;
+        env.table
+            .physics(state)
+            .boxes
+            .iter()
+            .map(|b| b[4])
+            .max_by(f64::total_cmp)
+    }
+
+    fn can_auto_jump(&self, env: &Env) -> bool {
+        self.auto_jump
+            && self.auto_jump_time <= 0
+            && self.on_ground
+            && !self.keys.shift
+            && self.move_vector.length_squared() > 0.0
+            && self.block_jump_factor(env) >= 1.0
+    }
+
+    /// The direction a look points in, as the game's `Vec3.directionFromRotation`.
+    fn look_vector(pitch: f32, yaw: f32) -> Vec3 {
+        let rad = (std::f64::consts::PI / 180.0) as f32;
+        let (h, i) = (
+            mth::cos(f64::from(-yaw * rad - std::f32::consts::PI)),
+            mth::sin(f64::from(-yaw * rad - std::f32::consts::PI)),
+        );
+        let (j, k) = (
+            -mth::cos(f64::from(-pitch * rad)),
+            mth::sin(f64::from(-pitch * rad)),
+        );
+        Vec3::new(f64::from(i * j), f64::from(k), f64::from(h * j))
+    }
+
+    /// After a move that went `(dx, dz)`: if a block a step up stands in the way and there is room
+    /// above it, ask for a jump on the next tick (`LocalPlayer.updateAutoJump`).
+    fn update_auto_jump(&mut self, env: &Env, dx: f32, dz: f32) {
+        if !self.can_auto_jump(env) {
+            return;
+        }
+        let start = self.position;
+        let after = start.add(Vec3::new(f64::from(dx), 0.0, f64::from(dz)));
+        let speed = self.movement_speed();
+        // Where the player is heading: how far it just went, or if hardly at all, where it is asking
+        // to go.
+        let mut heading = Vec3::new(f64::from(dx), 0.0, f64::from(dz));
+        let mut length_sqr = heading.length_sqr() as f32;
+        if length_sqr <= 0.001 {
+            let (j, k) = (speed * self.move_vector.x, speed * self.move_vector.y);
+            let yaw = self.yaw * (std::f64::consts::PI / 180.0) as f32;
+            let (sin, cos) = (mth::sin(f64::from(yaw)), mth::cos(f64::from(yaw)));
+            heading = Vec3::new(
+                f64::from(j * cos - k * sin),
+                heading.y,
+                f64::from(k * cos + j * sin),
+            );
+            length_sqr = heading.length_sqr() as f32;
+            if length_sqr <= 0.001 {
+                return;
+            }
+        }
+        let inverse = 1.0_f32 / mth::sqrt(length_sqr);
+        let direction = heading.scale(f64::from(inverse));
+        // Not when it is backing away from where it looks.
+        let look = Self::look_vector(self.pitch, self.yaw);
+        if ((look.x * direction.x + look.z * direction.z) as f32) < -0.15 {
+            return;
+        }
+        // Its head and the block above must be clear.
+        let head = (
+            start.x.floor() as i32,
+            self.bounds.max[Y].floor() as i32,
+            start.z.floor() as i32,
+        );
+        if Self::has_collision(env, head.0, head.1, head.2)
+            || Self::has_collision(env, head.0, head.1 + 1, head.2)
+        {
+            return;
+        }
+        // How high a step it may take: 1.2 blocks.
+        let reach = 1.2_f32;
+        let ahead = (speed * 7.0).max(1.0 / inverse);
+        let end = after.add(direction.scale(f64::from(ahead)));
+        let (width, height) = {
+            let (w, h) = self.pose.dimensions();
+            (f64::from(w), f64::from(h))
+        };
+        let top = Vec3::new(end.x, end.y + height, end.z);
+        let swept = Aabb {
+            min: [
+                start.x.min(top.x) - width,
+                start.y.min(top.y),
+                start.z.min(top.z) - width,
+            ],
+            max: [
+                start.x.max(top.x) + width,
+                start.y.max(top.y),
+                start.z.max(top.z) + width,
+            ],
+        };
+        // Two lines from just above the knees, one at each side of the body, along the heading.
+        let lift = f64::from(0.51_f32);
+        let (a, b) = (
+            Vec3::new(start.x, start.y + lift, start.z),
+            Vec3::new(end.x, end.y + lift, end.z),
+        );
+        let side = direction
+            .cross(Vec3::new(0.0, 1.0, 0.0))
+            .scale(f64::from(self.pose.dimensions().0 * 0.5));
+        let lines = [
+            (
+                a.subtract(side.x, side.y, side.z),
+                b.subtract(side.x, side.y, side.z),
+            ),
+            (a.add(side), b.add(side)),
+        ];
+        let hits = |bx: &[f64; 6], (p, q): (Vec3, Vec3)| {
+            bx[0] < p.x.max(q.x)
+                && bx[3] > p.x.min(q.x)
+                && bx[1] < p.y.max(q.y)
+                && bx[4] > p.y.min(q.y)
+                && bx[2] < p.z.max(q.z)
+                && bx[5] > p.z.min(q.z)
+        };
+        let mut found = f32::from_bits(1);
+        let mut above_head = (head.0, head.1 + 1, head.2);
+        'search: for shape in self.shapes_touching(env, &swept) {
+            for bx in &shape {
+                if !(hits(bx, lines[0]) || hits(bx, lines[1])) {
+                    continue;
+                }
+                found = bx[4] as f32;
+                let centre = [0, 1, 2].map(|i| (bx[i] + 0.5 * (bx[i + 3] - bx[i])).floor() as i32);
+                let mut u = 1;
+                while (u as f32) < reach {
+                    let (x, y, z) = (centre[0], centre[1] + u, centre[2]);
+                    if let Some(shape_top) = Self::shape_top(env, x, y, z) {
+                        found = shape_top as f32 + y as f32;
+                        if f64::from(found) - self.position.y > f64::from(reach) {
+                            return;
+                        }
+                    }
+                    if u > 1 {
+                        above_head.1 += 1;
+                        if Self::has_collision(env, above_head.0, above_head.1, above_head.2) {
+                            return;
+                        }
+                    }
+                    u += 1;
+                }
+                break 'search;
+            }
+        }
+        if found != f32::from_bits(1) {
+            let rise = (f64::from(found) - self.position.y) as f32;
+            if !(rise <= 0.5) && !(rise > reach) {
+                self.auto_jump_time = 1;
             }
         }
     }
@@ -1620,12 +1804,19 @@ impl Player {
         self.crouching = !self.swimming
             && self.fits(env, Pose::Crouching)
             && (self.keys.shift || !self.fits(env, Pose::Standing));
-        self.keys = keys;
         self.move_vector = Vec2 {
             x: impulse(keys.left, keys.right),
             y: impulse(keys.forward, keys.backward),
         }
         .normalized();
+        // A hop asked for by the last move is a jump pressed this tick.
+        let keys = if self.auto_jump_time > 0 {
+            self.auto_jump_time -= 1;
+            Input { jump: true, ..keys }
+        } else {
+            keys
+        };
+        self.keys = keys;
         if was_shift || keys.backward {
             self.sprint_trigger_time = 0;
         }

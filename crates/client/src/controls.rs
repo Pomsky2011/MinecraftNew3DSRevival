@@ -6,7 +6,8 @@
 //! Actions: forward, back, left, right, jump, sneak, sprint (held, or toggled). Options, `on` or
 //! `off`: toggle_sprint and toggle_sneak (a press flips the action and a second press ends it, as
 //! the game's options of the same names), view_bobbing (the camera's sway while walking; on, as the
-//! game has it). Buttons: A B X Y L R ZL ZR
+//! game has it), auto_jump (hop onto a block a step high without pressing jump; off, as in the game).
+//! Buttons: A B X Y L R ZL ZR
 //! START SELECT, DUP DDOWN DLEFT DRIGHT, CPADUP CPADDOWN CPADLEFT CPADRIGHT, and CSTICKUP CSTICKDOWN
 //! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick, and X, L, Y, START, ZL, ZR and SELECT keep their
 //! jobs in the world (water opacity, fly or walk, back, quit, 3D depth, the debug view), so a
@@ -30,6 +31,7 @@ pub struct Controls {
     pub toggle_sprint: bool,
     pub toggle_sneak: bool,
     pub view_bobbing: bool,
+    pub auto_jump: bool,
 }
 
 impl Default for Controls {
@@ -45,6 +47,7 @@ impl Default for Controls {
             toggle_sprint: false,
             toggle_sneak: false,
             view_bobbing: true,
+            auto_jump: false,
         }
     }
 }
@@ -106,6 +109,7 @@ impl Controls {
                 "toggle_sprint" => Some(&mut controls.toggle_sprint),
                 "toggle_sneak" => Some(&mut controls.toggle_sneak),
                 "view_bobbing" => Some(&mut controls.view_bobbing),
+                "auto_jump" => Some(&mut controls.auto_jump),
                 _ => None,
             } {
                 match name.to_ascii_lowercase().as_str() {
