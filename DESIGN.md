@@ -633,6 +633,24 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   spacing, every needed structure present) and by rendered previews, not block by block against
   Java. Open: the Nether's portal scale against an Overworld of the same size, and the End's
   layout. Comes after the sandbox milestone (steps 5 and 9).
+- 2026-12-02 (user): step 5 (blocks and items) is planned in five pieces, in this order, each testable
+  on the 3DS: **(a) sky and time**: a day of 24000 ticks with the sky colour and fog following it,
+  the sun, the moon's phases, stars and clouds (`celestials` and `environment` textures);
+  **(b) the interface**: text from the game's fonts, sprites and nine-patches from the `gui` atlas,
+  the HUD (hotbar, crosshair), the pause menu and the creative inventory with the game's own tabs in
+  its order and names from the language files; **(c) interaction**: a ray from the eye to the block
+  looked at, the selection outline (the blocks' outline shapes, not their collision shapes),
+  breaking (instant in creative) and placing, with the sections that change meshed and lit again;
+  **(d) sound**: break, place, step, fall and hit sounds by each block's sound type, footsteps, the
+  interface's clicks; **(e) placement and neighbour rules**: the state a placed block takes
+  (facing from the look, halves from the aim, waterlogging) and the shape updates that follow
+  (fence, wall and pane connections, stairs corners, snowy grass, redstone dust...), checked by
+  recording the game's own results in the test level, as the movement was. The interface has two
+  **layouts, a setting**: by default the New Nintendo 3DS Edition's (as the user remembers it, with
+  OptiCraft Heritage's build as a visual reference only, never its code or assets, and pictures the
+  user supplies), and Java Edition's. Data still to export for this: language files, creative tabs,
+  outline shapes, block sound types. Putting the neighbour updates inside the first interaction
+  milestone makes step 5 the longest so far (the estimate moves from 2-4 weeks to 6-10).
 
 ## 14. Steps
 
@@ -650,7 +668,9 @@ Each step its own commit, its tests passing.
    flown through; no simulation yet.
 4. **Movement**: the player's physics (collision, gravity, sprinting, swimming), checked against
    recorded vanilla traces.
-5. **Blocks and items**: breaking, placing, the inventory, crafting from the recipes.
+5. **Blocks and items**, in the pieces of §13 (2026-12-02): (a) sky and time, (b) the interface and the
+   creative inventory, (c) breaking and placing, (d) sound, (e) placement and neighbour rules; then
+   survival's inventory and crafting from the recipes.
 6. **Ticking**: block updates, redstone, fluids, random ticks, in Java's order; the parity cases.
 7. **World generation**: superflat; then the bounded 8192 world of §13 (2026-12-02), as an LCE-style
    generator and a data-driven one, checked by rules and renders; then seed parity tests (§11.2)
