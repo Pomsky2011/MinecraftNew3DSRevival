@@ -176,8 +176,11 @@ public final class GameData {
 	 * {@code block_info.txt}: for each block state in the game's order (the same as {@code blocks.txt}),
 	 * {@code state <java id> <sound type> <destroy time bits> <explosion resistance bits> <needs the
 	 * right tool> <push reaction> <map colour> <solid render> <has a block entity> <ignited by lava>
-	 * <walkable on land> <in water> <in air>}, then {@code outline}, {@code interaction} and {@code
-	 * support} lines for the shapes a player points at, clicks and stands a thing on. The sound types
+	 * <walkable on land> <in water> <in air>}, then {@code offset <x bits> <y bits> <z bits> <moves shape> <replaceable>}
+	 * (how far the block's position shifts it, as at the origin; whether its outline really moves with
+	 * that shift, which only some blocks do (flowers, bamboo), the shapes below being as at the
+	 * origin, shift and all, when it does; and whether another block may be placed in its place), then {@code outline}, {@code
+	 * interaction} and {@code support} lines for the shapes a player points at, clicks and stands a thing on. The sound types
 	 * are numbered in the order met, and listed in {@code sound_types.txt}.
 	 */
 	private static void blockInfo(Path out) throws IOException {
@@ -200,7 +203,14 @@ public final class GameData {
 						+ flag(state.hasBlockEntity()) + ' ' + flag(state.ignitedByLava()) + ' '
 						+ flag(state.isPathfindable(PathComputationType.LAND)) + ' ' + flag(state.isPathfindable(PathComputationType.WATER)) + ' '
 						+ flag(state.isPathfindable(PathComputationType.AIR)));
-					w.println("outline " + boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)));
+					net.minecraft.world.phys.Vec3 offset = state.getOffset(BlockPos.ZERO);
+					// Does the outline follow the offset? Compare it at the origin and a place the offset
+					// differs at.
+					BlockPos probe = new BlockPos(1, 0, 0);
+					String outline = boxes(state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO));
+					boolean moves = state.hasOffsetFunction() && !outline.equals(boxes(state.getShape(EmptyBlockGetter.INSTANCE, probe)));
+					w.println("offset " + bits(offset.x) + ' ' + bits(offset.y) + ' ' + bits(offset.z) + ' ' + flag(moves) + ' ' + flag(state.canBeReplaced()));
+					w.println("outline " + outline);
 					w.println("interaction " + boxes(state.getInteractionShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)));
 					w.println("support " + boxes(state.getBlockSupportShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO)));
 				}
