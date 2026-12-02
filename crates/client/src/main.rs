@@ -388,6 +388,13 @@ fn main() {
                             spawn,
                             fov_modifier: 1.0,
                             old_fov_modifier: 1.0,
+                            pressed: KeyPad::empty(),
+                            sprint_latched: false,
+                            sneak_latched: false,
+                            walk_dist: 0.0,
+                            walk_dist_o: 0.0,
+                            bob: 0.0,
+                            bob_o: 0.0,
                         });
                     }
                     Err(e) => {
@@ -410,7 +417,12 @@ fn main() {
             if down.contains(KeyPad::L) {
                 view.toggle_walking();
             }
-            view.advance(held, &controls, world_assets.as_ref().unwrap().table());
+            view.advance(
+                held,
+                down,
+                &controls,
+                world_assets.as_ref().unwrap().table(),
+            );
             let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
             // relies on): the world moves to the camera, then turns about it.
@@ -418,6 +430,9 @@ fn main() {
             camera.translate(-eye[0], -eye[1], -eye[2]);
             camera.rotate_y(-view.yaw);
             camera.rotate_x(-view.pitch);
+            if controls.view_bobbing && view.walking {
+                view.bob_camera(&mut camera);
+            }
             let visible: Vec<&SectionView> = view
                 .sections
                 .iter()
@@ -1070,6 +1085,16 @@ struct WorldView {
     /// picture is drawn between, as the game's renderer keeps them.
     fov_modifier: f32,
     old_fov_modifier: f32,
+    /// Buttons pressed since the last tick (a tap between ticks still counts), and the sprint and
+    /// sneak the toggle options hold on.
+    pressed: KeyPad,
+    sprint_latched: bool,
+    sneak_latched: bool,
+    /// What the camera bobs by: the walked distance and the bob's strength, last tick's and this one's.
+    walk_dist: f32,
+    walk_dist_o: f32,
+    bob: f32,
+    bob_o: f32,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
@@ -1173,7 +1198,14 @@ impl WorldView {
     }
 
     /// A frame: the look, which follows real time, then the ticks the time banked pays for.
-    fn advance(&mut self, held: KeyPad, controls: &controls::Controls, table: &BlockTable) {
+    fn advance(
+        &mut self,
+        held: KeyPad,
+        down: KeyPad,
+        controls: &controls::Controls,
+        table: &BlockTable,
+    ) {
+        self.pressed |= down;
         let dt = self.clock.frame();
         // A very long frame (a stall) doesn't whip the view round.
         self.look(held, dt.min(0.25));
@@ -1184,8 +1216,21 @@ impl WorldView {
             } else {
                 self.tick(held);
             }
+            self.pressed = KeyPad::empty();
             self.tick_fov();
         }
+    }
+
+    /// `GameRenderer.bobView`: the camera sways with the steps, in eye space after the look.
+    fn bob_camera(&self, camera: &mut Matrix4) {
+        use std::f32::consts::PI;
+        let t = self.clock.partial();
+        let g = -(self.walk_dist + (self.walk_dist - self.walk_dist_o) * t);
+        let h = mth::lerp(t, self.bob_o, self.bob);
+        let (sin, cos) = ((g * PI).sin(), (g * PI).cos());
+        camera.translate(sin * h * 0.5, -(cos * h).abs(), 0.0);
+        camera.rotate_z((sin * h * 3.0).to_radians());
+        camera.rotate_x((((g * PI - 0.2).cos() * h).abs() * 5.0).to_radians());
     }
 
     /// `GameRenderer.tickFov`: the modifier goes halfway to what the player asks each tick.
@@ -1215,6 +1260,8 @@ impl WorldView {
     fn toggle_walking(&mut self) {
         if self.walking {
             self.walking = false;
+            self.bob = 0.0;
+            self.bob_o = 0.0;
         } else {
             let at = Vec3::new(
                 f64::from(self.origin[0]) + f64::from(self.pos[0]),
@@ -1238,7 +1285,21 @@ impl WorldView {
             table,
             blocks: &self.blocks,
         };
-        self.player.tick(&env, controls.input(held));
+        let mut keys = controls.input(held);
+        // The toggle options: a press flips the action, which then stays on until the next press.
+        if controls.toggle_sneak {
+            self.sneak_latched ^= self.pressed.intersects(controls.sneak);
+            keys.shift = self.sneak_latched;
+        }
+        if controls.toggle_sprint {
+            self.sprint_latched ^= self.pressed.intersects(controls.sprint);
+            keys.sprint = self.sprint_latched;
+        }
+        self.walk_dist_o = self.walk_dist;
+        self.player.tick(&env, keys);
+        self.walk_dist += self.player.walked;
+        self.bob_o = self.bob;
+        self.bob += (self.player.bob_target - self.bob) * 0.4;
         if self.player.position.y < -80.0 {
             // Out of the world: back to the start.
             self.player = Player::new(self.spawn, self.player.yaw);

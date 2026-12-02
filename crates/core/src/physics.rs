@@ -414,6 +414,10 @@ pub struct Player {
     bounds: Aabb,
     /// How a block the player is in slows its next move (cobweb), as a factor per axis.
     stuck: Vec3,
+    /// How far the player walked this tick, as the game counts it for the camera's bob (0.6 a
+    /// block), and how strong the bob is asking to be (walking speed, at most 0.1, on the ground).
+    pub walked: f32,
+    pub bob_target: f32,
     /// Where the player was when the tick began, and the moves of this tick (from, to, the move asked).
     old_position: Vec3,
     moves: Vec<(Vec3, Vec3, Vec3)>,
@@ -455,6 +459,8 @@ impl Player {
                 max: [0.0; 3],
             },
             stuck: Vec3::ZERO,
+            walked: 0.0,
+            bob_target: 0.0,
             old_position: position,
             moves: Vec::new(),
         };
@@ -847,6 +853,7 @@ impl Player {
 
     /// `Entity.move` for the player moving itself.
     fn move_by(&mut self, env: &Env, movement: Vec3) {
+        let before = self.position;
         let mut movement = movement;
         if self.stuck.length_sqr() > 1.0E-7 {
             movement = movement.multiply(self.stuck.x, self.stuck.y, self.stuck.z);
@@ -861,6 +868,12 @@ impl Player {
             self.set_position(self.position.add(collided));
             self.moves.push((from, self.position, movement));
         }
+        // `LocalPlayer.move`: the distance moved, in floats, adds to what the camera bobs by.
+        let (dx, dz) = (
+            (self.position.x - before.x) as f32,
+            (self.position.z - before.z) as f32,
+        );
+        self.walked += mth::sqrt(dx * dx + dz * dz) * 0.6;
         let equal = |a: f64, b: f64| (b - a).abs() < f64::from(1.0E-5_f32);
         let hit_x = !equal(movement.x, collided.x);
         let hit_z = !equal(movement.z, collided.z);
@@ -1595,6 +1608,7 @@ impl Player {
     pub fn tick(&mut self, env: &Env, keys: Input) {
         self.old_position = self.position;
         self.moves.clear();
+        self.walked = 0.0;
         self.base_tick(env);
 
         // ---- the client's part: from the keys to what the entity reads ----
@@ -1645,6 +1659,13 @@ impl Player {
             // `goDownInWater`.
             self.velocity = self.velocity.add(Vec3::new(0.0, f64::from(-0.04_f32), 0.0));
         }
+
+        // AbstractClientPlayer.aiStep: how hard the camera bobs, from the speed on the ground.
+        self.bob_target = if self.on_ground && !self.swimming {
+            (self.velocity.horizontal_distance_sqr().sqrt() as f32).min(0.1)
+        } else {
+            0.0
+        };
 
         // ---- the entity's part ----
         if self.no_jump_delay > 0 {

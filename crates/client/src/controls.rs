@@ -3,7 +3,10 @@
 //! D-pad drives it too). The file has a line per action, `jump = A`, `# comments` and blank lines
 //! allowed; an action it doesn't name keeps its default, and a line it can't read is reported.
 //!
-//! Actions: forward, back, left, right, jump, sneak, sprint (held). Buttons: A B X Y L R ZL ZR
+//! Actions: forward, back, left, right, jump, sneak, sprint (held, or toggled). Options, `on` or
+//! `off`: toggle_sprint and toggle_sneak (a press flips the action and a second press ends it, as
+//! the game's options of the same names), view_bobbing (the camera's sway while walking; on, as the
+//! game has it). Buttons: A B X Y L R ZL ZR
 //! START SELECT, DUP DDOWN DLEFT DRIGHT, CPADUP CPADDOWN CPADLEFT CPADRIGHT, and CSTICKUP CSTICKDOWN
 //! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick, and X, L, Y, START, ZL, ZR and SELECT keep their
 //! jobs in the world (water opacity, fly or walk, back, quit, 3D depth, the debug view), so a
@@ -24,6 +27,9 @@ pub struct Controls {
     pub jump: KeyPad,
     pub sneak: KeyPad,
     pub sprint: KeyPad,
+    pub toggle_sprint: bool,
+    pub toggle_sneak: bool,
+    pub view_bobbing: bool,
 }
 
 impl Default for Controls {
@@ -36,6 +42,9 @@ impl Default for Controls {
             jump: KeyPad::A,
             sneak: KeyPad::B,
             sprint: KeyPad::R,
+            toggle_sprint: false,
+            toggle_sneak: false,
+            view_bobbing: true,
         }
     }
 }
@@ -93,6 +102,22 @@ impl Controls {
                 continue;
             };
             let (action, name) = (action.trim().to_ascii_lowercase(), name.trim());
+            if let Some(option) = match action.as_str() {
+                "toggle_sprint" => Some(&mut controls.toggle_sprint),
+                "toggle_sneak" => Some(&mut controls.toggle_sneak),
+                "view_bobbing" => Some(&mut controls.view_bobbing),
+                _ => None,
+            } {
+                match name.to_ascii_lowercase().as_str() {
+                    "on" | "true" | "yes" | "1" => *option = true,
+                    "off" | "false" | "no" | "0" => *option = false,
+                    _ => problems.push(format!(
+                        "controls.txt line {}: {action} is on or off",
+                        n + 1
+                    )),
+                }
+                continue;
+            }
             let Some(key) = button(name) else {
                 problems.push(format!("controls.txt line {}: no button {name}", n + 1));
                 continue;
