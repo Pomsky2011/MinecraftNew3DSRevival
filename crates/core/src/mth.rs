@@ -117,6 +117,58 @@ pub fn real_cos(x: f64) -> f64 {
     libm::cos(x)
 }
 
+/// `Mth.fastInvSqrt`: the bit trick's guess at 1/sqrt(d), with one Newton step.
+pub fn fast_inv_sqrt(d: f64) -> f64 {
+    let half = 0.5 * d;
+    let bits = 6_910_469_410_427_058_090_i64 - ((d.to_bits() as i64) >> 1);
+    let guess = f64::from_bits(bits as u64);
+    guess * (1.5 - half * guess * guess)
+}
+
+/// `Mth.atan2`: the game's own arctangent (not `Math.atan2`), from a 257-entry table of arcsines
+/// and their cosines (each entry worked out as the game's table has it, when it's needed) and a
+/// cubic correction.
+pub fn atan2(mut y: f64, mut x: f64) -> f64 {
+    let r = x * x + y * y;
+    if r.is_nan() {
+        return f64::NAN;
+    }
+    let negative_y = y < 0.0;
+    if negative_y {
+        y = -y;
+    }
+    let negative_x = x < 0.0;
+    if negative_x {
+        x = -x;
+    }
+    let steep = y > x;
+    if steep {
+        std::mem::swap(&mut x, &mut y);
+    }
+    let inv = fast_inv_sqrt(r);
+    x *= inv;
+    y *= inv;
+    // 2^44: adding it leaves y's nearest 256th in the low bits.
+    const FRAC_BIAS: f64 = 17_592_186_044_416.0;
+    let biased = FRAC_BIAS + y;
+    let i = biased.to_bits() as i32 as usize;
+    let asin = libm::asin(i as f64 / 256.0);
+    let cos = libm::cos(asin);
+    let near = biased - FRAC_BIAS;
+    let m = y * cos - x * near;
+    let mut out = asin + (6.0 + m * m) * m * 0.166_666_666_666_666_66;
+    if steep {
+        out = std::f64::consts::FRAC_PI_2 - out;
+    }
+    if negative_x {
+        out = std::f64::consts::PI - out;
+    }
+    if negative_y {
+        out = -out;
+    }
+    out
+}
+
 /// Java's `Math.atan2`, the same on every platform.
 pub fn real_atan2(y: f64, x: f64) -> f64 {
     libm::atan2(y, x)

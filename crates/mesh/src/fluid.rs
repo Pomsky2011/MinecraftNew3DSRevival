@@ -304,7 +304,7 @@ pub fn mesh_fluid(
             )
         } else {
             // The flow's texture runs along the flow: turned to it about the sprite's middle.
-            let angle = mth::real_atan2(fz, fx) as f32 - std::f32::consts::FRAC_PI_2;
+            let angle = mth::atan2(fz, fx) as f32 - std::f32::consts::FRAC_PI_2;
             let s = mth::sin(f64::from(angle)) * 0.25;
             let c = mth::cos(f64::from(angle)) * 0.25;
             (
