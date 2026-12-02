@@ -197,6 +197,16 @@ tasks.register('chestVectors', JavaExec) {
 	args "$out/chest_placement.txt"
 }
 
+tasks.register('signVectors', JavaExec) {
+	group = 'verification'
+	description = "Records which side of each sign state the game says a player faces, for crates/core's sign rules."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.SignVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors")
+	doFirst { out.mkdirs() }
+	args "$out/sign_facing.txt"
+}
+
 tasks.register('settleVectors', JavaExec) {
 	group = 'verification'
 	description = "Records the game's updateFromNeighbourShapes on random neighbourhoods of each block family, for crates/core's neighbour rules."
