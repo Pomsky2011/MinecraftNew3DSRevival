@@ -63,6 +63,9 @@ fn shade(side: Side) -> f32 {
     }
 }
 
+/// One draw takes at most this many vertices, a multiple of 6.
+const PER_DRAW: usize = 30_000;
+
 /// What the faces were built for, to know when to build them again.
 #[derive(PartialEq, Clone, Copy)]
 struct Built {
@@ -73,9 +76,10 @@ struct Built {
 
 pub struct CloudDraw {
     grid: CloudGrid,
-    shape: Option<buffer::Info>,
-    /// The shape before, kept a rebuild longer in case the GPU is still drawing it.
-    retired: Option<buffer::Info>,
+    /// The faces in draws of at most `PER_DRAW` vertices (the wrapper's range is a `u16`).
+    shapes: Vec<buffer::Info>,
+    /// The shapes before, kept a rebuild longer in case the GPU is still drawing them.
+    retired: Vec<buffer::Info>,
     vertices: usize,
     built: Option<Built>,
     tint: texenv::TexEnv,
@@ -94,8 +98,8 @@ impl CloudDraw {
             .func(texenv::Mode::BOTH, texenv::CombineFunc::Modulate);
         CloudDraw {
             grid,
-            shape: None,
-            retired: None,
+            shapes: Vec::new(),
+            retired: Vec::new(),
             vertices: 0,
             built: None,
             tint,
@@ -129,30 +133,31 @@ impl CloudDraw {
         }
         self.built = Some(want);
         let faces = self.grid.faces(place.cell_x, place.cell_z, radius, level);
+        // Farthest first, so what is nearer blends over it (the faces come nearest first).
         let mut vertices: Vec<Vertex> = Vec::with_capacity(faces.len() * 6);
-        for face in &faces {
-            self.face(&mut vertices, face, place, height, cloud_end);
+        for face in faces.iter().rev() {
+            self.face(&mut vertices, face, place, cloud_end);
         }
         self.vertices = vertices.len();
-        if vertices.is_empty() {
-            self.retired = self.shape.take();
-            return;
+        let mut shapes = Vec::new();
+        for part in vertices.chunks(PER_DRAW) {
+            let mut linear = Vec::with_capacity_in(part.len(), LinearAllocator);
+            linear.extend_from_slice(part);
+            let mut info = buffer::Info::new();
+            if info
+                .add(
+                    buffer::Buffer::new_in_linear(linear),
+                    attributes.permutation(),
+                )
+                .is_ok()
+            {
+                shapes.push(info);
+            }
         }
-        let mut linear = Vec::with_capacity_in(vertices.len(), LinearAllocator);
-        linear.extend_from_slice(&vertices);
-        let mut info = buffer::Info::new();
-        if info
-            .add(
-                buffer::Buffer::new_in_linear(linear),
-                attributes.permutation(),
-            )
-            .is_ok()
-        {
-            self.retired = self.shape.replace(info);
-        }
+        self.retired = std::mem::replace(&mut self.shapes, shapes);
     }
 
-    fn face(&self, out: &mut Vec<Vertex>, face: &Face, place: Place, height: f32, cloud_end: f32) {
+    fn face(&self, out: &mut Vec<Vertex>, face: &Face, place: Place, cloud_end: f32) {
         let shade = shade(face.side);
         // An inside face is drawn turned about (the game's `3 - corner`).
         let order: [usize; 4] = if face.inside {
@@ -167,13 +172,12 @@ impl CloudDraw {
                 c[1] * CELL_HEIGHT,
                 (c[2] + face.z as f32) * CELL_SIZE,
             ];
-            // How far it is from the camera, for the fade to nothing at the cloud's reach.
-            let from_eye = [
-                position[0] - place.offset_x,
-                position[1] + height,
-                position[2] - place.offset_z,
-            ];
-            let distance = (from_eye[0].powi(2) + from_eye[1].powi(2) + from_eye[2].powi(2)).sqrt();
+            // How far across the ground it is from the camera, for the fade to nothing at the
+            // cloud's reach (the game's counts the height too, which with a layer far above the
+            // ground and a short reach would fade every cloud away).
+            let distance = ((position[0] - place.offset_x).powi(2)
+                + (position[2] - place.offset_z).powi(2))
+            .sqrt();
             let fade = 1.0 - (distance / cloud_end).clamp(0.0, 1.0);
             Vertex {
                 position,
@@ -199,7 +203,9 @@ impl CloudDraw {
         height: f32,
         colour: i32,
     ) {
-        let Some(shape) = &self.shape else { return };
+        if self.shapes.is_empty() {
+            return;
+        }
         let alpha = ((colour as u32) >> 24) as f32 / 255.0;
         if alpha <= 0.0 {
             return;
@@ -228,8 +234,10 @@ impl CloudDraw {
         m.translate(-place.offset_x, height, -place.offset_z);
         turn(&mut m);
         frame.bind_vertex_uniform(transform, eye * m);
-        frame
-            .draw_arrays(buffer::Primitive::Triangles, shape, None)
-            .unwrap();
+        for shape in &self.shapes {
+            frame
+                .draw_arrays(buffer::Primitive::Triangles, shape, None)
+                .unwrap();
+        }
     }
 }
