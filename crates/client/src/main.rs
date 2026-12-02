@@ -404,18 +404,16 @@ fn main() {
                             }
                         };
                         let render_distance = (built.radius + 1).max(2);
-                        let sky_draw =
-                            match skydraw::SkyDraw::new(&attributes, (render_distance * 16) as f32)
-                            {
-                                Ok(sky_draw) => sky_draw,
-                                Err(e) => {
-                                    skin_lines.insert(0, format!("World: {e}"));
-                                    mode = Mode::Blocks;
-                                    index = 0;
-                                    selection_changed = true;
-                                    continue;
-                                }
-                            };
+                        let sky_draw = match skydraw::SkyDraw::new(&attributes, sky.sky_fog_end()) {
+                            Ok(sky_draw) => sky_draw,
+                            Err(e) => {
+                                skin_lines.insert(0, format!("World: {e}"));
+                                mode = Mode::Blocks;
+                                index = 0;
+                                selection_changed = true;
+                                continue;
+                            }
+                        };
                         world_view = Some(WorldView {
                             sections,
                             pos: start,

@@ -101,6 +101,20 @@ impl SkyView {
         })
     }
 
+    /// How far the sky's own fade to the fog reaches, from the attribute, not from the render
+    /// distance (which is only the few chunks that are loaded): the dome stays the sky's colour
+    /// until near the horizon, as it does at the game's usual render distances.
+    pub fn sky_fog_end(&self) -> f32 {
+        match self.environment().value(
+            "minecraft:visual/sky_fog_end_distance",
+            self.time.day_time,
+            None,
+        ) {
+            Some(Value::Float(f)) => f,
+            other => panic!("sky_fog_end_distance: {other:?}"),
+        }
+    }
+
     pub fn lightmap(&self) -> &Texture {
         &self.lightmap
     }
