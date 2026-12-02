@@ -440,11 +440,9 @@ impl Blend {
         mut biome_at: impl FnMut(i32, i32, i32) -> Option<usize>,
     ) -> Blend {
         let mut blend = Blend::default();
-        gaussian(
-            position.map(|c| c * 0.25),
-            |x, y, z| biome_at(x, y, z),
-            |w, b| blend.accumulate(w, b),
-        );
+        gaussian(position.map(|c| c * 0.25), biome_at, |w, b| {
+            blend.accumulate(w, b)
+        });
         blend
     }
 }
