@@ -613,6 +613,14 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   stays the prefix. What each target needs of the client and the asset converter, and PowerPC's
   big-endian byte order, are open (§12) until the Wii U is started; `core`, `protocol`, `server`,
   `assets`, `mesh` and `pose` stay free of any one console, as §4 already requires.
+- 2026-12-01 (user): animated sprites in the world play by copying the frame to show over the
+  sprite's first frame's slot in the atlas page, at every mip level, and uploading only the changed
+  tiles (`lcer-assets::animate`, the client's `anim.rs`), before the frame begins (inside a citro3d
+  frame the copies are only queued and libctru's queue panics when full). The vertices never change,
+  so nothing is re-meshed, and only the sprites the built world shows are played (6 of the blocks
+  atlas's 73 in the test world). Sprites with `interpolate` step instead of blending; the viewer still
+  rebuilds UVs per tick for its own batches, and the world restores every sprite's first frame on
+  leaving.
 
 ## 14. Steps
 

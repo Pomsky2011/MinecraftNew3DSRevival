@@ -28,8 +28,11 @@ helper in the mod jar that walks the registry; dense internal state ids, Java's 
 vanilla_world -- --nocapture` loads and re-saves every chunk of one (add `LCER_TEST_OUT=<dir>` to
 write the re-saved regions out, to open in the game). `core::light` computes sky and block light; `LCER_TEST_WORLD=... cargo test -p lcer-core --release
 --test vanilla_light -- --nocapture` compares it with a world's saved light (0.008% of cells differ,
-mostly around thin plants and leaves; cause open). Next: biomes and tints, the chunk mesher, then the
-client drawing a world (`DESIGN.md` §14 step 3). `lcer-core` has `JavaRandom`
+mostly around thin plants and leaves; cause open). Step 3 is mostly done: `lcer-mesh` meshes sections (biome tints, leaves, overlays, water and lava from the
+game's corner-height rules, waterlogged blocks) and the client's world mode flies through a world from the SD
+(Y cycles to it; X water opacity; `anim.rs` plays the blocks atlas's animated sprites in place). Open: translucent
+sorting, the light mismatch (~0.004% of cells), then step 4, movement. The project is named LCE Revival (the
+legacy consoles: 3DS, then Wii U, then Xbox 360; Java parity stays). `lcer-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
 wording); `PARITY.md` lists deliberate deviations from Java Edition.
 
