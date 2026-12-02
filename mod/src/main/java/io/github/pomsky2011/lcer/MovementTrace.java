@@ -116,7 +116,23 @@ public final class MovementTrace {
 			script("ladder_slide", 13, 3.5, floor, hold(15, "forward"), hold(40, "")),
 			script("ladder_jump", 13, 3.5, floor, hold(10, "forward"), hold(30, "forward jump")),
 			script("vine_climb", 14, 3.5, floor, hold(40, "forward")),
-			script("vine_slide", 14, 3.5, floor, hold(15, "forward"), hold(40, ""))));
+			script("vine_slide", 14, 3.5, floor, hold(15, "forward"), hold(40, "")),
+			// Blocks that act on a body: soul sand and honey underfoot, honey's side, slime and a bed
+			// bounced on, a cobweb, a berry bush, powder snow.
+			script("soul_sand_walk", 15, floor, hold(40, "forward")),
+			script("soul_sand_jump", 15, floor, hold(10, "forward"), hold(30, "forward jump")),
+			script("honey_walk", 16, floor, hold(40, "forward")),
+			script("honey_jump", 16, floor, hold(10, "forward"), hold(40, "forward jump")),
+			script("honey_slide", 17, 3.74, floor + 8, hold(60, "")),
+			script("slime_bounce", 18, floor + 4, hold(90, "")),
+			script("slime_bounce_sneak", 18, floor + 4, hold(60, "sneak")),
+			script("slime_walk", 18, floor, hold(40, "forward")),
+			script("cobweb_walk", 19, floor, hold(40, "forward")),
+			script("cobweb_fall", 19, 4.5, floor + 3, hold(40, "")),
+			script("berry_walk", 20, floor, hold(40, "forward")),
+			script("powder_snow_walk", 21, floor, hold(60, "forward")),
+			script("powder_snow_fall", 21, 6.5, floor + 8, hold(60, "")),
+			script("bed_bounce", 22, 4.5, floor + 5, hold(90, ""))));
 		return all;
 	}
 

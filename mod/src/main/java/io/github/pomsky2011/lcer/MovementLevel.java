@@ -14,10 +14,12 @@ import net.minecraft.util.AbortableIterationConsumer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.VineBlock;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -76,6 +78,26 @@ final class MovementLevel extends StubLevel {
 		return new Lane(null, cells);
 	}
 
+	/** A tall column of honey at x = 4, to slide down the side of. */
+	private static Lane honeyColumn() {
+		List<Placement> cells = new ArrayList<>();
+		for (int y = SURFACE; y < SURFACE + 20; y++) {
+			cells.add(at(4, y, Blocks.HONEY_BLOCK.defaultBlockState()));
+		}
+		return new Lane(null, cells);
+	}
+
+	/** Powder snow, x from 4 to 12, three deep like the pool. */
+	private static Lane snow() {
+		List<Placement> cells = new ArrayList<>();
+		for (int x = 4; x <= 12; x++) {
+			for (int y = -62; y <= SURFACE; y++) {
+				cells.add(at(x, y, Blocks.POWDER_SNOW.defaultBlockState()));
+			}
+		}
+		return new Lane(null, cells);
+	}
+
 	/** Water at floor level from x = 4: a source, then each block a level lower, to the seventh. */
 	private static Lane stream() {
 		List<Placement> cells = new ArrayList<>();
@@ -102,6 +124,17 @@ final class MovementLevel extends StubLevel {
 		lanes.put(12, stream());
 		lanes.put(13, wall(Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST)));
 		lanes.put(14, wall(Blocks.VINE.defaultBlockState().setValue(VineBlock.EAST, true)));
+		lanes.put(15, lane(Blocks.SOUL_SAND.defaultBlockState()));
+		lanes.put(16, lane(Blocks.HONEY_BLOCK.defaultBlockState()));
+		lanes.put(17, honeyColumn());
+		lanes.put(18, lane(Blocks.SLIME_BLOCK.defaultBlockState()));
+		BlockState web = Blocks.COBWEB.defaultBlockState();
+		lanes.put(19, lane(null, at(4, SURFACE, web), at(4, SURFACE + 1, web)));
+		lanes.put(20, lane(null, at(4, SURFACE, Blocks.SWEET_BERRY_BUSH.defaultBlockState())));
+		lanes.put(21, snow());
+		lanes.put(22, lane(null,
+			at(4, SURFACE, Blocks.WHITE_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.EAST).setValue(BedBlock.PART, BedPart.FOOT)),
+			at(5, SURFACE, Blocks.WHITE_BED.defaultBlockState().setValue(BedBlock.FACING, Direction.EAST).setValue(BedBlock.PART, BedPart.HEAD))));
 		return lanes;
 	}
 
@@ -150,7 +183,8 @@ final class MovementLevel extends StubLevel {
 			for (int dz = 0; dz < 16; dz++) {
 				int x = chunkX * 16 + dx;
 				int z = chunkZ * 16 + dz;
-				for (int y = -64; y <= SURFACE + 3; y++) {
+				// Tall enough for the walls and columns the lanes raise.
+				for (int y = -64; y <= SURFACE + 24; y++) {
 					BlockState state = stateAt(x, y, z);
 					if (!state.isAir()) {
 						chunk.setBlockState(new BlockPos(x, y, z), state, 0);

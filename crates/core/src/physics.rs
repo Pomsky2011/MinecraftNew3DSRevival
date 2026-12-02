@@ -5,8 +5,9 @@
 //!
 //! So far: walking, sprinting, sneaking (and not walking off an edge), jumping, falling, stepping up
 //! onto slabs and stairs, the friction, speed and jump factors of the block underfoot, and water and
-//! lava (the current's push, swimming, sinking, jumping out). Not yet: climbing, elytra, vehicles, and
-//! the blocks that act on a body (cobweb, honey, slime, powder snow).
+//! lava (the current's push, swimming, sinking, jumping out), climbing, and the blocks that act on a
+//! body (cobweb, sweet berries and powder snow slow it, honey slides it down, slime and beds bounce
+//! it, soul sand and honey slow walking). Not yet: elytra and vehicles.
 
 // Java's `!(a < b)` is not `a >= b` when a value is NaN, and the game's tests are written the first way.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
@@ -411,6 +412,11 @@ pub struct Player {
     supporting: Option<(i32, i32, i32)>,
     on_ground_no_blocks: bool,
     bounds: Aabb,
+    /// How a block the player is in slows its next move (cobweb), as a factor per axis.
+    stuck: Vec3,
+    /// Where the player was when the tick began, and the moves of this tick (from, to, the move asked).
+    old_position: Vec3,
+    moves: Vec<(Vec3, Vec3, Vec3)>,
 }
 
 impl Player {
@@ -448,6 +454,9 @@ impl Player {
                 min: [0.0; 3],
                 max: [0.0; 3],
             },
+            stuck: Vec3::ZERO,
+            old_position: position,
+            moves: Vec::new(),
         };
         player.bounds = player.make_bounds(position);
         player
@@ -509,6 +518,18 @@ impl Player {
                         continue;
                     };
                     let boxes = &env.table.physics(state).boxes;
+                    // Powder snow holds up a body that has fallen far enough, and lets the rest through.
+                    let falling_snow = [[0.0, 0.0, 0.0, 1.0, f64::from(0.9_f32), 1.0]];
+                    let boxes: &[[f64; 6]] = if Self::is_named(env, state, "minecraft:powder_snow")
+                    {
+                        if self.fall_distance > 2.5 {
+                            &falling_snow
+                        } else {
+                            &[]
+                        }
+                    } else {
+                        boxes
+                    };
                     if boxes.is_empty() {
                         continue;
                     }
@@ -826,11 +847,19 @@ impl Player {
 
     /// `Entity.move` for the player moving itself.
     fn move_by(&mut self, env: &Env, movement: Vec3) {
+        let mut movement = movement;
+        if self.stuck.length_sqr() > 1.0E-7 {
+            movement = movement.multiply(self.stuck.x, self.stuck.y, self.stuck.z);
+            self.stuck = Vec3::ZERO;
+            self.velocity = Vec3::ZERO;
+        }
         let movement = self.back_off_from_edge(env, movement);
         let collided = self.collide(env, movement);
         let d = collided.length_sqr();
         if d > 1.0E-7 || movement.length_sqr() - d < 1.0E-7 {
+            let from = self.position;
             self.set_position(self.position.add(collided));
+            self.moves.push((from, self.position, movement));
         }
         let equal = |a: f64, b: f64| (b - a).abs() < f64::from(1.0E-5_f32);
         let hit_x = !equal(movement.x, collided.x);
@@ -858,8 +887,7 @@ impl Player {
             );
         }
         if movement.y != collided.y {
-            // Landing stops the fall, as an ordinary block has it.
-            self.velocity = self.velocity.multiply(1.0, 0.0, 1.0);
+            self.land(env);
         }
         let f = f64::from(self.block_speed_factor(env));
         self.velocity = self.velocity.multiply(f, 1.0, f);
@@ -915,6 +943,181 @@ impl Player {
             d * f64::from(0.98_f32),
             moved.z * f64::from(g),
         );
+    }
+
+    // ---- blocks that act on a body ----
+
+    fn is_named(env: &Env, state: StateId, name: &str) -> bool {
+        env.table.name(env.table.block_of(state)) == name
+    }
+
+    /// `Entity.makeStuckInBlock`: the next move is slowed by this much per axis.
+    fn make_stuck(&mut self, factor: Vec3) {
+        self.fall_distance = 0.0;
+        self.stuck = factor;
+    }
+
+    /// What a landing does to the velocity (`Block.updateEntityMovementAfterFallOn`): the fall
+    /// stops, except on slime and beds, which throw a body that isn't sneaking back up.
+    fn land(&mut self, env: &Env) {
+        let at = self.on_pos(env, 0.2);
+        let bounce = env
+            .blocks
+            .state(at.0, at.1, at.2)
+            .map(|s| env.table.name(env.table.block_of(s)))
+            .and_then(|name| match name {
+                "minecraft:slime_block" => Some(1.0),
+                n if n.ends_with("_bed") => Some(f64::from(0.66_f32)),
+                _ => None,
+            });
+        match bounce {
+            Some(factor) if !self.keys.shift => {
+                let v = self.velocity;
+                if v.y < 0.0 {
+                    self.velocity = Vec3::new(v.x, -v.y * factor, v.z);
+                }
+            }
+            _ => self.velocity = self.velocity.multiply(1.0, 0.0, 1.0),
+        }
+    }
+
+    /// `Block.stepOn` for the block under the feet: slime slows a slow walker.
+    fn step_on(&mut self, env: &Env) {
+        let at = self.on_pos(env, 0.2);
+        let slime = env
+            .blocks
+            .state(at.0, at.1, at.2)
+            .is_some_and(|s| Self::is_named(env, s, "minecraft:slime_block"));
+        if slime {
+            let d = self.velocity.y.abs();
+            if d < 0.1 && !self.keys.shift {
+                let e = 0.4 + d * 0.2;
+                self.velocity = self.velocity.multiply(e, 1.0, e);
+            }
+        }
+    }
+
+    /// `HoneyBlock.entityInside`: a body falling along the side of a honey block slides down it slowly.
+    fn honey_slide(&mut self, at: (i32, i32, i32)) {
+        let old_delta_y = |d: f64| d / f64::from(0.98_f32) + 0.08;
+        let new_delta_y = |d: f64| (d - 0.08) * f64::from(0.98_f32);
+        if self.on_ground
+            || self.position.y > f64::from(at.1) + 0.9375 - 1.0E-7
+            || old_delta_y(self.velocity.y) >= -0.08
+        {
+            return;
+        }
+        let d = (f64::from(at.0) + 0.5 - self.position.x).abs();
+        let e = (f64::from(at.2) + 0.5 - self.position.z).abs();
+        let f = 0.4375 + f64::from(self.pose.dimensions().0 / 2.0);
+        if !(d + 1.0E-7 > f || e + 1.0E-7 > f) {
+            return;
+        }
+        let v = self.velocity;
+        if old_delta_y(v.y) < -0.13 {
+            let scale = -0.05 / old_delta_y(v.y);
+            self.velocity = Vec3::new(v.x * scale, new_delta_y(-0.05), v.z * scale);
+        } else {
+            self.velocity = Vec3::new(v.x, new_delta_y(-0.05), v.z);
+        }
+        self.fall_distance = 0.0;
+    }
+
+    /// `Block.entityInside` for the blocks that matter to movement.
+    fn entity_inside(&mut self, env: &Env, state: StateId, at: (i32, i32, i32)) {
+        match env.table.name(env.table.block_of(state)) {
+            "minecraft:cobweb" => self.make_stuck(Vec3::new(0.25, f64::from(0.05_f32), 0.25)),
+            "minecraft:sweet_berry_bush" => {
+                self.make_stuck(Vec3::new(f64::from(0.8_f32), 0.75, f64::from(0.8_f32)))
+            }
+            "minecraft:powder_snow" => {
+                let here = self.block_position();
+                let in_snow = env
+                    .blocks
+                    .state(here.0, here.1, here.2)
+                    .is_some_and(|s| Self::is_named(env, s, "minecraft:powder_snow"));
+                if in_snow {
+                    self.make_stuck(Vec3::new(f64::from(0.9_f32), 1.5, f64::from(0.9_f32)));
+                }
+            }
+            "minecraft:honey_block" => self.honey_slide(at),
+            _ => {}
+        }
+    }
+
+    /// The blocks a step from `from` to `to` passed through: those the player's box touches at either
+    /// end or between (a step is along one axis, so that is one box of blocks).
+    fn visit_blocks(
+        &mut self,
+        env: &Env,
+        from: Vec3,
+        to: Vec3,
+        visited: &mut Vec<(i32, i32, i32)>,
+    ) {
+        let end = self.make_bounds(to).deflate(f64::from(1.0E-5_f32));
+        let delta = to.subtract(from.x, from.y, from.z);
+        let start = if delta.length_sqr() < f64::from(1.0E-5_f32) * f64::from(1.0E-5_f32) {
+            end
+        } else {
+            end.moved(delta.scale(-1.0))
+        };
+        let low = [X, Y, Z].map(|a| start.min[a].min(end.min[a]).floor() as i32);
+        let high = [X, Y, Z].map(|a| start.max[a].max(end.max[a]).floor() as i32);
+        for x in low[0]..=high[0] {
+            for y in low[1]..=high[1] {
+                for z in low[2]..=high[2] {
+                    let Some(state) = env.blocks.state(x, y, z) else {
+                        continue;
+                    };
+                    if env.table.has_flag(state, crate::block::flags::AIR)
+                        || visited.contains(&(x, y, z))
+                    {
+                        continue;
+                    }
+                    visited.push((x, y, z));
+                    self.entity_inside(env, state, (x, y, z));
+                }
+            }
+        }
+    }
+
+    /// `Entity.applyEffectsFromBlocks`: after the move, the block underfoot is stepped on and the
+    /// blocks passed through act on the body.
+    fn apply_effects_from_blocks(&mut self, env: &Env) {
+        let mut moves: Vec<(Vec3, Vec3, Option<Vec3>)> = std::mem::take(&mut self.moves)
+            .into_iter()
+            .map(|(from, to, asked)| (from, to, Some(asked)))
+            .collect();
+        match moves.last() {
+            None => moves.push((self.old_position, self.position, None)),
+            Some(&(_, to, _)) => {
+                let p = self.position;
+                if to.subtract(p.x, p.y, p.z).length_sqr() > f64::from(9.999_999_4E-11_f32) {
+                    moves.push((to, self.position, None));
+                }
+            }
+        }
+        if self.on_ground {
+            self.step_on(env);
+        }
+        let mut visited = Vec::new();
+        for (from, to, asked) in moves {
+            let delta = to.subtract(from.x, from.y, from.z);
+            match asked {
+                Some(asked) if delta.length_sqr() > 0.0 => {
+                    let mut at = from;
+                    for axis in axis_step_order(asked) {
+                        let d = delta.get(axis);
+                        if d != 0.0 {
+                            let next = at.with(axis, at.get(axis) + d);
+                            self.visit_blocks(env, at, next, &mut visited);
+                            at = next;
+                        }
+                    }
+                }
+                _ => self.visit_blocks(env, from, to, &mut visited),
+            }
+        }
     }
 
     // ---- climbing ----
@@ -1390,6 +1593,8 @@ impl Player {
     /// One game tick (`Entity.baseTick`'s fluids, `LocalPlayer.aiStep`, `LivingEntity.aiStep` and
     /// `Player.tick`'s end).
     pub fn tick(&mut self, env: &Env, keys: Input) {
+        self.old_position = self.position;
+        self.moves.clear();
         self.base_tick(env);
 
         // ---- the client's part: from the keys to what the entity reads ----
@@ -1491,6 +1696,7 @@ impl Player {
             env,
             Vec3::new(f64::from(self.xxa), 0.0, f64::from(self.zza)),
         );
+        self.apply_effects_from_blocks(env);
         self.update_pose(env);
     }
 
