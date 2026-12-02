@@ -79,6 +79,12 @@ public final class EntityGeometry {
 			notes.forEach(note -> progress("note: " + note));
 			EntityAnimations.write(out, layers, notes);
 		}
+		if (args.length > 3) {
+			try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[3])))) {
+				progress("Asking every block entity renderer how each block state draws, into " + args[3]);
+				BlockEntityRenders.write(roots, out);
+			}
+		}
 		progress("Done");
 	}
 
