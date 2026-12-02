@@ -36,12 +36,6 @@ const PANEL_EDGE: u32 = 0x21_2121;
 const BUTTON_LIGHT: u32 = 0x6D_6D6D;
 const BUTTON_DARK: u32 = 0x55_5555;
 const WHITE: u32 = 0xFF_FFFF;
-/// The green tinted parts of an item show (grass, leaves) until item tints are read.
-const ITEM_TINT: [f32; 3] = [
-    0x91 as f32 / 255.0,
-    0xBD as f32 / 255.0,
-    0x59 as f32 / 255.0,
-];
 
 /// Where things are, in pixels: the hotbar's slots (left edge of the first, pitch, size), the band,
 /// the map panel and the buttons.
@@ -208,9 +202,18 @@ impl<'a> Painter<'a> {
         self.layer += 1;
     }
 
-    /// An item's icon (`icon`, already in screen pixels about its middle) centred at (`x`, `y`): its
-    /// quads back to front, those facing away left out, tinted ones in the item's default green.
-    pub fn icon(&mut self, quads: &[IconQuad], x: f32, y: f32, blocks: &Atlas, items: &Atlas) {
+    /// An item's icon (`icon`, already in screen pixels about its middle) centred at `at` (on a
+    /// whole pixel, so each texel covers whole pixels): its quads back to front, those facing away
+    /// left out, each tint index coloured as `tints` says (white past its end).
+    pub fn icon(
+        &mut self,
+        quads: &[IconQuad],
+        tints: &[[f32; 3]],
+        at: (f32, f32),
+        blocks: &Atlas,
+        items: &Atlas,
+    ) {
+        let (x, y) = (at.0.round(), at.1.round());
         let mut order: Vec<&IconQuad> = quads.iter().collect();
         let depth = |q: &IconQuad| q.positions.iter().map(|p| p[2]).sum::<f32>();
         order.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
@@ -236,7 +239,10 @@ impl<'a> Painter<'a> {
             };
             let (pw, ph) = atlas.sizes[s.page];
             let [sx, sy] = s.frames.first().map_or([0, 0], |f| f.1);
-            let tint = if q.tint >= 0 { ITEM_TINT } else { [1.0; 3] };
+            let tint = usize::try_from(q.tint)
+                .ok()
+                .and_then(|i| tints.get(i).copied())
+                .unwrap_or([1.0; 3]);
             let colour = tint.map(|c| c * q.shade);
             let corner = |i: usize| Vertex {
                 position: [x + q.positions[i][0], y + q.positions[i][1], 0.0],
@@ -386,7 +392,8 @@ pub fn slot_x(i: usize) -> f32 {
 /// What the HUD draws item icons from.
 pub struct Icons<'a> {
     /// An item's icon at the slot size, by name (none: no model).
-    pub icon: &'a dyn Fn(&str) -> Option<Vec<IconQuad>>,
+    /// The colour of each tint index comes with it.
+    pub icon: &'a dyn Fn(&str) -> Option<(Vec<IconQuad>, Vec<[f32; 3]>)>,
     pub blocks: &'a Atlas,
     pub items: &'a Atlas,
 }
@@ -455,30 +462,20 @@ pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     // The items in the hotbar, and the chest and crafting table on the buttons.
     painter.next_layer();
     for (i, name) in state.hotbar.iter().enumerate() {
-        if let Some(quads) = (icons.icon)(name) {
+        if let Some((quads, tints)) = (icons.icon)(name) {
             let centre = slot_x(i) + SLOT_SIZE / 2.0;
-            painter.icon(
-                &quads,
-                centre,
-                SLOT_Y + SLOT_SIZE / 2.0,
-                icons.blocks,
-                icons.items,
-            );
+            let at = (centre, SLOT_Y + SLOT_SIZE / 2.0);
+            painter.icon(&quads, &tints, at, icons.blocks, icons.items);
         }
     }
     for (button, name) in BUTTONS
         .iter()
         .zip(["minecraft:chest", "minecraft:crafting_table"])
     {
-        if let Some(quads) = (icons.icon)(name) {
+        if let Some((quads, tints)) = (icons.icon)(name) {
             let [bx, by, bw, bh] = *button;
-            painter.icon(
-                &quads,
-                bx + bw / 2.0,
-                by + bh / 2.0,
-                icons.blocks,
-                icons.items,
-            );
+            let at = (bx + bw / 2.0, by + bh / 2.0);
+            painter.icon(&quads, &tints, at, icons.blocks, icons.items);
         }
     }
     painter.next_layer();

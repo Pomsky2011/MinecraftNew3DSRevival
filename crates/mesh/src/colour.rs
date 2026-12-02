@@ -50,7 +50,7 @@ impl Colormaps {
     }
 
     /// `GrassColor.get` and its twins: temperature along x, downfall scaled by it along y.
-    fn look_up(map: &[u8], temperature: f32, downfall: f32) -> u32 {
+    pub fn look_up(map: &[u8], temperature: f32, downfall: f32) -> u32 {
         let temperature = temperature.clamp(0.0, 1.0);
         let downfall = downfall.clamp(0.0, 1.0) * temperature;
         let x = ((1.0 - temperature) * 255.0) as usize;

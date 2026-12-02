@@ -112,7 +112,12 @@ pub fn icon(model: &BakedModel, size: f32) -> Vec<IconQuad> {
             // The normal as the slot sees it (the same flip of y), for the lights.
             let n = normalize(apply(&m, n));
             let n = [n[0], -n[1], n[2]];
-            let shade = ((dot(l0, n).max(0.0) + dot(l1, n).max(0.0)) * 0.6 + 0.4).min(1.0);
+            // Flat items are lit so their faces show at full brightness.
+            let shade = if model.gui_light_front {
+                1.0
+            } else {
+                ((dot(l0, n).max(0.0) + dot(l1, n).max(0.0)) * 0.6 + 0.4).min(1.0)
+            };
             IconQuad {
                 positions,
                 uvs: quad.uvs.map(|uv| uv.map(|c| f32::from(c) / FIXED_ONE)),
@@ -124,11 +129,77 @@ pub fn icon(model: &BakedModel, size: f32) -> Vec<IconQuad> {
         .collect()
 }
 
+/// Where an item's tint index takes its colour from (`ItemTintSource`), for the model an icon is
+/// drawn with: a fixed colour, the grass colour map at a temperature and downfall, or a source the
+/// stack decides (a dye, a potion) at its default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TintSource {
+    Constant(u32),
+    Grass { temperature: f32, downfall: f32 },
+    Default(u32),
+}
+
+/// The tints of the first model an item definition names (the one [`crate::modeldata::ItemData`]
+/// lists first), in tint-index order: tint index `i` takes source `i`, an index past the list none.
+pub fn first_model_tints(definition: &str) -> Vec<TintSource> {
+    fn find(v: &serde_json::Value) -> Option<&serde_json::Value> {
+        match v {
+            serde_json::Value::Object(o) => {
+                if o.get("type").and_then(|t| t.as_str()) == Some("minecraft:model") {
+                    return Some(v);
+                }
+                o.values().find_map(find)
+            }
+            serde_json::Value::Array(a) => a.iter().find_map(find),
+            _ => None,
+        }
+    }
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(definition) else {
+        return Vec::new();
+    };
+    let Some(model) = find(&json) else {
+        return Vec::new();
+    };
+    let argb = |v: Option<&serde_json::Value>| v.and_then(|v| v.as_i64()).unwrap_or(-1) as u32;
+    model["tints"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|t| match t["type"].as_str() {
+            Some("minecraft:constant") => TintSource::Constant(argb(t.get("value"))),
+            Some("minecraft:grass") => TintSource::Grass {
+                temperature: t["temperature"].as_f64().unwrap_or(0.5) as f32,
+                downfall: t["downfall"].as_f64().unwrap_or(1.0) as f32,
+            },
+            _ => TintSource::Default(argb(t.get("default"))),
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// The faces of a full cube that a block item in a slot shows.
+    #[test]
+    fn tints_are_the_first_models() {
+        let grass = r#"{"model":{"type":"minecraft:model","model":"minecraft:block/grass_block","tints":[{"type":"minecraft:grass","downfall":1.0,"temperature":0.5}]}}"#;
+        assert_eq!(
+            first_model_tints(grass),
+            vec![TintSource::Grass {
+                temperature: 0.5,
+                downfall: 1.0
+            }]
+        );
+        let leaves = r#"{"model":{"type":"minecraft:model","model":"minecraft:block/oak_leaves","tints":[{"type":"minecraft:constant","value":-12012264}]}}"#;
+        assert_eq!(
+            first_model_tints(leaves),
+            vec![TintSource::Constant(-12012264i32 as u32)]
+        );
+        let torch = r#"{"model":{"type":"minecraft:model","model":"minecraft:item/torch"}}"#;
+        assert!(first_model_tints(torch).is_empty());
+    }
+
     #[test]
     fn a_block_icon_shows_its_top_brightest() {
         let gui = ItemTransform {

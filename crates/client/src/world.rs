@@ -122,6 +122,10 @@ impl Assets {
         &self.shapes
     }
 
+    pub fn colormaps(&self) -> &Colormaps {
+        &self.colormaps
+    }
+
     pub fn states(&self) -> &StateModels {
         &self.states
     }

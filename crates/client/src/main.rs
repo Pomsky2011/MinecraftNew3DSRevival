@@ -841,7 +841,25 @@ fn main() {
                         let icon = |name: &str| {
                             let item = models.items.iter().find(|i| i.id == name)?;
                             let model = models.models.get(item.models.first()?.1 as usize)?;
-                            Some(lcer_assets::icon::icon(model, 32.0))
+                            let rgb =
+                                |argb: u32| [16, 8, 0].map(|s| ((argb >> s) & 0xFF) as f32 / 255.0);
+                            let maps = world_assets.as_ref()?.colormaps();
+                            let tints = lcer_assets::icon::first_model_tints(&item.definition)
+                                .into_iter()
+                                .map(|source| match source {
+                                    lcer_assets::icon::TintSource::Constant(c)
+                                    | lcer_assets::icon::TintSource::Default(c) => rgb(c),
+                                    lcer_assets::icon::TintSource::Grass {
+                                        temperature,
+                                        downfall,
+                                    } => rgb(lcer_mesh::Colormaps::look_up(
+                                        &maps.grass,
+                                        temperature,
+                                        downfall,
+                                    )),
+                                })
+                                .collect();
+                            Some((lcer_assets::icon::icon(model, 32.0), tints))
                         };
                         let icons = hud::Icons {
                             icon: &icon,
