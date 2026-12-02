@@ -79,9 +79,6 @@ fn main() {
     let mut console = Some(Console::new(gfx.bottom_screen.borrow_mut()));
     let mut bottom: Option<ScreenTarget> = None;
     let mut hud: Option<hud::Hud> = None;
-    // The hand's own pictures, one per eye (in VRAM, as render targets must be); none if they
-    // don't fit, and then no hand is drawn.
-    let mut hand_targets: Vec<citro3d::render::TextureTarget> = Vec::new();
 
     probe::report(&mut apt);
     println!("\nLoading from {}…", data::root());
@@ -673,32 +670,6 @@ fn main() {
                     view.layer = (view.layer + 1) % LAYERS.len() as u8;
                 }
             }
-            // The hand's pictures, made once (outside any frame).
-            if hand_targets.is_empty() {
-                for _ in 0..2 {
-                    let texture = Texture::new(citro3d::texture::TextureParameters {
-                        width: HAND_TEXTURE.0,
-                        height: HAND_TEXTURE.1,
-                        max_level: 0,
-                        format: citro3d::texture::ColorFormat::Rgba8,
-                        mode: citro3d::texture::Mode::Tex2D,
-                        on_vram: true,
-                    });
-                    match texture.map(|t| {
-                        gpu.render_target_texture(
-                            t,
-                            citro3d::texture::Face::default(),
-                            Some(DepthFormat::Depth24Stencil8),
-                        )
-                    }) {
-                        Ok(Ok(target)) => hand_targets.push(target),
-                        _ => {
-                            println!("No room for the hand's pictures");
-                            break;
-                        }
-                    }
-                }
-            }
             // The bottom screen as the page wants it, swapped outside any frame.
             if hud.is_none() && !view.debug_page {
                 match hud::Hud::new() {
@@ -1087,13 +1058,9 @@ fn main() {
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
                 };
-                let (hand_left, hand_right) = match hand_targets.as_mut_slice() {
-                    [a, b] => (Some(a), Some(b)),
-                    _ => (None, None),
-                };
-                for (target, eye, sky_eye, hand_eye, hand_target) in [
-                    (&mut left, &left_eye, &left_sky, &left_hand, hand_left),
-                    (&mut right, &right_eye, &right_sky, &right_hand, hand_right),
+                for (target, eye, sky_eye, hand_eye) in [
+                    (&mut left, &left_eye, &left_sky, &left_hand),
+                    (&mut right, &right_eye, &right_sky, &right_hand),
                 ] {
                     target.clear(ClearFlags::ALL, clear, 0);
                     frame.select_render_target(target).unwrap();
@@ -1322,18 +1289,34 @@ fn main() {
                             )
                         };
                     }
-                    // The hand: drawn into a texture of its own (cleared, with its own depth, so
-                    // nothing in the world can cut into it), then laid over this eye's picture.
-                    if !view.hand_draw.current().is_empty()
-                        && view.layer != 1
-                        && let Some(hand_target) = hand_target
-                    {
-                        hand_target.clear(ClearFlags::ALL, 0, 0);
-                        frame.select_render_target(hand_target).unwrap();
-                        // SAFETY: plain state calls within the frame; the viewport is the screen's
-                        // corner of the (larger, power of two) texture.
+                    // The hand, over everything: its own projection, no depth, back to front.
+                    if !view.hand_draw.current().is_empty() && view.layer != 1 {
+                        frame.bind_program(&program);
+                        frame.set_attr_info(&attributes);
+                        frame.bind_vertex_uniform(transform, *hand_eye * hand_bob);
+                        frame.bind_vertex_uniform(
+                            fog_uniform,
+                            citro3d::math::FVec4::new(1.0e9, 0.0, 1.0e9, 0.0),
+                        );
+                        frame.set_texenvs(&[textured.clone(), light.clone()]);
+                        frame.set_cull_face(CullMode::None);
+                        // First the depth behind the hand set far, nothing drawn.
+                        if let Some(reset) = view.hand_draw.reset() {
+                            // SAFETY: plain state calls within the frame.
+                            unsafe {
+                                citro3d_sys::C3D_DepthTest(
+                                    true,
+                                    ctru_sys::GPU_ALWAYS,
+                                    ctru_sys::GPU_WRITE_DEPTH,
+                                );
+                            }
+                            frame.bind_texture(TextureIndex::Texture0, &blocks.pages[0]);
+                            frame
+                                .draw_arrays(buffer::Primitive::Triangles, reset, None)
+                                .unwrap();
+                        }
+                        // SAFETY: plain state calls within the frame.
                         unsafe {
-                            citro3d_sys::C3D_SetViewport(0, 0, HAND_W, HAND_H);
                             citro3d_sys::C3D_DepthTest(
                                 true,
                                 ctru_sys::GPU_GEQUAL,
@@ -1349,15 +1332,6 @@ fn main() {
                                 ctru_sys::GPU_ZERO,
                             );
                         }
-                        frame.bind_program(&program);
-                        frame.set_attr_info(&attributes);
-                        frame.bind_vertex_uniform(transform, *hand_eye * hand_bob);
-                        frame.bind_vertex_uniform(
-                            fog_uniform,
-                            citro3d::math::FVec4::new(1.0e9, 0.0, 1.0e9, 0.0),
-                        );
-                        frame.set_texenvs(&[textured.clone(), light.clone()]);
-                        frame.set_cull_face(CullMode::None);
                         for (tex, info) in view.hand_draw.current() {
                             let texture = match tex {
                                 handdraw::HandTex::Blocks(page) => blocks.pages.get(*page),
@@ -1370,24 +1344,6 @@ fn main() {
                                     .draw_arrays(buffer::Primitive::Triangles, info, None)
                                     .unwrap();
                             }
-                        }
-                        // Back to the eye, the hand's picture over it as it is.
-                        frame.select_render_target(target).unwrap();
-                        if let Some(overlay) = view.hand_draw.overlay() {
-                            frame.bind_vertex_uniform(transform, Matrix4::identity());
-                            frame.set_texenvs(&[textured.clone()]);
-                            // SAFETY: plain state calls within the frame.
-                            unsafe {
-                                citro3d_sys::C3D_DepthTest(
-                                    false,
-                                    ctru_sys::GPU_ALWAYS,
-                                    ctru_sys::GPU_WRITE_COLOR,
-                                );
-                            }
-                            frame.bind_texture(TextureIndex::Texture0, hand_target.texture());
-                            frame
-                                .draw_arrays(buffer::Primitive::Triangles, overlay, None)
-                                .unwrap();
                         }
                         frame.bind_vertex_uniform(transform, eye * camera);
                         frame.bind_vertex_uniform(
@@ -2060,12 +2016,6 @@ fn item_tints(definition: &str, assets: &world::Assets) -> Vec<[f32; 3]> {
         })
         .collect()
 }
-
-/// The size of the top screen's picture as the GPU draws it (rotated), and of the texture the
-/// hand is drawn into (the next powers of two).
-const HAND_W: u32 = 240;
-const HAND_H: u32 = 400;
-const HAND_TEXTURE: (u16, u16) = (256, 512);
 
 /// The eyes for the hand: the game's 70 degrees (narrower in water), near enough for the hand.
 fn hand_eyes(in_fluid: bool) -> (Matrix4, Matrix4) {
