@@ -1,6 +1,7 @@
 //! Drawing the sky (DESIGN.md §13, 2026-12-02): the game's layers in its order, behind the world with
 //! no depth: the sky disc fading to the fog colour, the sunrise and sunset glow, the sun, the moon in
-//! its phase and the stars, and, when the camera is under the horizon, a dark disc. The shapes are
+//! its phase and the stars; and under the camera a mirror of the sky disc, so the sky carries on
+//! below the horizon where the world ends (not the game's dark disc). The shapes are
 //! built once (their colours are constants of the texture stages, which change each frame); the
 //! numbers come from `skyview`.
 
@@ -18,10 +19,10 @@ use crate::viewer::{FULL_LIGHT, Vertex};
 const SUN_HEIGHT: f32 = 100.0;
 const SUN_SIZE: f32 = 30.0;
 const MOON_SIZE: f32 = 20.0;
-/// The disc's radius, how far above the camera it is, and the dark disc's below.
+/// The disc's radius, how far above the camera it is, and the mirror's below.
 const DISC_RADIUS: f32 = 512.0;
 const DISC_HEIGHT: f32 = 16.0;
-const DARK_DISC_HEIGHT: f32 = -4.0;
+const UNDER_DISC_HEIGHT: f32 = -DISC_HEIGHT;
 
 /// The moon's phases in the game's order, by the name of their sprite.
 const MOON_PHASES: [&str; 8] = [
@@ -44,7 +45,7 @@ struct Shape {
 pub struct SkyDraw {
     atlas: Atlas,
     disc: Shape,
-    dark_disc: Shape,
+    under_disc: Shape,
     sunrise: Shape,
     sun: Shape,
     /// By index into `MOON_PHASES`.
@@ -263,7 +264,7 @@ impl SkyDraw {
             .func(texenv::Mode::BOTH, texenv::CombineFunc::Replace);
         Ok(SkyDraw {
             disc: shape(disc(DISC_HEIGHT, sky_end), 0)?,
-            dark_disc: shape(disc(DARK_DISC_HEIGHT, sky_end), 0)?,
+            under_disc: shape(disc(UNDER_DISC_HEIGHT, sky_end), 0)?,
             sunrise: shape(sunrise_fan(), 0)?,
             stars: shape(star_quads(), 0)?,
             sun,
@@ -288,7 +289,6 @@ impl SkyDraw {
         turn: impl Fn(&mut Matrix4),
         sky: &Celestial,
         fog_colour: [f32; 3],
-        below_horizon: bool,
     ) {
         use texenv::Source;
         let _ = Source::Constant;
@@ -328,6 +328,10 @@ impl SkyDraw {
         frame.bind_vertex_uniform(transform, matrix(&|_| {}));
         frame
             .draw_arrays(buffer::Primitive::Triangles, &self.disc.info, None)
+            .unwrap();
+        // The same under the camera, so the lower half is the sky's too past the loaded world.
+        frame
+            .draw_arrays(buffer::Primitive::Triangles, &self.under_disc.info, None)
             .unwrap();
 
         // The glow at sunrise and sunset, over the disc.
@@ -403,16 +407,6 @@ impl SkyDraw {
             );
             frame
                 .draw_arrays(buffer::Primitive::Triangles, &self.stars.info, None)
-                .unwrap();
-        }
-
-        // Under the horizon, a dark disc below: black fading to the fog.
-        if below_horizon {
-            blend(ctru_sys::GPU_ONE, ctru_sys::GPU_ZERO);
-            frame.set_texenvs(&fade([0.0, 0.0, 0.0]));
-            frame.bind_vertex_uniform(transform, matrix(&|_| {}));
-            frame
-                .draw_arrays(buffer::Primitive::Triangles, &self.dark_disc.info, None)
                 .unwrap();
         }
     }

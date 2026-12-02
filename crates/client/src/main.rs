@@ -557,7 +557,6 @@ fn main() {
             let (left_eye, right_eye) = world_eyes(view.fov());
             let (left_sky, right_sky) = sky_eyes(view.fov());
             let (yaw, pitch) = (view.yaw, view.pitch);
-            let below_horizon = view.eye()[1] < HORIZON_HEIGHT;
             let fog_colour = view.sky.fog.map_or([0.5, 0.7, 1.0], |f| f.colour);
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
@@ -597,7 +596,6 @@ fn main() {
                             },
                             celestial,
                             fog_colour,
-                            below_horizon,
                         );
                         // Back to the world's own state.
                         frame.bind_program(&program);
@@ -1537,10 +1535,6 @@ fn sky_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
     )
     .stereo_matrices(left, right)
 }
-
-/// The height the sky counts as the horizon: under it a dark disc shows below (a world that isn't
-/// flat has it at 63; a flat one's would be its lowest layer).
-const HORIZON_HEIGHT: f32 = 63.0;
 
 fn eyes() -> (Matrix4, Matrix4) {
     let spread = ctru::os::current_3d_slider_state() / 2.0;
