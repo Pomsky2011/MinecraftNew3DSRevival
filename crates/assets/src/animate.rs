@@ -158,9 +158,10 @@ impl PageAnim {
         true
     }
 
-    /// Everything changed since the last call as stretches of whole tiles, neighbours joined, none
-    /// longer than `max` bytes.
-    pub fn take_uploads(&mut self, max: usize) -> Vec<Upload> {
+    /// Everything changed since the last call as stretches of whole tiles, none longer than `max`
+    /// bytes. Changed tiles at most `gap` tiles apart share a stretch (the tiles between go too, as
+    /// they are now): a copy to the GPU costs about as much to start as to move a few KB.
+    pub fn take_uploads(&mut self, max: usize, gap: usize) -> Vec<Upload> {
         let per = (max / TILE_BYTES).max(1);
         let mut out: Vec<Upload> = Vec::new();
         let mut run: Option<(usize, usize, usize)> = None; // level, first tile, tiles
@@ -176,9 +177,11 @@ impl PageAnim {
         for (level, tile) in std::mem::take(&mut self.dirty) {
             match &mut run {
                 Some((l, first, count))
-                    if *l == level && *first + *count == tile && *count < per =>
+                    if *l == level
+                        && tile - (*first + *count) <= gap
+                        && tile + 1 - *first <= per =>
                 {
-                    *count += 1;
+                    *count = tile + 1 - *first;
                 }
                 _ => {
                     flush(&mut run, &mut out);
@@ -284,7 +287,7 @@ mod tests {
         let mut page = PageAnim::new(original.clone(), 64, 32).unwrap();
         let slot = page.add(16, 16, [0, 0]);
         page.show(slot, [16, 0]);
-        let uploads = page.take_uploads(1 << 14);
+        let uploads = page.take_uploads(1 << 14, 0);
         assert!(!uploads.is_empty());
         let mut covered = vec![false; original.len()];
         let offsets: Vec<usize> = {
@@ -312,7 +315,7 @@ mod tests {
                 "byte {i} changed but isn't in an upload"
             );
         }
-        assert!(page.take_uploads(1 << 14).is_empty(), "taken once");
+        assert!(page.take_uploads(1 << 14, 0).is_empty(), "taken once");
     }
 
     #[test]
@@ -324,7 +327,7 @@ mod tests {
         let b = page.add(16, 16, [16, 0]);
         page.show(a, [32, 0]);
         page.show(b, [32, 16]);
-        let joined = page.take_uploads(1 << 14);
+        let joined = page.take_uploads(1 << 14, 0);
         let level0: Vec<_> = joined.iter().filter(|u| u.level == 0).collect();
         // Level 0: two rows of tiles, four tiles each, 64 wide so 8 tiles a row: each row one stretch.
         assert_eq!(level0.len(), 2);
@@ -335,7 +338,7 @@ mod tests {
         let b = page.add(16, 16, [16, 0]);
         page.show(a, [32, 0]);
         page.show(b, [32, 16]);
-        let split = page.take_uploads(2 * TILE_BYTES);
+        let split = page.take_uploads(2 * TILE_BYTES, 0);
         assert!(split.iter().all(|u| u.len <= 2 * TILE_BYTES));
         assert_eq!(
             split
@@ -345,6 +348,33 @@ mod tests {
                 .sum::<usize>(),
             2 * 4 * TILE_BYTES
         );
+    }
+
+    #[test]
+    fn changed_tiles_a_few_apart_share_a_stretch_and_the_gap_is_sent_as_it_is() {
+        let images = levels();
+        let show = |gap| {
+            let mut page = PageAnim::new(body(&images), 64, 32).unwrap();
+            // Two 16 x 16 slots on the same two tile rows of an 8-tile-wide level: tiles 0 1 6 7
+            // and 8 9 14 15 (7 and 8 touch, being the end of one row and the start of the next).
+            let a = page.add(16, 16, [0, 0]);
+            let b = page.add(16, 16, [48, 0]);
+            page.show(a, [16, 0]);
+            page.show(b, [32, 16]);
+            let uploads = page.take_uploads(1 << 14, gap);
+            let level0: Vec<Upload> = uploads.into_iter().filter(|u| u.level == 0).collect();
+            (page, level0)
+        };
+        // No gap: tiles 0-1, 6-9 (the row's end joins the next row's start), 14-15.
+        let (_, apart) = show(0);
+        let lens: Vec<_> = apart.iter().map(|u| u.len / TILE_BYTES).collect();
+        assert_eq!(lens, [2, 4, 2]);
+        // Gaps of up to four tiles: one stretch from tile 0 to tile 15, the tiles between sent as
+        // they are now.
+        let (page, joined) = show(4);
+        assert_eq!(joined.len(), 1);
+        assert_eq!((joined[0].offset, joined[0].len), (0, 16 * TILE_BYTES));
+        assert_eq!(page.bytes(&joined[0]).len(), 16 * TILE_BYTES);
     }
 
     #[test]

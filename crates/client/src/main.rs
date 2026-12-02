@@ -321,6 +321,10 @@ fn main() {
                 }) {
                     Ok(built) => {
                         println!("{}", built.summary);
+                        if let Some(animator) = &mut animator {
+                            // Out of any frame: the copies in it run and are waited for.
+                            animator.activate(&blocks, &built.sprites);
+                        }
                         let sections = built
                             .sections
                             .into_iter()
@@ -399,7 +403,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \nanim {} sprites: {} changed, {} copies, {} B, {} us  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -414,7 +418,8 @@ fn main() {
                     view.clock.worst_ms,
                     view.debug,
                     f32::from(WATER_OPACITY[view.water as usize]) / 64.0,
-                    animator.as_ref().map_or(0, anim::Animator::count),
+                    animator.as_ref().map_or(0, |a| a.counts().0),
+                    animator.as_ref().map_or(0, |a| a.counts().1),
                     animator.as_ref().map_or(0, |a| a.last.changed),
                     animator.as_ref().map_or(0, |a| a.last.copies),
                     animator.as_ref().map_or(0, |a| a.last.bytes),

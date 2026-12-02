@@ -16,7 +16,11 @@ use lcer_assets::animate::{PageAnim, Upload};
 use crate::data::Atlas;
 
 /// The most bytes one copy to the GPU carries; the scratch buffer in linear memory is this big.
-const SCRATCH: usize = 16 * 1024;
+const SCRATCH: usize = 64 * 1024;
+
+/// Changed tiles this close (in tiles of 128 bytes) share one copy: starting a copy costs about
+/// what moving 4 KB does.
+const GAP: usize = 32;
 
 /// What an update did, for the readout.
 #[derive(Clone, Copy, Default)]
@@ -37,6 +41,8 @@ struct Sprite {
     placement: usize,
     page: usize,
     slot: usize,
+    /// Whether the world on screen shows it: only those are played.
+    active: bool,
 }
 
 pub struct Animator {
@@ -115,6 +121,7 @@ impl Animator {
                 placement,
                 page,
                 slot,
+                active: false,
             });
         }
         if sprites.is_empty() {
@@ -128,33 +135,53 @@ impl Animator {
         }))
     }
 
-    /// How many sprites it plays.
-    pub fn count(&self) -> usize {
-        self.sprites.len()
+    /// How many sprites it can play, and how many of them are played now.
+    pub fn counts(&self) -> (usize, usize) {
+        (
+            self.sprites.iter().filter(|s| s.active).count(),
+            self.sprites.len(),
+        )
     }
 
-    /// Shows every sprite's frame at game tick `tick`, uploading what changed. Never inside a
-    /// citro3d frame: there the copies are only queued, and libctru's queue panics when it fills.
+    /// Plays only the sprites (atlas indices, sorted) that a world just built shows: the rest of
+    /// the atlas's animated sprites (cauldron levels and so on) would cost copies for nothing.
+    pub fn activate(&mut self, atlas: &Atlas, used: &[usize]) {
+        self.reset(atlas);
+        for sprite in &mut self.sprites {
+            sprite.active = used.binary_search(&sprite.placement).is_ok();
+        }
+    }
+
+    /// Shows the active sprites' frames at game tick `tick`, uploading what changed. Never inside
+    /// a citro3d frame: there the copies are only queued, and libctru's queue panics when it fills.
     pub fn update(&mut self, atlas: &Atlas, tick: u32) {
-        self.show_all(atlas, |s| s.frame_at(tick));
+        self.show_all(atlas, true, |s| s.frame_at(tick));
     }
 
     /// Back to every sprite's first frame, which the viewer's own frames count on.
     pub fn reset(&mut self, atlas: &Atlas) {
-        self.show_all(atlas, |s| s.frame_at(0));
+        self.show_all(atlas, false, |s| s.frame_at(0));
     }
 
-    fn show_all(&mut self, atlas: &Atlas, frame: impl Fn(&crate::data::Placement) -> [u32; 2]) {
+    fn show_all(
+        &mut self,
+        atlas: &Atlas,
+        only_active: bool,
+        frame: impl Fn(&crate::data::Placement) -> [u32; 2],
+    ) {
         let started = Instant::now();
         let mut stats = Stats::default();
         for sprite in &self.sprites {
+            if only_active && !sprite.active {
+                continue;
+            }
             let at = frame(&atlas.sprites[sprite.placement]);
             if self.pages[sprite.page].anim.show(sprite.slot, at) {
                 stats.changed += 1;
             }
         }
         for page in &mut self.pages {
-            for upload in page.anim.take_uploads(SCRATCH) {
+            for upload in page.anim.take_uploads(SCRATCH, GAP) {
                 let bytes = page.anim.bytes(&upload);
                 // SAFETY: the texture is alive as long as the atlas, which outlives the animator.
                 unsafe { copy_to_gpu(page.tex, &mut self.scratch, &upload, bytes) };

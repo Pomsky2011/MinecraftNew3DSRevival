@@ -3,7 +3,7 @@
 //! main thread, around one chunk; `sdmc:/3ds/lce-revival/saves/test/` holds the world (its `region/`
 //! folder) and `view.txt`, "cx cz radius".
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::Path;
 use std::time::Instant;
@@ -67,6 +67,8 @@ pub struct Built {
     /// Where to start, in blocks from the middle chunk's corner.
     pub start: [f32; 3],
     pub summary: String,
+    /// The blocks atlas sprites any drawn quad shows, by index, sorted: what is worth animating.
+    pub sprites: Vec<usize>,
 }
 
 /// How a batch is drawn: what happens to its texels' alpha.
@@ -198,6 +200,7 @@ pub fn build(
     // radius-1 test lost whole trees from the tail of a bigger one). A multiple of 6.
     const PER_DRAW: usize = 30_000;
     let mut sections: Vec<SectionDraws> = Vec::new();
+    let mut used: BTreeSet<usize> = BTreeSet::new();
     let (mut quads, mut top) = (0usize, f32::MIN);
     for z in cz - radius..=cz + radius {
         for x in cx - radius..=cx + radius {
@@ -227,6 +230,9 @@ pub fn build(
                             continue;
                         };
                         top = top.max(quad.positions[0][1] + origin[1]);
+                        if let SpriteRef::Blocks(i) = quad.sprite {
+                            used.insert(usize::from(i));
+                        }
                         let kind = if layer == Layer::Translucent && is_water(quad.sprite) {
                             Kind::Water
                         } else {
@@ -272,6 +278,7 @@ pub fn build(
     Ok(Built {
         sections,
         quads,
+        sprites: used.into_iter().collect(),
         start: [8.0, top + 6.0, 8.0],
         summary: format!(
             "chunk {cx},{cz} radius {radius}: {quads} quads, {:.1} MB, {} draws, {:.1} s",
