@@ -10,6 +10,7 @@ import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.entity.player.Input;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,7 +20,10 @@ import net.minecraft.world.phys.Vec3;
  * every tick as the exact bits of the doubles, for {@code lcer-core}'s physics to be compared with.
  * Mojang's code makes the numbers, so they go in the gitignored {@code assets/<release>/vectors/}.
  *
- * Output: {@code script <name> <lane> <yaw bits> <start y bits>} then one line a tick: {@code <tick>
+ * Output: first the level, {@code lane <k> <floor id>} for each lane with a special floor and {@code
+ * place <k> <x> <y> <id>} for each block placed across lane k at that x and y (ids are the game's
+ * global block state ids); then for each script {@code script <name> <lane> <yaw bits> <start y
+ * bits> <start x bits>} and one line a tick: {@code <tick>
  * <x> <y> <z> <dx> <dy> <dz> <flags> <keys>}, each double as 16 hex digits, the flags a number (1 on
  * ground, 2 horizontal collision, 4 vertical collision, 8 sprinting, 16 crouching, 32 minor
  * horizontal collision) and the keys pressed that tick another (1 forward, 2 back, 4 left, 8 right,
@@ -32,7 +36,7 @@ public final class MovementTrace {
 	/** Some ticks of one set of keys. */
 	private record Step(int ticks, Input keys) {}
 
-	private record Script(String name, int lane, float yaw, double startY, List<Step> steps) {}
+	private record Script(String name, int lane, float yaw, double startY, double startX, List<Step> steps) {}
 
 	private static Input keys(String names) {
 		return new Input(
@@ -47,24 +51,54 @@ public final class MovementTrace {
 	/** Yaw -90 faces +x, along a lane toward its obstacles at x = 4. */
 	private static final float EAST = -90.0F;
 
+	/** A script that starts at the usual x. */
+	private static Script script(String name, int lane, double startY, Step... steps) {
+		return new Script(name, lane, EAST, startY, 0.5, List.of(steps));
+	}
+
+	/** One that starts at x, for something part way along a lane (in the pool). */
+	private static Script script(String name, int lane, double startX, double startY, Step... steps) {
+		return new Script(name, lane, EAST, startY, startX, List.of(steps));
+	}
+
 	private static List<Script> scripts() {
 		double floor = MovementLevel.SURFACE;
-		return List.of(
-			new Script("fall", 0, EAST, floor + 3, List.of(hold(30, ""))),
-			new Script("walk", 0, EAST, floor, List.of(hold(40, "forward"))),
-			new Script("walk_stop", 0, EAST, floor, List.of(hold(20, "forward"), hold(20, ""))),
-			new Script("sprint", 0, EAST, floor, List.of(hold(40, "forward sprint"))),
-			new Script("sprint_stop", 0, EAST, floor, List.of(hold(20, "forward sprint"), hold(20, ""))),
-			new Script("jump", 0, EAST, floor, List.of(hold(10, "forward"), hold(30, "forward jump"))),
-			new Script("sprint_jump", 0, EAST, floor, List.of(hold(40, "forward sprint jump"))),
-			new Script("sneak", 0, EAST, floor, List.of(hold(40, "forward sneak"))),
-			new Script("back_and_strafe", 0, EAST, floor, List.of(hold(15, "back"), hold(15, "left"), hold(15, "right"))),
-			new Script("diagonal", 0, EAST, floor, List.of(hold(40, "forward right"))),
-			new Script("double_tap_sprint", 0, EAST, floor, List.of(hold(3, "forward"), hold(2, ""), hold(30, "forward"))),
-			new Script("slab", 1, EAST, floor, List.of(hold(40, "forward"))),
-			new Script("block_then_jump", 2, EAST, floor, List.of(hold(30, "forward"), hold(30, "forward jump"))),
-			new Script("wall_sprint", 3, EAST, floor, List.of(hold(40, "forward sprint"))),
-			new Script("ice", 4, EAST, floor, List.of(hold(30, "forward"), hold(40, ""))));
+		List<Script> all = new ArrayList<>(List.of(
+			script("fall", 0, floor + 3, hold(30, "")),
+			script("walk", 0, floor, hold(40, "forward")),
+			script("walk_stop", 0, floor, hold(20, "forward"), hold(20, "")),
+			script("sprint", 0, floor, hold(40, "forward sprint")),
+			script("sprint_stop", 0, floor, hold(20, "forward sprint"), hold(20, "")),
+			script("jump", 0, floor, hold(10, "forward"), hold(30, "forward jump")),
+			script("sprint_jump", 0, floor, hold(40, "forward sprint jump")),
+			script("sneak", 0, floor, hold(40, "forward sneak")),
+			script("back_and_strafe", 0, floor, hold(15, "back"), hold(15, "left"), hold(15, "right")),
+			script("diagonal", 0, floor, hold(40, "forward right")),
+			script("double_tap_sprint", 0, floor, hold(3, "forward"), hold(2, ""), hold(30, "forward")),
+			script("slab", 1, floor, hold(40, "forward")),
+			script("block_then_jump", 2, floor, hold(30, "forward"), hold(30, "forward jump")),
+			script("wall_sprint", 3, floor, hold(40, "forward sprint")),
+			script("ice", 4, floor, hold(30, "forward"), hold(40, "")),
+			// Odd shapes: stairs (a half step then a whole), fence and wall (1.5 tall), a trapdoor and a carpet.
+			script("stairs_walk", 5, floor, hold(40, "forward")),
+			script("stairs_jump", 5, floor, hold(20, "forward"), hold(30, "forward jump")),
+			script("fence_jump", 6, floor, hold(40, "forward sprint jump")),
+			script("cobble_wall_walk", 7, floor, hold(40, "forward")),
+			script("trapdoor_walk", 8, floor, hold(40, "forward")),
+			script("carpet_walk", 9, floor, hold(40, "forward")),
+			// Water: walked into, jumped into, swum, sunk in, jumped and sneaked in, and left.
+			script("water_walk_in", 10, floor, hold(60, "forward")),
+			script("water_jump_in", 10, floor, hold(8, "forward"), hold(50, "forward jump")),
+			script("water_sprint_swim", 10, floor, hold(70, "forward sprint")),
+			script("water_sink", 10, 8.5, floor + 1, hold(60, "")),
+			script("water_jump_up", 10, 8.5, floor - 1, hold(50, "jump")),
+			script("water_sneak_down", 10, 8.5, floor, hold(50, "sneak")),
+			script("water_exit", 10, 10.5, floor - 1, hold(50, "forward jump")),
+			// Lava likewise.
+			script("lava_walk_in", 11, floor, hold(60, "forward")),
+			script("lava_sink", 11, 8.5, floor + 1, hold(60, "")),
+			script("lava_jump_up", 11, 8.5, floor - 1, hold(50, "jump"))));
+		return all;
 	}
 
 	private static String bits(double value) {
@@ -75,12 +109,12 @@ public final class MovementTrace {
 		MovementLevel level = new MovementLevel(registries,
 			registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD));
 		HarnessPlayer player = new HarnessPlayer(level);
-		player.setPos(0.5, script.startY(), script.lane() * 8 + 0.5);
+		player.setPos(script.startX(), script.startY(), script.lane() * 8 + 0.5);
 		player.setYRot(script.yaw());
 		player.setXRot(0.0F);
 		player.setOldPosAndRot();
 		out.println("script " + script.name() + ' ' + script.lane() + ' ' + String.format("%08x", Float.floatToRawIntBits(script.yaw())) + ' '
-			+ bits(script.startY()));
+			+ bits(script.startY()) + ' ' + bits(script.startX()));
 		int tick = 0;
 		for (Step step : script.steps()) {
 			for (int i = 0; i < step.ticks(); i++) {
@@ -112,6 +146,15 @@ public final class MovementTrace {
 		List<Script> all = scripts();
 		int done = 0;
 		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[0])))) {
+			for (var lane : new java.util.TreeMap<>(MovementLevel.LANES).entrySet()) {
+				if (lane.getValue().floor() != null) {
+					out.println("lane " + lane.getKey() + ' ' + Block.BLOCK_STATE_REGISTRY.getId(lane.getValue().floor()));
+				}
+				for (MovementLevel.Placement placement : lane.getValue().placements()) {
+					out.println("place " + lane.getKey() + ' ' + placement.x() + ' ' + placement.y() + ' '
+						+ Block.BLOCK_STATE_REGISTRY.getId(placement.state()));
+				}
+			}
 			for (Script script : all) {
 				EntityGeometry.progress("Script " + ++done + "/" + all.size() + ": " + script.name());
 				run(out, registries, script);

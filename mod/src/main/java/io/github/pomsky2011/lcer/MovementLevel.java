@@ -1,16 +1,20 @@
 package io.github.pomsky2011.lcer;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.util.AbortableIterationConsumer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -24,11 +28,57 @@ import net.minecraft.world.phys.AABB;
  * A flat world for a player to walk on, with a lane of obstacles every eight blocks along z
  * (DESIGN.md §14 step 4, the reference movement traces): the stub level, with chunks that hold
  * blocks and no entities. The floor is the superflat's (bedrock, two dirt, grass: the surface is
- * y = -60); lane k, centred on z = 8k, differs from the others at x = 4 and beyond.
+ * y = -60). Lane k covers z from 8k - 4 to 8k + 3, centred on 8k; each has its own floor from x = 0
+ * on (the grass the others have, or ice, soul sand...) and blocks placed at an x and y across the
+ * whole lane. {@link MovementTrace} writes the lanes into the trace, which is all a replay needs.
  */
 final class MovementLevel extends StubLevel {
 	/** The y of the floor's top face. */
 	static final int SURFACE = -60;
+
+	/** A block placed across a whole lane at one x and y. */
+	record Placement(int x, int y, BlockState state) {}
+
+	/** What a lane has beyond the common floor: its floor from x = 0 (may be null) and its placements. */
+	record Lane(BlockState floor, List<Placement> placements) {}
+
+	static final Map<Integer, Lane> LANES = lanes();
+
+	private static Lane lane(BlockState floor, Placement... placements) {
+		return new Lane(floor, List.of(placements));
+	}
+
+	private static Placement at(int x, int y, BlockState state) {
+		return new Placement(x, y, state);
+	}
+
+	/** A pool of one fluid, x from 4 to 12, three deep: down through the floor to the bedrock's. */
+	private static Lane pool(BlockState fluid) {
+		List<Placement> cells = new ArrayList<>();
+		for (int x = 4; x <= 12; x++) {
+			for (int y = -62; y <= SURFACE; y++) {
+				cells.add(at(x, y, fluid));
+			}
+		}
+		return new Lane(null, cells);
+	}
+
+	private static Map<Integer, Lane> lanes() {
+		Map<Integer, Lane> lanes = new HashMap<>();
+		BlockState stone = Blocks.STONE.defaultBlockState();
+		lanes.put(1, lane(null, at(4, SURFACE, Blocks.STONE_SLAB.defaultBlockState())));
+		lanes.put(2, lane(null, at(4, SURFACE, stone)));
+		lanes.put(3, lane(null, at(4, SURFACE, stone), at(4, SURFACE + 1, stone), at(4, SURFACE + 2, stone)));
+		lanes.put(4, lane(Blocks.ICE.defaultBlockState()));
+		lanes.put(5, lane(null, at(4, SURFACE, Blocks.STONE_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST))));
+		lanes.put(6, lane(null, at(4, SURFACE, Blocks.OAK_FENCE.defaultBlockState())));
+		lanes.put(7, lane(null, at(4, SURFACE, Blocks.COBBLESTONE_WALL.defaultBlockState())));
+		lanes.put(8, lane(null, at(4, SURFACE, Blocks.OAK_TRAPDOOR.defaultBlockState())));
+		lanes.put(9, lane(null, at(4, SURFACE, Blocks.WHITE_CARPET.defaultBlockState())));
+		lanes.put(10, pool(Blocks.WATER.defaultBlockState()));
+		lanes.put(11, pool(Blocks.LAVA.defaultBlockState()));
+		return lanes;
+	}
 
 	private final Map<Long, LevelChunk> loaded = new HashMap<>();
 	private final Chunks source = new Chunks() {
@@ -49,7 +99,14 @@ final class MovementLevel extends StubLevel {
 
 	/** What stands at a position. */
 	static BlockState stateAt(int x, int y, int z) {
-		int lane = lane(z);
+		Lane lane = LANES.get(lane(z));
+		if (lane != null) {
+			for (Placement placement : lane.placements()) {
+				if (placement.x() == x && placement.y() == y) {
+					return placement.state();
+				}
+			}
+		}
 		if (y == -64) {
 			return Blocks.BEDROCK.defaultBlockState();
 		}
@@ -57,20 +114,7 @@ final class MovementLevel extends StubLevel {
 			return Blocks.DIRT.defaultBlockState();
 		}
 		if (y == -61) {
-			// Lane 4's floor is ice from x = 0 on, for what a slippery block does.
-			return lane == 4 && x >= 0 ? Blocks.ICE.defaultBlockState() : Blocks.GRASS_BLOCK.defaultBlockState();
-		}
-		if (x == 4 && y >= SURFACE) {
-			switch (lane) {
-				case 1:
-					return y == SURFACE ? Blocks.STONE_SLAB.defaultBlockState() : Blocks.AIR.defaultBlockState();
-				case 2:
-					return y == SURFACE ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
-				case 3:
-					return y <= SURFACE + 2 ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
-				default:
-					break;
-			}
+			return lane != null && lane.floor() != null && x >= 0 ? lane.floor() : Blocks.GRASS_BLOCK.defaultBlockState();
 		}
 		return Blocks.AIR.defaultBlockState();
 	}

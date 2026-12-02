@@ -4,6 +4,7 @@
 //! and every tick's position, velocity and flags must match bit for bit. The trace and the block
 //! table are Mojang-derived and gitignored, so without them the test says so and passes.
 
+use std::collections::HashMap;
 use std::fs;
 
 use lcer_core::block::{BlockTable, StateId};
@@ -18,53 +19,72 @@ const TRACE: &str = concat!(
     "/../../assets/1.21.11/vectors/movement.txt"
 );
 
-/// The level the traces were recorded in (`MovementLevel.java`): the superflat's floor, and a lane of
-/// obstacles every eight blocks along z, at x = 4: 1 a slab, 2 a block, 3 a wall, 4 an ice floor.
-struct Lanes {
+/// The level the traces were recorded in (`MovementLevel.java`), as the trace file describes it: the
+/// superflat's floor, and lanes along z every eight blocks, each with its own floor from x = 0 and
+/// blocks placed across the whole lane at an x and y.
+struct Level {
     air: StateId,
     bedrock: StateId,
     dirt: StateId,
     grass: StateId,
-    ice: StateId,
-    slab: StateId,
-    stone: StateId,
+    /// By lane: its floor, if special, and its placements (x, y, state).
+    floors: HashMap<i32, StateId>,
+    places: HashMap<i32, Vec<(i32, i32, StateId)>>,
 }
 
-impl Lanes {
-    fn new(table: &BlockTable) -> Self {
+impl Level {
+    fn new(table: &BlockTable, text: &str) -> Self {
         let of = |name: &str| table.default_state(table.block_by_name(name).unwrap());
-        Self {
+        let java = |id: &str| table.from_java_id(id.parse().unwrap()).unwrap();
+        let mut level = Self {
             air: of("minecraft:air"),
             bedrock: of("minecraft:bedrock"),
             dirt: of("minecraft:dirt"),
             grass: of("minecraft:grass_block"),
-            ice: of("minecraft:ice"),
-            slab: of("minecraft:stone_slab"),
-            stone: of("minecraft:stone"),
+            floors: HashMap::new(),
+            places: HashMap::new(),
+        };
+        for line in text.lines() {
+            let w: Vec<&str> = line.split(' ').collect();
+            match w[0] {
+                "lane" => {
+                    level.floors.insert(w[1].parse().unwrap(), java(w[2]));
+                }
+                "place" => level
+                    .places
+                    .entry(w[1].parse().unwrap())
+                    .or_default()
+                    .push((w[2].parse().unwrap(), w[3].parse().unwrap(), java(w[4]))),
+                _ => {}
+            }
         }
+        level
     }
 }
 
-const SURFACE: i32 = -60;
-
-impl Blocks for Lanes {
+impl Blocks for Level {
     fn state(&self, x: i32, y: i32, z: i32) -> Option<StateId> {
         let lane = (z + 4).div_euclid(8);
+        if let Some(places) = self.places.get(&lane)
+            && let Some(&(_, _, state)) = places.iter().find(|p| p.0 == x && p.1 == y)
+        {
+            return Some(state);
+        }
         Some(match y {
             -64 => self.bedrock,
             -63 | -62 => self.dirt,
-            -61 if lane == 4 && x >= 0 => self.ice,
-            -61 => self.grass,
-            _ if x == 4 && y >= SURFACE => match lane {
-                1 if y == SURFACE => self.slab,
-                2 if y == SURFACE => self.stone,
-                3 if y <= SURFACE + 2 => self.stone,
-                _ => self.air,
+            -61 => match self.floors.get(&lane) {
+                Some(&floor) if x >= 0 => floor,
+                _ => self.grass,
             },
             _ => self.air,
         })
     }
 }
+
+/// Scripts of physics not written yet: they are replayed and reported, not asserted. Each prefix
+/// comes off as its physics lands.
+const PENDING: &[&str] = &["water_", "lava_"];
 
 struct Tick {
     position: [u64; 3],
@@ -78,6 +98,7 @@ struct Script {
     lane: i32,
     yaw: f32,
     start_y: f64,
+    start_x: f64,
     ticks: Vec<Tick>,
 }
 
@@ -89,12 +110,16 @@ fn parse(text: &str) -> Vec<Script> {
     let mut scripts: Vec<Script> = Vec::new();
     for line in text.lines() {
         let w: Vec<&str> = line.split(' ').collect();
+        if w[0] == "lane" || w[0] == "place" {
+            continue;
+        }
         if w[0] == "script" {
             scripts.push(Script {
                 name: w[1].into(),
                 lane: w[2].parse().unwrap(),
                 yaw: f32::from_bits(u32::from_str_radix(w[3], 16).unwrap()),
                 start_y: f64::from_bits(bits(w[4])),
+                start_x: f64::from_bits(bits(w[5])),
                 ticks: Vec::new(),
             });
         } else {
@@ -143,7 +168,7 @@ fn our_player_moves_as_the_games_does() {
         return;
     };
     let table = BlockTable::from_bytes(&table).unwrap();
-    let lanes = Lanes::new(&table);
+    let lanes = Level::new(&table, &trace);
     let env = Env {
         table: &table,
         blocks: &lanes,
@@ -151,7 +176,11 @@ fn our_player_moves_as_the_games_does() {
     let mut failures = Vec::new();
     let scripts = parse(&trace);
     for script in &scripts {
-        let start = Vec3::new(0.5, script.start_y, f64::from(script.lane * 8) + 0.5);
+        let start = Vec3::new(
+            script.start_x,
+            script.start_y,
+            f64::from(script.lane * 8) + 0.5,
+        );
         let mut player = Player::new(start, script.yaw);
         for (n, tick) in script.ticks.iter().enumerate() {
             player.tick(&env, input(tick.keys));
@@ -188,6 +217,20 @@ fn our_player_moves_as_the_games_does() {
                 break;
             }
         }
+    }
+    let (pending, failures): (Vec<_>, Vec<_>) = failures
+        .into_iter()
+        .partition(|f| PENDING.iter().any(|p| f.starts_with(p)));
+    if !pending.is_empty() {
+        eprintln!(
+            "note: {} pending scripts differ, as expected: {}",
+            pending.len(),
+            pending
+                .iter()
+                .map(|f| f.split(' ').next().unwrap())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
     }
     assert!(
         failures.is_empty(),
