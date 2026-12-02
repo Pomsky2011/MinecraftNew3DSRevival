@@ -17,6 +17,39 @@ fn show(v: &Value) -> String {
         Value::Colour(c) => format!("{:x}", *c as u32),
         Value::Bool(b) => b.to_string(),
         Value::Name(n) => n.clone(),
+        Value::Music(m) => {
+            let one = |m: &Option<lcer_core::sky::Music>| {
+                m.as_ref().map_or("-".to_string(), |m| {
+                    format!(
+                        "{}:{}:{}:{}",
+                        m.sound, m.min_delay, m.max_delay, m.replace_current_music
+                    )
+                })
+            };
+            format!(
+                "music={},{},{}",
+                one(&m.default),
+                one(&m.creative),
+                one(&m.underwater)
+            )
+        }
+        Value::Ambient(a) => {
+            let mut s = format!(
+                "ambient={},{}",
+                a.looped.as_deref().unwrap_or("-"),
+                a.mood.as_ref().map_or("-".to_string(), |m| format!(
+                    "{}:{}:{}:{:x}",
+                    m.sound,
+                    m.tick_delay,
+                    m.block_search_extent,
+                    m.offset.to_bits()
+                ))
+            );
+            for add in &a.additions {
+                s += &format!(",{}:{:x}", add.sound, add.tick_chance.to_bits());
+            }
+            s
+        }
     }
 }
 
@@ -80,15 +113,21 @@ fn the_environment_matches_the_games_attribute_system() {
             data: &data,
             dimension,
         };
-        let got = show(
-            &environment
-                .value(
-                    attribute,
-                    time.parse().unwrap(),
-                    Some(&blend.as_ref().unwrap().1),
-                )
-                .unwrap(),
-        );
+        let value = if attribute.starts_with("minecraft:audio/") {
+            let cell = at.map(|c| (c.floor() as i32) >> 2);
+            environment.value_in(
+                attribute,
+                time.parse().unwrap(),
+                field(cell[0], cell[1], cell[2]),
+            )
+        } else {
+            environment.value(
+                attribute,
+                time.parse().unwrap(),
+                Some(&blend.as_ref().unwrap().1),
+            )
+        };
+        let got = show(&value.unwrap());
         checked += 1;
         if got != expected && failures.len() < 12 {
             failures.push(format!(

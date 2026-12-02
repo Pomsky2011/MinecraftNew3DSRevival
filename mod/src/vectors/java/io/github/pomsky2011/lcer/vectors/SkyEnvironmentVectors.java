@@ -55,7 +55,30 @@ public final class SkyEnvironmentVectors {
 		return biomes.get(Math.floorMod(hash, biomes.size())).value();
 	}
 
+	/** The audio attributes, read from the biome at the place (the game doesn't blend them). */
+	static final String[] AUDIO = {"audio/background_music", "audio/music_volume", "audio/ambient_sounds"};
+
+	static String sound(net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound) {
+		return sound.value().location().toString();
+	}
+
+	static String music(java.util.Optional<net.minecraft.sounds.Music> music) {
+		return music.map(m -> sound(m.sound()) + ":" + m.minDelay() + ":" + m.maxDelay() + ":" + m.replaceCurrentMusic()).orElse("-");
+	}
+
 	static String show(Object v) {
+		if (v instanceof net.minecraft.world.attribute.BackgroundMusic b) {
+			return "music=" + music(b.defaultMusic()) + "," + music(b.creativeMusic()) + "," + music(b.underwaterMusic());
+		}
+		if (v instanceof net.minecraft.world.attribute.AmbientSounds a) {
+			StringBuilder s = new StringBuilder("ambient=" + a.loop().map(SkyEnvironmentVectors::sound).orElse("-") + ",");
+			s.append(a.mood().map(m -> sound(m.soundEvent()) + ":" + m.tickDelay() + ":" + m.blockSearchExtent() + ":"
+				+ Long.toHexString(Double.doubleToRawLongBits(m.soundPositionOffset()))).orElse("-"));
+			for (var addition : a.additions()) {
+				s.append(",").append(sound(addition.soundEvent())).append(":").append(Long.toHexString(Double.doubleToRawLongBits(addition.tickChance())));
+			}
+			return s.toString();
+		}
 		if (v instanceof Float f) {
 			return Integer.toHexString(Float.floatToRawIntBits(f));
 		}
@@ -92,6 +115,10 @@ public final class SkyEnvironmentVectors {
 						w.println("sanitize minecraft:visual/" + name + " " + show(input) + " " + show(attribute.sanitizeValue(input)));
 					}
 				}
+			}
+			for (String name : AUDIO) {
+				EnvironmentAttribute attribute = BuiltInRegistries.ENVIRONMENT_ATTRIBUTE.getValue(Identifier.withDefaultNamespace(name));
+				w.println("default minecraft:" + name + " " + show(attribute.defaultValue()));
 			}
 			EnvironmentAttribute level = BuiltInRegistries.ENVIRONMENT_ATTRIBUTE.getValue(Identifier.withDefaultNamespace("gameplay/sky_light_level"));
 			w.println("default minecraft:gameplay/sky_light_level " + show(level.defaultValue()));
@@ -132,6 +159,10 @@ public final class SkyEnvironmentVectors {
 							EnvironmentAttribute attribute = BuiltInRegistries.ENVIRONMENT_ATTRIBUTE.getValue(Identifier.withDefaultNamespace("visual/" + name));
 							Object value = system.getValue(attribute, at, interpolator);
 							w.println("value " + dimensionName + " minecraft:visual/" + name + " " + time + " " + p[0] + " " + p[1] + " " + p[2] + " " + show(value));
+						}
+						for (String name : AUDIO) {
+							EnvironmentAttribute attribute = BuiltInRegistries.ENVIRONMENT_ATTRIBUTE.getValue(Identifier.withDefaultNamespace(name));
+							w.println("value " + dimensionName + " minecraft:" + name + " " + time + " " + p[0] + " " + p[1] + " " + p[2] + " " + show(system.getValue(attribute, at, interpolator)));
 						}
 						EnvironmentAttribute lightLevel = level;
 						w.println("value " + dimensionName + " minecraft:gameplay/sky_light_level " + time + " " + p[0] + " " + p[1] + " " + p[2] + " " + show(system.getValue(lightLevel, at, interpolator)));

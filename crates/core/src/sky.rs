@@ -19,6 +19,65 @@ pub enum Value {
     Bool(bool),
     /// An enumeration's value by name (`full_moon`), or a tri-state's.
     Name(String),
+    /// The music a place plays (`audio/background_music`).
+    Music(BackgroundMusic),
+    /// The ambience of a place (`audio/ambient_sounds`).
+    Ambient(AmbientSounds),
+}
+
+/// A piece of music and how long to wait before it (`Music`), in ticks.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Music {
+    pub sound: String,
+    pub min_delay: i32,
+    pub max_delay: i32,
+    /// It cuts off whatever other music is playing.
+    pub replace_current_music: bool,
+}
+
+/// The music of a place: for survival, creative, and under water (`BackgroundMusic`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct BackgroundMusic {
+    pub default: Option<Music>,
+    pub creative: Option<Music>,
+    pub underwater: Option<Music>,
+}
+
+impl BackgroundMusic {
+    /// `select`: under water's if there is one, then creative's in creative, then the default.
+    pub fn select(&self, creative: bool, underwater: bool) -> Option<&Music> {
+        if underwater && self.underwater.is_some() {
+            self.underwater.as_ref()
+        } else if creative && self.creative.is_some() {
+            self.creative.as_ref()
+        } else {
+            self.default.as_ref()
+        }
+    }
+}
+
+/// The cave sounds of a dark place (`AmbientMoodSettings`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mood {
+    pub sound: String,
+    pub tick_delay: i32,
+    pub block_search_extent: i32,
+    pub offset: f64,
+}
+
+/// A sound now and then, at a chance each tick (`AmbientAdditionsSettings`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Addition {
+    pub sound: String,
+    pub tick_chance: f64,
+}
+
+/// The ambience of a place: a loop, the cave mood, and the sounds now and then (`AmbientSounds`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AmbientSounds {
+    pub looped: Option<String>,
+    pub mood: Option<Mood>,
+    pub additions: Vec<Addition>,
 }
 
 /// How a track's value combines with what is below it (the game's attribute modifiers; those the
@@ -378,6 +437,10 @@ pub fn attribute_default(attribute: &str) -> Option<Value> {
         "minecraft:visual/sky_light_color" => Colour(-1),
         "minecraft:visual/sky_light_factor" => Float(1.0),
         "minecraft:gameplay/sky_light_level" => Float(15.0),
+        "minecraft:audio/background_music" => Value::Music(BackgroundMusic::default()),
+        "minecraft:audio/music_volume" => Float(1.0),
+        "minecraft:audio/ambient_sounds" => Value::Ambient(AmbientSounds::default()),
+        "minecraft:audio/firefly_bush_sounds" => Value::Bool(false),
         _ => return None,
     })
 }
@@ -393,6 +456,7 @@ fn attribute_range(attribute: &str) -> Option<(f32, f32)> {
             Some((0.0, 1.0))
         }
         "minecraft:gameplay/sky_light_level" => Some((0.0, 15.0)),
+        "minecraft:audio/music_volume" => Some((0.0, 1.0)),
         _ => None,
     }
 }
@@ -413,7 +477,8 @@ fn spatial_lerp(f: f32, from: &Value, to: &Value) -> Value {
     let lerp = match from {
         Value::Float(_) => Lerp::Float,
         Value::Colour(_) => Lerp::Colour,
-        Value::Bool(_) | Value::Name(_) => Lerp::Step(0.5),
+        // `ofNotInterpolated`'s spatial step is at a half, as an enumeration's.
+        Value::Bool(_) | Value::Name(_) | Value::Music(_) | Value::Ambient(_) => Lerp::Step(0.5),
     };
     lerp_value(lerp, f, from, to)
 }
@@ -510,6 +575,24 @@ impl Environment<'_> {
                 continue;
             };
             if let Some(track) = timeline.track(attribute) {
+                value = track.apply(timeline.period, day_time, &value);
+            }
+        }
+        Some(sanitize(attribute, value))
+    }
+
+    /// An attribute the game doesn't blend between places (the music and ambience): what the
+    /// biome of the four-block cell at the place gives (`biome`, as [`Blend::around`] samples).
+    pub fn value_in(&self, attribute: &str, day_time: i64, biome: Option<usize>) -> Option<Value> {
+        let mut value = attribute_default(attribute)?;
+        if let Some(own) = self.dimension.attribute(attribute) {
+            value = own.apply(&value);
+        }
+        value = self.biome_value(biome, attribute, &value);
+        for name in &self.dimension.timelines {
+            if let Some(timeline) = self.data.timeline(name)
+                && let Some(track) = timeline.track(attribute)
+            {
                 value = track.apply(timeline.period, day_time, &value);
             }
         }

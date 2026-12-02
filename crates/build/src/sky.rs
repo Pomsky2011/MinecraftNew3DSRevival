@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 
 use lcer_assets::source::Source;
 use lcer_core::sky::{
-    BiomeAttributes, Dimension, Easing, Entry, Lerp, Modifier, SkyData, Timeline, Track, Value,
+    Addition, AmbientSounds, BackgroundMusic, BiomeAttributes, Dimension, Easing, Entry, Lerp,
+    Modifier, Mood, Music, SkyData, Timeline, Track, Value,
 };
 use serde_json::Value as Json;
 
@@ -72,7 +73,90 @@ fn colour(text: &str) -> Result<i32, String> {
     }
 }
 
+/// A sound event as the codecs write it: its id, or an object naming it.
+fn sound(json: Option<&Json>) -> Result<String, String> {
+    match json {
+        Some(Json::String(s)) => Ok(s.clone()),
+        Some(Json::Object(o)) => o
+            .get("sound_id")
+            .and_then(Json::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "a sound event without an id".to_string()),
+        _ => Err("no sound".into()),
+    }
+}
+
+fn int(o: &serde_json::Map<String, Json>, key: &str) -> Result<i32, String> {
+    o.get(key)
+        .and_then(Json::as_i64)
+        .map(|v| v as i32)
+        .ok_or_else(|| format!("no {key}"))
+}
+
+fn music(json: Option<&Json>) -> Result<Option<Music>, String> {
+    let Some(o) = json.and_then(Json::as_object) else {
+        return Ok(None);
+    };
+    Ok(Some(Music {
+        sound: sound(o.get("sound"))?,
+        min_delay: int(o, "min_delay")?,
+        max_delay: int(o, "max_delay")?,
+        replace_current_music: o
+            .get("replace_current_music")
+            .and_then(Json::as_bool)
+            .unwrap_or(false),
+    }))
+}
+
+/// `audio/background_music` and `audio/ambient_sounds`, the objects the sounds come from.
+fn audio(attribute: &str, o: &serde_json::Map<String, Json>) -> Result<Option<Value>, String> {
+    Ok(Some(match attribute {
+        "minecraft:audio/background_music" => Value::Music(BackgroundMusic {
+            default: music(o.get("default"))?,
+            creative: music(o.get("creative"))?,
+            underwater: music(o.get("underwater"))?,
+        }),
+        "minecraft:audio/ambient_sounds" => {
+            let mood = match o.get("mood").and_then(Json::as_object) {
+                Some(m) => Some(Mood {
+                    sound: sound(m.get("sound"))?,
+                    tick_delay: int(m, "tick_delay")?,
+                    block_search_extent: int(m, "block_search_extent")?,
+                    offset: m.get("offset").and_then(Json::as_f64).ok_or("no offset")?,
+                }),
+                None => None,
+            };
+            // A single addition may be written without the list round it.
+            let additions = match o.get("additions") {
+                None => Vec::new(),
+                Some(Json::Array(list)) => list.iter().collect(),
+                Some(one) => vec![one],
+            }
+            .into_iter()
+            .map(|a| {
+                Ok(Addition {
+                    sound: sound(a.get("sound"))?,
+                    tick_chance: a
+                        .get("tick_chance")
+                        .and_then(Json::as_f64)
+                        .ok_or("no tick_chance")?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+            Value::Ambient(AmbientSounds {
+                looped: o.get("loop").map(|l| sound(Some(l))).transpose()?,
+                mood,
+                additions,
+            })
+        }
+        _ => return Ok(None),
+    }))
+}
+
 fn value(attribute: &str, json: &Json) -> Result<Option<Value>, String> {
+    if let Json::Object(o) = json {
+        return audio(attribute, o);
+    }
     Ok(Some(match json {
         Json::Bool(b) => Value::Bool(*b),
         Json::Number(n) if is_colour(attribute) => Value::Colour(
@@ -162,7 +246,9 @@ fn timeline(source: &dyn Source, name: &str) -> Result<Timeline, String> {
             Value::Float(_) => Lerp::Float,
             Value::Colour(_) => Lerp::Colour,
             // Not interpolated: the next value once the next keyframe is reached.
-            Value::Bool(_) | Value::Name(_) => Lerp::Step(1.0),
+            Value::Bool(_) | Value::Name(_) | Value::Music(_) | Value::Ambient(_) => {
+                Lerp::Step(1.0)
+            }
         };
         tracks.push(Track {
             attribute: attribute.clone(),
