@@ -21,6 +21,9 @@ pub struct Light {
     pub height: usize,
     sky: Vec<u8>,
     block: Vec<u8>,
+    /// What each cell dims light by and gives off, kept so an edit needn't read the chunks again.
+    opacity: Vec<u8>,
+    emission: Vec<u8>,
 }
 
 impl Light {
@@ -69,6 +72,8 @@ impl Light {
             height,
             sky: Vec::new(),
             block: Vec::new(),
+            opacity: Vec::new(),
+            emission: Vec::new(),
         };
         let cells = width * 16 * depth * 16 * height;
         let mut opacity = vec![0u8; cells];
@@ -164,17 +169,19 @@ impl Light {
             }
         }
         light.spread(&opacity, &mut lit, true);
+        light.opacity = opacity;
+        light.emission = emission;
         light
     }
 
     /// After the block at (`x`, `y`, `z`) changed in `chunk`'s data: brings the light up to what a
-    /// fresh `compute` of the window would give, working only where it can have changed. Returns the
-    /// box of cells whose level changed, `(min, max)` inclusive in world coordinates, or none.
+    /// fresh `compute` of the window would give, touching only the cells it can have changed.
+    /// Returns the box of cells whose level changed, `(min, max)` inclusive in world coordinates, or
+    /// none.
     ///
-    /// The light is a fixed point of its sources, so a region round the change is worked out again
-    /// from its own sources and what the light outside it feeds in; if the region's outermost layer
-    /// came out as it was, nothing outside can have changed, and if not the region grows and it is
-    /// done again, until it holds the whole change.
+    /// The way light engines do it: the light that came by way of the changed cell is taken away (a
+    /// cell is its neighbour's level less its own dimming, so those it was derived from can be
+    /// told), then what is left spreads back into the gap, along with the changed cell's own light.
     pub fn update<'a>(
         &mut self,
         table: &BlockTable,
@@ -189,253 +196,144 @@ impl Light {
         if !(0..w).contains(&lx) || !(0..d).contains(&lz) || !(0..h).contains(&ly) {
             return None;
         }
-        // The region, inclusive, in window cells; light travels at most 15 cells from a change but
-        // sky light can go straight down any distance, so it starts 15 round and grows.
-        let mut lo = [(lx - 15).max(0), (ly - 15).max(0), (lz - 15).max(0)];
-        let mut hi = [
-            (lx + 15).min(w - 1),
-            (ly + 15).min(h - 1),
-            (lz + 15).min(d - 1),
-        ];
-        let original;
-        loop {
-            let before = self.snapshot(lo, hi);
-            self.relight(table, &chunk, lo, hi);
-            let whole = lo == [0, 0, 0] && hi == [w - 1, h - 1, d - 1];
-            if whole || !self.edge_changed(&before, lo, hi) {
-                original = (before, lo, hi);
-                break;
-            }
-            // Put it back, and grow: a little sideways, and a lot up and down.
-            self.restore(&before, lo, hi);
-            lo = [(lo[0] - 8).max(0), (lo[1] - 16).max(0), (lo[2] - 8).max(0)];
-            hi = [
-                (hi[0] + 8).min(w - 1),
-                (hi[1] + 16).min(h - 1),
-                (hi[2] + 8).min(d - 1),
-            ];
+        let at = self.cell(lx as usize, ly as usize, lz as usize);
+        let (opacity, emission) = chunk(x >> 4, z >> 4)
+            .and_then(|c| c.block((x & 15) as usize, y, (z & 15) as usize))
+            .map_or((0, 0), |s| (table.light_block(s), table.light_emission(s)));
+        self.opacity[at] = opacity;
+        self.emission[at] = emission;
+
+        // The levels of every cell touched, as they were the first time.
+        let mut first: std::collections::HashMap<usize, (u8, u8)> =
+            std::collections::HashMap::new();
+        for sky in [false, true] {
+            self.relight_cell(at, ly == h - 1, sky, &mut first);
         }
-        let (before, lo, hi) = original;
         let mut changed: Option<([i32; 3], [i32; 3])> = None;
-        let mut i = 0;
-        for cy in lo[1]..=hi[1] {
-            for cz in lo[2]..=hi[2] {
-                for cx in lo[0]..=hi[0] {
-                    let at = self.cell(cx as usize, cy as usize, cz as usize);
-                    if (self.sky[at], self.block[at]) != before[i] {
-                        let p = [
-                            cx + self.min_cx * 16,
-                            cy + self.min_y,
-                            cz + self.min_cz * 16,
-                        ];
-                        changed = Some(match changed {
-                            None => (p, p),
-                            Some((a, b)) => (
-                                [a[0].min(p[0]), a[1].min(p[1]), a[2].min(p[2])],
-                                [b[0].max(p[0]), b[1].max(p[1]), b[2].max(p[2])],
-                            ),
-                        });
-                    }
-                    i += 1;
-                }
+        let (cw, cd) = (self.width * 16, self.depth * 16);
+        for (cell, was) in first {
+            if (self.sky[cell], self.block[cell]) == was {
+                continue;
             }
+            let p = [
+                (cell % cw) as i32 + self.min_cx * 16,
+                (cell / (cw * cd)) as i32 + self.min_y,
+                (cell / cw % cd) as i32 + self.min_cz * 16,
+            ];
+            changed = Some(match changed {
+                None => (p, p),
+                Some((a, b)) => (
+                    [a[0].min(p[0]), a[1].min(p[1]), a[2].min(p[2])],
+                    [b[0].max(p[0]), b[1].max(p[1]), b[2].max(p[2])],
+                ),
+            });
         }
         changed
     }
 
-    /// The levels (sky, block) of a region, inclusive, row by row.
-    fn snapshot(&self, lo: [i32; 3], hi: [i32; 3]) -> Vec<(u8, u8)> {
-        let mut out = Vec::new();
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
-                for x in lo[0]..=hi[0] {
-                    let at = self.cell(x as usize, y as usize, z as usize);
-                    out.push((self.sky[at], self.block[at]));
-                }
-            }
-        }
-        out
+    /// The neighbours of a cell, with whether stepping to each is a step down.
+    fn neighbours(&self, at: usize) -> [(Option<usize>, bool); 6] {
+        let (w, d) = (self.width * 16, self.depth * 16);
+        let layer = w * d;
+        let (x, z, y) = (at % w, at / w % d, at / layer);
+        [
+            ((x > 0).then(|| at - 1), false),
+            ((x + 1 < w).then(|| at + 1), false),
+            ((z > 0).then(|| at - w), false),
+            ((z + 1 < d).then(|| at + w), false),
+            ((y > 0).then(|| at - layer), true),
+            ((y + 1 < self.height).then(|| at + layer), false),
+        ]
     }
 
-    fn restore(&mut self, saved: &[(u8, u8)], lo: [i32; 3], hi: [i32; 3]) {
-        let mut i = 0;
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
-                for x in lo[0]..=hi[0] {
-                    let at = self.cell(x as usize, y as usize, z as usize);
-                    (self.sky[at], self.block[at]) = saved[i];
-                    i += 1;
-                }
-            }
+    /// What a level `from` gives the cell it steps into: less that cell's dimming (at least one),
+    /// except sky light going straight down from full through nothing that dims it.
+    fn step(&self, from: u8, down: bool, into: usize, sky: bool) -> u8 {
+        let o = self.opacity[into];
+        if sky && down && from == 15 && o == 0 {
+            15
+        } else {
+            from.saturating_sub(o.max(1))
         }
     }
 
-    /// Whether any cell on the region's faces that has a neighbour outside it (within the window)
-    /// now differs from `before`.
-    fn edge_changed(&self, before: &[(u8, u8)], lo: [i32; 3], hi: [i32; 3]) -> bool {
-        let (w, d, h) = (
-            self.width as i32 * 16,
-            self.depth as i32 * 16,
-            self.height as i32,
-        );
-        let mut i = 0;
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
-                for x in lo[0]..=hi[0] {
-                    let on_edge = (x == lo[0] && lo[0] > 0)
-                        || (x == hi[0] && hi[0] < w - 1)
-                        || (y == lo[1] && lo[1] > 0)
-                        || (y == hi[1] && hi[1] < h - 1)
-                        || (z == lo[2] && lo[2] > 0)
-                        || (z == hi[2] && hi[2] < d - 1);
-                    if on_edge {
-                        let at = self.cell(x as usize, y as usize, z as usize);
-                        if (self.sky[at], self.block[at]) != before[i] {
-                            return true;
-                        }
-                    }
-                    i += 1;
-                }
-            }
-        }
-        false
-    }
-
-    /// Works the light of a region out again: its own sources, the top of the world over it, and
-    /// what the light just outside it gives it; then relaxed within it.
-    fn relight<'a>(
+    /// Works one kind of light out again after the cell `at` changed.
+    fn relight_cell(
         &mut self,
-        table: &BlockTable,
-        chunk: &impl Fn(i32, i32) -> Option<&'a Chunk>,
-        lo: [i32; 3],
-        hi: [i32; 3],
+        at: usize,
+        top: bool,
+        sky: bool,
+        first: &mut std::collections::HashMap<usize, (u8, u8)>,
     ) {
-        let (w, d, h) = (
-            self.width as i32 * 16,
-            self.depth as i32 * 16,
-            self.height as i32,
-        );
-        // What each cell of the region and the ring round it is: its opacity and its emission.
-        let (ox, oy, oz) = (lo[0] - 1, lo[1] - 1, lo[2] - 1);
-        let (sx, sy, sz) = (
-            (hi[0] - lo[0] + 3) as usize,
-            (hi[1] - lo[1] + 3) as usize,
-            (hi[2] - lo[2] + 3) as usize,
-        );
-        let mut opacity = vec![0u8; sx * sy * sz];
-        let mut emission = vec![0u8; sx * sy * sz];
-        let local = |x: i32, y: i32, z: i32| {
-            ((y - oy) as usize * sz + (z - oz) as usize) * sx + (x - ox) as usize
-        };
-        for y in oy..=hi[1] + 1 {
-            for z in oz..=hi[2] + 1 {
-                for x in ox..=hi[0] + 1 {
-                    if !(0..w).contains(&x) || !(0..d).contains(&z) || !(0..h).contains(&y) {
-                        continue;
-                    }
-                    let (wx, wy, wz) = (x + self.min_cx * 16, y + self.min_y, z + self.min_cz * 16);
-                    let Some(c) = chunk(wx >> 4, wz >> 4) else {
-                        continue;
-                    };
-                    let Some(state) = c.block((wx & 15) as usize, wy, (wz & 15) as usize) else {
-                        continue;
-                    };
-                    opacity[local(x, y, z)] = table.light_block(state);
-                    emission[local(x, y, z)] = table.light_emission(state);
+        use std::collections::VecDeque;
+        let level = |s: &Self, cell: usize| if sky { s.sky[cell] } else { s.block[cell] };
+        // Record a cell as it is before it is first changed.
+        macro_rules! set {
+            ($self:ident, $cell:expr, $value:expr) => {{
+                let cell = $cell;
+                first
+                    .entry(cell)
+                    .or_insert(($self.sky[cell], $self.block[cell]));
+                if sky {
+                    $self.sky[cell] = $value;
+                } else {
+                    $self.block[cell] = $value;
                 }
-            }
+            }};
         }
-        let inside = |x: i32, y: i32, z: i32| {
-            (lo[0]..=hi[0]).contains(&x)
-                && (lo[1]..=hi[1]).contains(&y)
-                && (lo[2]..=hi[2]).contains(&z)
-        };
-        let in_window = |x: i32, y: i32, z: i32| {
-            (0..w).contains(&x) && (0..d).contains(&z) && (0..h).contains(&y)
-        };
-        // What a level `from` gives the cell it steps into: less its opacity (at least one), except
-        // sky light going straight down from full through nothing that dims it.
-        let step = |from: u8, down: bool, o: u8, sky: bool| -> u8 {
-            if sky && down && from == 15 && o == 0 {
-                15
-            } else {
-                from.saturating_sub(o.max(1))
-            }
-        };
-        // Clear the region, then seed it.
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
-                for x in lo[0]..=hi[0] {
-                    let at = self.cell(x as usize, y as usize, z as usize);
-                    self.sky[at] = 0;
-                    self.block[at] = emission[local(x, y, z)];
-                }
-            }
+        // Take away the light that came by way of the cell: those one step down from its old level
+        // were derived from it (so go, and take theirs), those with more got theirs another way.
+        let mut spread: VecDeque<usize> = VecDeque::new();
+        let old = level(self, at);
+        let mut removal: VecDeque<(usize, u8)> = VecDeque::new();
+        if old > 0 {
+            set!(self, at, 0);
+            removal.push_back((at, old));
         }
-        const SIDES: [(i32, i32, i32); 6] = [
-            (-1, 0, 0),
-            (1, 0, 0),
-            (0, 0, -1),
-            (0, 0, 1),
-            (0, -1, 0),
-            (0, 1, 0),
-        ];
-        let mut sky_queue = Vec::new();
-        let mut block_queue = Vec::new();
-        for y in lo[1]..=hi[1] {
-            for z in lo[2]..=hi[2] {
-                for x in lo[0]..=hi[0] {
-                    let at = self.cell(x as usize, y as usize, z as usize);
-                    let o = opacity[local(x, y, z)];
-                    // The top of the world: sky light of 15 comes in from above it.
-                    if y == h - 1 {
-                        self.sky[at] = step(15, true, o, true).max(self.sky[at]);
-                    }
-                    for (dx, dy, dz) in SIDES {
-                        let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-                        if inside(nx, ny, nz) || !in_window(nx, ny, nz) {
-                            continue;
-                        }
-                        let nat = self.cell(nx as usize, ny as usize, nz as usize);
-                        // The neighbour above feeds down into this cell.
-                        let down = dy == 1;
-                        self.sky[at] = self.sky[at].max(step(self.sky[nat], down, o, true));
-                        self.block[at] = self.block[at].max(step(self.block[nat], false, o, false));
-                    }
-                    if self.sky[at] > 1 {
-                        sky_queue.push(at);
-                    }
-                    if self.block[at] > 1 {
-                        block_queue.push(at);
-                    }
-                }
-            }
-        }
-        for (sky, queue) in [(true, sky_queue), (false, block_queue)] {
-            let mut queue = queue;
-            while let Some(at) = queue.pop() {
-                let level = if sky { self.sky[at] } else { self.block[at] };
-                if level <= 1 {
+        while let Some((cell, lv)) = removal.pop_front() {
+            for (next, down) in self.neighbours(cell) {
+                let Some(next) = next else { continue };
+                let nl = level(self, next);
+                if nl == 0 {
                     continue;
                 }
-                let (cw, cd) = (self.width * 16, self.depth * 16);
-                let (x, z, y) = (
-                    (at % cw) as i32,
-                    (at / cw % cd) as i32,
-                    (at / (cw * cd)) as i32,
-                );
-                for (dx, dy, dz) in SIDES {
-                    let (nx, ny, nz) = (x + dx, y + dy, z + dz);
-                    if !inside(nx, ny, nz) {
-                        continue;
-                    }
-                    let next = self.cell(nx as usize, ny as usize, nz as usize);
-                    let new = step(level, dy == -1, opacity[local(nx, ny, nz)], sky);
-                    let levels = if sky { &mut self.sky } else { &mut self.block };
-                    if new > levels[next] {
-                        levels[next] = new;
-                        queue.push(next);
-                    }
+                let derived = self.step(lv, down, next, sky);
+                if derived > 0 && nl <= derived {
+                    set!(self, next, 0);
+                    removal.push_back((next, nl));
+                } else {
+                    spread.push_back(next);
+                }
+            }
+        }
+        // The cell's own sources, and its neighbours' light into it.
+        if !sky && self.emission[at] > 0 {
+            let e = self.emission[at].max(level(self, at));
+            set!(self, at, e);
+            spread.push_back(at);
+        }
+        if sky && top {
+            let v = self.step(15, true, at, true).max(level(self, at));
+            set!(self, at, v);
+            spread.push_back(at);
+        }
+        for (next, _) in self.neighbours(at) {
+            if let Some(next) = next {
+                spread.push_back(next);
+            }
+        }
+        // Let it all spread back.
+        while let Some(cell) = spread.pop_front() {
+            let lv = level(self, cell);
+            if lv <= 1 {
+                continue;
+            }
+            for (next, down) in self.neighbours(cell) {
+                let Some(next) = next else { continue };
+                let new = self.step(lv, down, next, sky);
+                if new > level(self, next) {
+                    set!(self, next, new);
+                    spread.push_back(next);
                 }
             }
         }
