@@ -33,6 +33,7 @@ final class RayLevel extends StubLevel {
 	static final int HALF = 24;
 
 	private final List<BlockState> states;
+	private final int salt;
 	private final Map<Long, LevelChunk> loaded = new HashMap<>();
 	private final Chunks source = new Chunks() {
 		@Override
@@ -42,17 +43,26 @@ final class RayLevel extends StubLevel {
 	};
 
 	RayLevel(RegistryAccess registries, Holder<DimensionType> dimension, List<BlockState> states) {
+		this(registries, dimension, states, 0, 55);
+	}
+
+	/** With a salt mixed into the arrangement, and how many in a hundred places are air. */
+	RayLevel(RegistryAccess registries, Holder<DimensionType> dimension, List<BlockState> states, int salt, int airPercent) {
 		super(registries, dimension);
 		this.states = states;
+		this.salt = salt;
+		this.airPercent = airPercent;
 	}
+
+	private final int airPercent;
 
 	/** The state at a place: the same arithmetic as lcer-core's test. */
 	BlockState stateAt(int x, int y, int z) {
 		if (x < -HALF || x >= HALF || z < -HALF || z >= HALF || y < LOW || y >= HIGH) {
 			return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 		}
-		int hash = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791);
-		if (Math.floorMod(hash, 100) < 55) {
+		int hash = (x * 73856093) ^ (y * 19349663) ^ (z * 83492791) ^ salt;
+		if (Math.floorMod(hash, 100) < airPercent) {
 			return net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
 		}
 		return states.get(Math.floorMod(hash / 100, states.size()));

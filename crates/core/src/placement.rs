@@ -515,7 +515,7 @@ impl ItemRule {
 
 /// `state` with the property `name` set to the value called `value`; none if it has no such property
 /// or value.
-fn set(table: &BlockTable, state: StateId, name: &str, value: &str) -> Option<StateId> {
+pub fn set(table: &BlockTable, state: StateId, name: &str, value: &str) -> Option<StateId> {
     let block = table.block_of(state);
     let index = table
         .properties(block)

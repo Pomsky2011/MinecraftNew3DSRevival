@@ -187,6 +187,16 @@ tasks.register('placementVectors', JavaExec) {
 	args "$out/placement.txt"
 }
 
+tasks.register('settleVectors', JavaExec) {
+	group = 'verification'
+	description = "Records the game's updateFromNeighbourShapes on random neighbourhoods of each block family, for crates/core's neighbour rules."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.SettleVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors")
+	doFirst { out.mkdirs() }
+	args out.path
+}
+
 tasks.register('blockStates', JavaExec) {
 	group = 'verification'
 	description = "Runs the block state helper lcer-build runs, on the dev classpath, into build/block-states/."

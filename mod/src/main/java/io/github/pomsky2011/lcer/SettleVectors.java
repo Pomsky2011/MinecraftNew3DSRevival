@@ -1,0 +1,90 @@
+package io.github.pomsky2011.lcer;
+
+import java.io.PrintWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.Bootstrap;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
+
+/**
+ * How blocks settle against their neighbours (DESIGN.md §13, 2026-12-02): for each family, a level
+ * of a made-up mix of that family's states and some others, and for every block in a region of it,
+ * what the game's own {@code Block.updateFromNeighbourShapes} turns its state into. Output, one file
+ * per family ({@code settle_<family>.txt} in the directory given): {@code salt <n> air <percent>},
+ * {@code states <java ids>} (what the level picks from, as {@link RayLevel}'s arrangement), then
+ * {@code cell <x> <y> <z> <before> <after>} (Java state ids) for each block that isn't air.
+ * Development only; Mojang-derived, so in the gitignored assets/ folder.
+ *
+ * Run from mod/: ./gradlew settleVectors
+ */
+public final class SettleVectors {
+	private SettleVectors() {}
+
+	/** The families: a file name, the blocks whose every state is in the mix, and blocks that fill it out. */
+	record Family(String name, String[] blocks, String[] others, int salt, int air) {}
+
+	static final Family[] FAMILIES = {
+		new Family("stairs",
+			new String[] {"oak_stairs", "stone_stairs"},
+			new String[] {"stone", "stone", "oak_slab"}, 1234, 25),
+	};
+
+	/** The inner region that is recorded, so what is beside every cell is inside the level. */
+	static final int HALF = 10;
+
+	public static void main(String[] args) throws Exception {
+		SharedConstants.tryDetectVersion();
+		Bootstrap.bootStrap();
+		RegistryAccess registries = EntityRenders.registries();
+		var dimension = registries.lookupOrThrow(Registries.DIMENSION_TYPE).getOrThrow(BuiltinDimensionTypes.OVERWORLD);
+		for (Family family : FAMILIES) {
+			List<BlockState> states = new ArrayList<>();
+			for (String name : family.blocks()) {
+				states.addAll(BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(name)).getStateDefinition().getPossibleStates());
+			}
+			for (String name : family.others()) {
+				states.add(BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(name)).defaultBlockState());
+			}
+			states.sort(Comparator.comparingInt(Block.BLOCK_STATE_REGISTRY::getId));
+			RayLevel level = new RayLevel(registries, dimension, states, family.salt(), family.air());
+			try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(Path.of(args[0], "settle_" + family.name() + ".txt")))) {
+				w.println("salt " + family.salt() + " air " + family.air());
+				StringBuilder ids = new StringBuilder("states");
+				for (BlockState state : states) {
+					ids.append(' ').append(Block.BLOCK_STATE_REGISTRY.getId(state));
+				}
+				w.println(ids);
+				int cells = 0, changed = 0;
+				for (int x = -HALF; x < HALF; x++) {
+					for (int y = RayLevel.LOW + 1; y < RayLevel.HIGH - 1; y++) {
+						for (int z = -HALF; z < HALF; z++) {
+							BlockPos pos = new BlockPos(x, y, z);
+							BlockState before = level.getBlockState(pos);
+							if (before.isAir()) {
+								continue;
+							}
+							BlockState after = Block.updateFromNeighbourShapes(before, level, pos);
+							w.println("cell " + x + " " + y + " " + z + " " + Block.BLOCK_STATE_REGISTRY.getId(before) + " " + Block.BLOCK_STATE_REGISTRY.getId(after));
+							cells++;
+							if (before != after) {
+								changed++;
+							}
+						}
+					}
+				}
+				System.out.println("lcer: " + family.name() + ": " + cells + " cells, " + changed + " changed by their neighbours");
+			}
+		}
+	}
+}

@@ -11,6 +11,7 @@ pub mod light;
 pub mod lightmap;
 pub mod mth;
 pub mod nbt;
+pub mod neighbours;
 pub mod physics;
 pub mod placement;
 pub mod random;

@@ -1719,7 +1719,7 @@ impl WorldView {
                     .block_by_name("minecraft:air")
                     .expect("air"),
             );
-            self.set_block(ctx, hit.block, air);
+            self.edit_block(ctx, hit.block, air);
         }
         if held.intersects(controls.place) && self.place_delay == 0 {
             self.place_delay = 4;
@@ -1782,7 +1782,7 @@ impl WorldView {
                 return;
             }
         }
-        self.set_block(ctx, at, state);
+        self.edit_block(ctx, at, state);
     }
 
     /// What the place `at` is like for a block being put there: water in it, and which neighbours
@@ -1808,6 +1808,35 @@ impl WorldView {
                 .is_some_and(|s| table.face_full(s, face.opposite()));
         }
         lcer_core::placement::Surroundings { water, sturdy }
+    }
+
+    /// Puts a block in a place the way the game does: it takes the shape its neighbours give it, and
+    /// each neighbour reacts to it (stairs turning their corners...), and what they change makes
+    /// theirs react in turn. Breaking is putting air.
+    fn edit_block(&mut self, ctx: &Ctx, at: (i32, i32, i32), state: lcer_core::block::StateId) {
+        use lcer_core::neighbours::{UPDATE_ORDER, settle, update_shape};
+        use lcer_core::physics::Blocks;
+        let table = ctx.assets.table();
+        let settled = settle(table, state, at, &self.blocks);
+        self.set_block(ctx, at, settled);
+        let mut queue = std::collections::VecDeque::from([at]);
+        let mut changes = 0;
+        while let Some(p) = queue.pop_front() {
+            for dir in UPDATE_ORDER {
+                let (dx, dy, dz) = dir.offset();
+                let n = (p.0 + dx, p.1 + dy, p.2 + dz);
+                let Some(current) = self.blocks.state(n.0, n.1, n.2) else {
+                    continue;
+                };
+                let new = update_shape(table, current, n, dir.opposite(), &self.blocks);
+                // A chain of changes ends; the game stops it at a depth too.
+                if new != current && changes < 256 {
+                    changes += 1;
+                    self.set_block(ctx, n, new);
+                    queue.push_back(n);
+                }
+            }
+        }
     }
 
     /// Sets a block and relights; the sections it makes out of date are meshed again over the next
