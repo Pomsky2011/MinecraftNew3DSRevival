@@ -1300,7 +1300,10 @@ fn main() {
                         );
                         frame.set_texenvs(&[textured.clone(), light.clone()]);
                         frame.set_cull_face(CullMode::None);
-                        // First the depth behind the hand set far, nothing drawn.
+                        // First the depth behind the hand set far, nothing drawn. The alpha test
+                        // goes off for it: the square's alpha is whatever texel it samples (clear
+                        // on the blocks page), and the water pass leaves the test on, which threw
+                        // the whole square away unless the block outline had turned it off.
                         if let Some(reset) = view.hand_draw.reset() {
                             // SAFETY: plain state calls within the frame.
                             unsafe {
@@ -1309,6 +1312,7 @@ fn main() {
                                     ctru_sys::GPU_ALWAYS,
                                     ctru_sys::GPU_WRITE_DEPTH,
                                 );
+                                citro3d_sys::C3D_AlphaTest(false, ctru_sys::GPU_GREATER, 0);
                             }
                             frame.bind_texture(TextureIndex::Texture0, &blocks.pages[0]);
                             frame

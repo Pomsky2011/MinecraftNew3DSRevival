@@ -211,8 +211,9 @@ impl HandDraw {
     pub fn prepare(&mut self, runs: Vec<(HandTex, Vec<Vertex>)>, attributes: &attrib::Info) {
         if self.reset.is_none() {
             // 40 blocks out, just over the 70 degree view there (a tenth more each way, for the
-            // bob and the eyes' offset): corners far outside the screen are dropped by the GPU
-            // rather than clipped, so a bigger square resets nothing.
+            // bob and the eyes' offset), keeping the corners near the view (a 200-block square
+            // was suspected of being dropped by the GPU; unconfirmed, as the alpha test was also
+            // throwing the square away then).
             let half_h = 40.0 * 35.0f32.to_radians().tan() * 1.1;
             let half_w = half_h * 400.0 / 240.0;
             let corner = |x: f32, y: f32| Vertex {
