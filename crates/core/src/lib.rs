@@ -5,6 +5,7 @@ pub mod biome;
 pub mod block;
 pub mod chunk;
 pub mod clock;
+pub mod clouds;
 pub mod fog;
 pub mod light;
 pub mod lightmap;

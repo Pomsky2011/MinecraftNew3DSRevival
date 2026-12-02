@@ -41,6 +41,9 @@ pub struct Celestial {
     /// The sunrise and sunset glow, as ARGB (clear when it isn't dawn or dusk).
     pub sunrise: i32,
     pub moon_phase: String,
+    /// The clouds' colour (ARGB, alpha and all) and the height of their underside.
+    pub cloud_colour: i32,
+    pub cloud_height: f32,
 }
 
 pub struct SkyView {
@@ -210,6 +213,8 @@ impl SkyView {
                 Some(Value::Name(n)) => n,
                 other => panic!("moon_phase: {other:?}"),
             },
+            cloud_colour: colour("minecraft:visual/cloud_color"),
+            cloud_height: float("minecraft:visual/cloud_height"),
         };
         if self.last_light != Some(inputs) {
             self.last_light = Some(inputs);

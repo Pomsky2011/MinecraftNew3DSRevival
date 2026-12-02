@@ -23,7 +23,7 @@ use lcer_assets::modeldata::{
 };
 use lcer_assets::pack::Pack;
 use lcer_assets::sound::{Clip, Registry, encode_effect};
-use lcer_assets::source::{AssetIndex, Layered, Zip};
+use lcer_assets::source::{AssetIndex, Layered, Source, Zip};
 use lcer_assets::sprite::Sprite;
 use lcer_assets::stack::Stack;
 use lcer_assets::{atlas, model, options, pica, standalone, stitch};
@@ -41,7 +41,7 @@ struct Cli {
     /// blockStates` writes in mod/), without the helper, the jar check or any other step.
     #[arg(long, value_name = "BLOCKS_TXT")]
     blocks_txt: Option<PathBuf>,
-    /// Development: only rewrite `romfs/sky.bin` from the jar, without any other step.
+    /// Development: only rewrite `romfs/sky.bin` and `romfs/clouds.bin` from the jar (vanilla's picture), without any other step.
     #[arg(long)]
     sky_only: bool,
 }
@@ -558,6 +558,35 @@ fn sky(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The cloud grid from the picture's alpha, as `clouds.bin`.
+fn clouds_from(png: &[u8], out: &Path) -> Result<()> {
+    let image = lcer_assets::image::Image::decode_png(png)?;
+    let grid = lcer_core::clouds::CloudGrid::from_alpha(
+        image.width,
+        image.height,
+        image.rgba.as_chunks::<4>().0.iter().map(|p| p[3]),
+    );
+    let bytes = postcard::to_stdvec(&grid)?;
+    lcer_core::clouds::CloudGrid::from_bytes(&bytes)
+        .map_err(|e| anyhow::anyhow!("clouds.bin: {e}"))?;
+    fs::write(out.join("romfs/clouds.bin"), &bytes)?;
+    println!(
+        "Clouds: {} x {} cells, {} bytes",
+        image.width,
+        image.height,
+        bytes.len()
+    );
+    Ok(())
+}
+
+/// The clouds from the resource pack stack's `clouds.png`.
+fn clouds(stack: &Stack, out: &Path) -> Result<()> {
+    let found = stack
+        .read("minecraft", "textures/environment/clouds.png")?
+        .context("no clouds.png in the pack stack")?;
+    clouds_from(&found.bytes, out)
+}
+
 /// Every state matched to the models it draws, from the two tables just written (DESIGN.md §3.7),
 /// as `state_models.bin`.
 fn state_models(out: &Path) -> Result<()> {
@@ -787,7 +816,13 @@ fn main() -> Result<()> {
         let repository = Path::new(REPOSITORY).canonicalize()?;
         let out = repository.join("assets").join(&proof.release);
         fs::create_dir_all(out.join("romfs"))?;
-        return sky(&proof, &out);
+        sky(&proof, &out)?;
+        // The vanilla picture, without the packs the full build puts on top.
+        let jar = Zip::open(&proof.client_jar.path)?;
+        let png = jar
+            .read("assets/minecraft/textures/environment/clouds.png")?
+            .context("no clouds.png in the jar")?;
+        return clouds_from(&png, &out);
     }
 
     println!("Checking the game files against the proof…");
@@ -824,6 +859,7 @@ fn main() -> Result<()> {
     state_models(&out)?;
     biomes(&proof, &out)?;
     sky(&proof, &out)?;
+    clouds(&stack, &out)?;
     colormaps(&stack, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;

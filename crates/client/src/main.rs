@@ -5,6 +5,7 @@
 //! gives an app (`probe`).
 
 mod anim;
+mod clouddraw;
 mod controls;
 mod data;
 mod net;
@@ -439,6 +440,19 @@ fn main() {
                             bob_o: 0.0,
                             sky,
                             sky_draw,
+                            clouds: match std::fs::read(format!("{}clouds.bin", data::root()))
+                                .map_err(|e| e.to_string())
+                                .and_then(|b| {
+                                    lcer_core::clouds::CloudGrid::from_bytes(&b)
+                                        .map_err(|e| e.to_string())
+                                }) {
+                                Ok(grid) => Some(clouddraw::CloudDraw::new(grid)),
+                                Err(e) => {
+                                    println!("No clouds: clouds.bin: {e}");
+                                    None
+                                }
+                            },
+                            cloud_range: controls.cloud_range,
                             // The loaded area's edge is a chunk and a half out from the middle of the
                             // middle chunk's: fog that ends a chunk past the radius hides it.
                             render_distance,
@@ -553,6 +567,30 @@ fn main() {
                 let sky = &mut view.sky;
                 sky.prepare(&camera, blocks_table);
             }
+            // The clouds: where the camera is in their grid, and their faces if it has crossed a cell.
+            let cloud =
+                view.clouds
+                    .as_ref()
+                    .zip(view.sky.celestial.as_ref())
+                    .map(|(clouds, sky)| {
+                        let eye = view.eye();
+                        let (x, y, z) = (
+                            f64::from(view.origin[0]) + f64::from(eye[0]),
+                            eye[1],
+                            f64::from(view.origin[1]) + f64::from(eye[2]),
+                        );
+                        let place =
+                            clouds.locate(x, z, view.sky.time.game_time, view.clock.partial());
+                        (place, sky.cloud_height - y)
+                    });
+            if let (Some((place, height)), Some(fog)) = (cloud, view.sky.fog) {
+                let reach = (view.cloud_range * 16) as f32;
+                let radius = (reach / 12.0).ceil() as i32;
+                let end = reach.min(fog.cloud_end);
+                if let Some(clouds) = &mut view.clouds {
+                    clouds.prepare(&attributes, place, height, radius, end);
+                }
+            }
             let clear = view.sky.clear_colour();
             let (left_eye, right_eye) = world_eyes(view.fov());
             let (left_sky, right_sky) = sky_eyes(view.fov());
@@ -597,6 +635,20 @@ fn main() {
                             celestial,
                             fog_colour,
                         );
+                        if let (Some(clouds), Some((place, height))) = (&view.clouds, cloud) {
+                            clouds.draw(
+                                &mut frame,
+                                sky_transform,
+                                sky_eye,
+                                |m| {
+                                    m.rotate_y(-yaw);
+                                    m.rotate_x(-pitch);
+                                },
+                                place,
+                                height,
+                                celestial.cloud_colour,
+                            );
+                        }
                         // Back to the world's own state.
                         frame.bind_program(&program);
                         frame.set_attr_info(&attributes);
@@ -1223,6 +1275,10 @@ struct WorldView {
     /// The time of day, the light table and the fog.
     sky: skyview::SkyView,
     sky_draw: skydraw::SkyDraw,
+    /// The clouds, if their grid loaded.
+    clouds: Option<clouddraw::CloudDraw>,
+    /// How far they reach, in chunks.
+    cloud_range: u32,
     /// The render distance the fog is set by, in chunks.
     render_distance: i32,
 }

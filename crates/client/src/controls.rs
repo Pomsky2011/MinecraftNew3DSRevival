@@ -6,7 +6,7 @@
 //! Actions: forward, back, left, right, jump, sneak, sprint (held, or toggled). Options, `on` or
 //! `off`: toggle_sprint and toggle_sneak (a press flips the action and a second press ends it, as
 //! the game's options of the same names), view_bobbing (the camera's sway while walking; on, as the
-//! game has it), brightness (a number, 0 to 1, how far dim light is lifted; 0.5 as in the game), auto_jump (hop onto a block a step high without pressing jump; off, as in the game).
+//! game has it), brightness (a number, 0 to 1, how far dim light is lifted; 0.5 as in the game), cloud_range (chunks the clouds reach, 1 to 32; 8), auto_jump (hop onto a block a step high without pressing jump; off, as in the game).
 //! Buttons: A B X Y L R ZL ZR
 //! START SELECT, DUP DDOWN DLEFT DRIGHT, CPADUP CPADDOWN CPADLEFT CPADRIGHT, and CSTICKUP CSTICKDOWN
 //! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick, and X, L, Y, START, ZL, ZR and SELECT keep their
@@ -34,6 +34,9 @@ pub struct Controls {
     pub auto_jump: bool,
     /// The game's Brightness option, 0 (moody) to 1 (bright): how far dim light is lifted.
     pub brightness: f32,
+    /// How far the clouds reach, in chunks (the game's Cloud Distance option; its default is 128, far
+    /// more than a 3DS can build).
+    pub cloud_range: u32,
 }
 
 impl Default for Controls {
@@ -51,6 +54,7 @@ impl Default for Controls {
             view_bobbing: true,
             auto_jump: false,
             brightness: 0.5,
+            cloud_range: 8,
         }
     }
 }
@@ -108,6 +112,16 @@ impl Controls {
                 continue;
             };
             let (action, name) = (action.trim().to_ascii_lowercase(), name.trim());
+            if action == "cloud_range" {
+                match name.parse::<u32>() {
+                    Ok(v) if (1..=32).contains(&v) => controls.cloud_range = v,
+                    _ => problems.push(format!(
+                        "controls.txt line {}: cloud_range is a number of chunks from 1 to 32",
+                        n + 1
+                    )),
+                }
+                continue;
+            }
             if action == "brightness" {
                 match name.parse::<f32>() {
                     Ok(v) if (0.0..=1.0).contains(&v) => controls.brightness = v,
