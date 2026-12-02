@@ -290,6 +290,8 @@ fn main() {
     };
     let mut skin_lines: Vec<String> = Vec::new();
 
+    // The music's volume as the music manager last set it.
+    let mut music_gain = 1.0f32;
     let mut sound = match sound::Sound::start() {
         Ok(sound) => Some(sound),
         Err(e) => {
@@ -440,6 +442,12 @@ fn main() {
                             edit: built.edit,
                             rules: lcer_core::placement::Rules::builtin(),
                             cues: Vec::new(),
+                            audio: Vec::new(),
+                            music: lcer_core::music::MusicManager::new(frame_seed()),
+                            ambience: lcer_core::ambience::Ambience::new(
+                                frame_seed() ^ 0x5DEECE66D,
+                            ),
+                            music_playing: false,
                             steps: Default::default(),
                             hotbar,
                             slot: 0,
@@ -520,8 +528,14 @@ fn main() {
                 atlas: &blocks,
                 attributes: &attributes,
             };
+            if let Some(sound) = &sound {
+                view.music_playing = sound.held_playing(sound::MUSIC);
+            }
             view.advance(held, down, &controls, &ctx);
             if let Some(sound) = &mut sound {
+                for action in view.audio.drain(..) {
+                    play_audio(sound, action, view.origin, &mut music_gain);
+                }
                 for cue in view.cues.drain(..) {
                     let pitch = if cue.random_pitch {
                         // `1 + (random - random) * 0.4`, as the game draws it.
@@ -540,6 +554,7 @@ fn main() {
                 });
             } else {
                 view.cues.clear();
+                view.audio.clear();
             }
             // Sections replaced a few frames ago are finished with.
             view.retired.retain_mut(|(age, _)| {
@@ -1461,6 +1476,60 @@ const LAYERS: [&str; 7] = [
 ];
 
 /// What the world mode reads when it changes a block.
+/// What the music manager and the ambience asked of the sound engine.
+enum AudioAction {
+    Music(lcer_core::music::Action),
+    Ambient(lcer_core::ambience::Action),
+}
+
+/// Does what the music manager or the ambience asked. `music_gain` is the music's volume as the
+/// manager last set it, which a new song starts at.
+fn play_audio(
+    sound: &mut sound::Sound,
+    action: AudioAction,
+    origin: [i32; 2],
+    music_gain: &mut f32,
+) {
+    use lcer_core::ambience::Action as Ambient;
+    use lcer_core::music::Action as Music;
+    match action {
+        AudioAction::Music(Music::Play(event)) => {
+            sound.play_held(sound::MUSIC, &event, *music_gain, 1.0, false);
+        }
+        AudioAction::Music(Music::Stop) => sound.stop_held(sound::MUSIC),
+        AudioAction::Music(Music::Gain(gain)) => {
+            *music_gain = gain;
+            sound.set_held_volume(sound::MUSIC, gain);
+        }
+        AudioAction::Ambient(Ambient::Play { sound: event, at }) => {
+            let at = at.map(|p| {
+                [
+                    (p[0] - f64::from(origin[0])) as f32,
+                    p[1] as f32,
+                    (p[2] - f64::from(origin[1])) as f32,
+                ]
+            });
+            sound.play(&event, 1.0, 1.0, at);
+        }
+        AudioAction::Ambient(Ambient::Hold {
+            slot,
+            sound: event,
+            looping,
+            volume,
+        }) => sound.play_held(slot, &event, volume, 1.0, looping),
+        AudioAction::Ambient(Ambient::Volume { slot, volume }) => {
+            sound.set_held_volume(slot, volume)
+        }
+        AudioAction::Ambient(Ambient::Stop { slot }) => sound.stop_held(slot),
+    }
+}
+
+/// A seed from the clock, as the game's unseeded randoms take.
+fn frame_seed() -> i64 {
+    // SAFETY: a plain system call.
+    unsafe { ctru_sys::osGetTime() as i64 }
+}
+
 /// A sound a frame made, for the main loop to play.
 struct Cue {
     event: String,
@@ -1531,6 +1600,12 @@ struct WorldView {
     rules: lcer_core::placement::Rules,
     /// Sounds made this frame, for the main loop to play: event, volume, pitch, where.
     cues: Vec<Cue>,
+    /// What the music and the ambience asked for this frame, for the main loop.
+    audio: Vec<AudioAction>,
+    music: lcer_core::music::MusicManager,
+    ambience: lcer_core::ambience::Ambience,
+    /// Whether the song asked for is still playing (the main loop says, each frame).
+    music_playing: bool,
     /// How far the walk has gone towards its next footstep.
     steps: lcer_core::stepsound::StepSounds,
     slot: usize,
@@ -1697,6 +1772,7 @@ impl WorldView {
             };
             self.sky
                 .tick(fast, self.walking && self.player.eye_in_water());
+            self.tick_audio();
             self.interact(held, controls, ctx);
         }
     }
@@ -1839,6 +1915,47 @@ impl WorldView {
         self.edit_block(ctx, at, state);
         let cue = ctx.assets.block_sounds().placed(state);
         self.cue(cue, at);
+    }
+
+    /// The music and the ambience for a tick: what the place round the player plays.
+    fn tick_audio(&mut self) {
+        let world = |v: [f32; 3]| {
+            [
+                f64::from(v[0]) + f64::from(self.origin[0]),
+                f64::from(v[1]),
+                f64::from(v[2]) + f64::from(self.origin[1]),
+            ]
+        };
+        let eye = world(self.pos);
+        let (feet, underwater) = if self.walking {
+            let p = self.player.position;
+            ([p.x, p.y, p.z], self.player.eye_in_water())
+        } else {
+            ([eye[0], eye[1] - 1.62, eye[2]], false)
+        };
+        // The music is the camera's, the ambience the player's.
+        let (background, volume, _) = self.sky.audio(eye, &self.blocks);
+        let (_, _, ambient) = self.sky.audio(feet, &self.blocks);
+        // This world is creative.
+        let music = background.select(true, underwater);
+        for action in self.music.tick(music, volume, self.music_playing) {
+            if let lcer_core::music::Action::Play(_) = action {
+                self.music_playing = true;
+            }
+            self.audio.push(AudioAction::Music(action));
+        }
+        let light = self.edit.light();
+        let here = lcer_core::ambience::Here {
+            sounds: &ambient,
+            position: feet,
+            eye_y: eye[1],
+            underwater,
+            sky_light: &|x, y, z| light.sky(x, y, z),
+            block_light: &|x, y, z| light.block(x, y, z),
+        };
+        for action in self.ambience.tick(&here) {
+            self.audio.push(AudioAction::Ambient(action));
+        }
     }
 
     /// Queues a sound at the middle of a block.

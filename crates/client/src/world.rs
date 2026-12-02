@@ -544,6 +544,11 @@ pub struct Remeshed {
 }
 
 impl Edit {
+    /// The world's light, as kept up to date.
+    pub fn light(&self) -> &Light {
+        &self.light
+    }
+
     /// Sets the block at (`x`, `y`, `z`) to `state` and brings the light up to date. Returns the
     /// sections whose meshes are now out of date (the one the block is in first), for the caller to
     /// mesh again when it has time: none if the place isn't in the loaded world.

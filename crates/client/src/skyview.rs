@@ -170,6 +170,44 @@ impl SkyView {
         }
     }
 
+    /// The music and ambience of the place `at` (world coordinates), which the game reads from the
+    /// biome of the cell there, not blended: what it plays, its music volume, its ambient sounds.
+    pub fn audio(
+        &self,
+        at: [f64; 3],
+        chunks: &ChunkBlocks,
+    ) -> (
+        lcer_core::sky::BackgroundMusic,
+        f32,
+        lcer_core::sky::AmbientSounds,
+    ) {
+        use lcer_core::sky::Value;
+        let environment = self.environment();
+        let cell = at.map(|c| (c.floor() as i32) >> 2);
+        let biome = self
+            .biome_map
+            .get(usize::from(
+                chunks.biome_at_quart(cell[0], cell[1], cell[2]).0,
+            ))
+            .copied()
+            .flatten();
+        let day_time = self.time.day_time;
+        let get = |name: &str| environment.value_in(name, day_time, biome);
+        let music = match get("minecraft:audio/background_music") {
+            Some(Value::Music(m)) => m,
+            _ => Default::default(),
+        };
+        let volume = match get("minecraft:audio/music_volume") {
+            Some(Value::Float(v)) => v,
+            _ => 1.0,
+        };
+        let ambient = match get("minecraft:audio/ambient_sounds") {
+            Some(Value::Ambient(a)) => a,
+            _ => Default::default(),
+        };
+        (music, volume, ambient)
+    }
+
     /// The fog colour as 0xRRGGBBAA, for the clear.
     pub fn clear_colour(&self) -> u32 {
         let c = self.fog.map_or([0.5, 0.7, 1.0], |f| f.colour);

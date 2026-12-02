@@ -26,7 +26,12 @@ use crate::data;
 type Linear<T> = Vec<T, LinearAllocator>;
 
 /// The DSP's channels, of 24: streams, then the software mix, then one effect channel each.
-const STREAMS: usize = 2;
+/// Streams: music, the underwater loop and a biome's loop.
+const STREAMS: usize = 3;
+/// Slots for held sounds: ones the game changes the volume of, stops, or asks after.
+pub const HELD_SLOTS: usize = 8;
+/// The music's slot.
+pub const MUSIC: u8 = 7;
 const SOFTWARE_CHANNEL: i32 = STREAMS as i32;
 const FIRST_EFFECT_CHANNEL: usize = STREAMS + 1;
 const CHANNELS: usize = 24;
@@ -50,12 +55,30 @@ const NAP_NANOS: i64 = 2_000_000;
 
 const TICKS_PER_SECOND: u64 = 268_111_856;
 
+/// A sound held in a slot: whether it loops (streams only), and which request it answers.
+#[derive(Clone, Copy)]
+struct Held {
+    slot: u8,
+    looping: bool,
+    sequence: u32,
+    /// The event's own volume, which a new volume is multiplied by.
+    scale: f32,
+}
+
 enum Command {
+    SetVolume {
+        slot: u8,
+        volume: f32,
+    },
+    Stop {
+        slot: u8,
+    },
     Play {
         picked: Picked,
         volume: f32,
         pitch: f32,
         placement: Placement,
+        held: Option<Held>,
     },
     Listener(Listener),
     StopAll,
@@ -73,6 +96,10 @@ struct Stats {
     /// Of the audio thread's core, per mille, over the last second.
     load: AtomicU32,
     cached_kb: AtomicU32,
+    /// A bit for each held slot with a sound playing.
+    held: AtomicU32,
+    /// For each held slot, the last request the thread has seen.
+    seen: [AtomicU32; HELD_SLOTS],
 }
 
 /// A copy of `Stats`.
@@ -94,6 +121,8 @@ pub struct Sound {
     send: Sender<Command>,
     stats: Arc<Stats>,
     thread: ctru_sys::Thread,
+    /// For each held slot, the last request sent.
+    sent: [u32; HELD_SLOTS],
 }
 
 impl Sound {
@@ -143,6 +172,7 @@ impl Sound {
             send,
             stats,
             thread,
+            sent: [0; HELD_SLOTS],
         })
     }
 
@@ -158,13 +188,65 @@ impl Sound {
     /// Plays a sound event. `volume` and `pitch` are the caller's, `SoundInstance`'s; the event's
     /// own are multiplied in. Unknown and empty events play nothing, as Java (it logs them).
     pub fn play(&mut self, event: &str, volume: f32, pitch: f32, position: Option<[f32; 3]>) {
+        self.send_play(event, volume, pitch, position, None);
+    }
+
+    /// Plays a sound in a held slot, in place of what was there: the music, a loop. It plays
+    /// everywhere (the game's relative sounds).
+    pub fn play_held(&mut self, slot: u8, event: &str, volume: f32, pitch: f32, looping: bool) {
+        let s = usize::from(slot);
+        self.sent[s] = self.sent[s].wrapping_add(1);
+        let held = Held {
+            slot,
+            looping,
+            sequence: self.sent[s],
+            scale: 1.0,
+        };
+        self.send_play(event, volume, pitch, None, Some(held));
+    }
+
+    /// A new volume for a held sound (as given to `play_held`).
+    pub fn set_held_volume(&self, slot: u8, volume: f32) {
+        let _ = self.send.send(Command::SetVolume { slot, volume });
+    }
+
+    pub fn stop_held(&self, slot: u8) {
+        let _ = self.send.send(Command::Stop { slot });
+    }
+
+    /// Whether a held slot's sound is playing, or asked for and not yet started.
+    pub fn held_playing(&self, slot: u8) -> bool {
+        let s = usize::from(slot);
+        let playing = self.stats.held.load(Ordering::Relaxed) >> slot & 1 != 0;
+        playing || self.stats.seen[s].load(Ordering::Relaxed) != self.sent[s]
+    }
+
+    fn send_play(
+        &mut self,
+        event: &str,
+        volume: f32,
+        pitch: f32,
+        position: Option<[f32; 3]>,
+        held: Option<Held>,
+    ) {
         let Some(index) = self.bank.find(event) else {
+            if let Some(held) = held {
+                // Nothing will play: the slot is answered at once.
+                self.stats.seen[usize::from(held.slot)].store(held.sequence, Ordering::Relaxed);
+            }
             return;
         };
         let Some(picked) = self.bank.pick(index, &mut self.random) else {
+            if let Some(held) = held {
+                self.stats.seen[usize::from(held.slot)].store(held.sequence, Ordering::Relaxed);
+            }
             return;
         };
         let volume = volume * picked.volume;
+        let held = held.map(|h| Held {
+            scale: picked.volume,
+            ..h
+        });
         let placement = match position {
             Some(position) => Placement::At {
                 position,
@@ -177,6 +259,7 @@ impl Sound {
             volume,
             pitch: mixer::final_pitch(pitch * picked.pitch),
             placement,
+            held,
         });
     }
 
@@ -348,6 +431,7 @@ struct DspChannel {
 
 /// An effect on DSP channels.
 struct Hardware {
+    held: Option<Held>,
     clip: u32,
     channels: [usize; 2],
     count: usize,
@@ -357,6 +441,7 @@ struct Hardware {
 
 /// An effect in the software mix.
 struct Software {
+    held: Option<Held>,
     clip: u32,
     voice: Voice,
     volume: f32,
@@ -365,6 +450,12 @@ struct Software {
 
 /// A Vorbis file playing on its own DSP channel.
 struct Stream {
+    held: Option<Held>,
+    /// What it was opened with, to open it again when it loops.
+    clip: String,
+    pitch: f32,
+    volume: f32,
+    placement: Placement,
     reader: OggStreamReader<BufReader<File>>,
     channels: usize,
     /// Decoded, interleaved, waiting for a block.
@@ -412,6 +503,11 @@ impl Stream {
             })
             .collect();
         Some(Self {
+            held: None,
+            clip: clip.to_string(),
+            pitch,
+            volume: 0.0,
+            placement: Placement::Everywhere,
             reader,
             channels,
             pending: Vec::with_capacity(STREAM_FRAMES * channels * 2),
@@ -538,7 +634,17 @@ impl Engine {
                     volume,
                     pitch,
                     placement,
-                } => self.play(picked, volume, pitch, placement),
+                    held,
+                } => {
+                    if let Some(held) = held {
+                        self.stop_slot(held.slot);
+                        self.stats.seen[usize::from(held.slot)]
+                            .store(held.sequence, Ordering::Relaxed);
+                    }
+                    self.play(picked, volume, pitch, placement, held);
+                }
+                Command::SetVolume { slot, volume } => self.set_volume(slot, volume),
+                Command::Stop { slot } => self.stop_slot(slot),
                 Command::Listener(listener) => {
                     self.listener = listener;
                     self.place_all();
@@ -553,28 +659,54 @@ impl Engine {
             if let Some(stream) = slot
                 && !stream.step(index as i32, &self.stats)
             {
-                *slot = None;
+                // A loop starts again from the top.
+                *slot = match stream.held {
+                    Some(held) if held.looping => {
+                        let gains = gains(stream.volume, stream.placement, &self.listener);
+                        Stream::open(&stream.clip, index as i32, stream.pitch, gains).map(
+                            |mut s| {
+                                s.held = Some(held);
+                                s.volume = stream.volume;
+                                s.placement = stream.placement;
+                                Box::new(s)
+                            },
+                        )
+                    }
+                    _ => None,
+                };
             }
         }
         self.publish();
         true
     }
 
-    fn play(&mut self, picked: Picked, volume: f32, pitch: f32, placement: Placement) {
+    fn play(
+        &mut self,
+        picked: Picked,
+        volume: f32,
+        pitch: f32,
+        placement: Placement,
+        held: Option<Held>,
+    ) {
         let bank = self.bank.clone();
         match &bank.clips[picked.clip as usize] {
             Clip::Effect(effect) => {
                 // Java skips what can't be heard at all; music is the exception and is a stream.
-                if volume <= 0.0 || effect.samples == 0 {
+                if (volume <= 0.0 && held.is_none()) || effect.samples == 0 {
                     return;
                 }
-                self.play_effect(picked.clip, effect, volume, pitch, placement);
+                self.play_effect(picked.clip, effect, volume, pitch, placement, held);
             }
             Clip::Stream(path) => {
                 let gains = gains(volume, placement, &self.listener);
                 let free = self.streams.iter().position(Option::is_none);
                 let stream = free.and_then(|slot| {
-                    Stream::open(path, slot as i32, pitch, gains).map(|s| (slot, s))
+                    Stream::open(path, slot as i32, pitch, gains).map(|mut s| {
+                        s.held = held;
+                        s.volume = volume;
+                        s.placement = placement;
+                        (slot, s)
+                    })
                 });
                 match stream {
                     Some((slot, stream)) => self.streams[slot] = Some(Box::new(stream)),
@@ -591,6 +723,7 @@ impl Engine {
         volume: f32,
         pitch: f32,
         placement: Placement,
+        held: Option<Held>,
     ) {
         if self.hardware.len() + self.software.len() >= MAX_SOUNDS
             || !self.cache.acquire(clip, effect, &mut self.effects)
@@ -619,6 +752,7 @@ impl Engine {
             let mut voice = Voice::new(effect.rate, pitch, DSP_RATE as f32);
             voice.set_gains(gains);
             self.software.push(Software {
+                held,
                 clip,
                 voice,
                 volume,
@@ -666,12 +800,85 @@ impl Engine {
             unsafe { ctru_sys::ndspChnWaveBufAdd(number, &mut channel.wave) };
         }
         self.hardware.push(Hardware {
+            held,
             clip,
             channels: free,
             count: wanted,
             volume,
             placement,
         });
+    }
+
+    /// A held sound's new volume (times its event's own).
+    fn set_volume(&mut self, slot: u8, volume: f32) {
+        let ours = |held: &Option<Held>| held.filter(|h| h.slot == slot);
+        for sound in &mut self.hardware {
+            if let Some(held) = ours(&sound.held) {
+                sound.volume = volume * held.scale;
+                let gains = gains(sound.volume, sound.placement, &self.listener);
+                for (index, &channel) in sound.channels[..sound.count].iter().enumerate() {
+                    let mix = match (sound.count, index) {
+                        (2, 0) => [gains[0], 0.0],
+                        (2, _) => [0.0, gains[1]],
+                        _ => gains,
+                    };
+                    set_mix((channel + FIRST_EFFECT_CHANNEL) as i32, mix);
+                }
+            }
+        }
+        for sound in &mut self.software {
+            if let Some(held) = ours(&sound.held) {
+                sound.volume = volume * held.scale;
+                sound
+                    .voice
+                    .set_gains(gains(sound.volume, sound.placement, &self.listener));
+            }
+        }
+        for (index, stream) in self.streams.iter_mut().enumerate() {
+            if let Some(stream) = stream
+                && let Some(held) = ours(&stream.held)
+            {
+                stream.volume = volume * held.scale;
+                set_mix(
+                    index as i32,
+                    gains(stream.volume, stream.placement, &self.listener),
+                );
+            }
+        }
+    }
+
+    /// Stops what is in a held slot.
+    fn stop_slot(&mut self, slot: u8) {
+        let ours = |held: &Option<Held>| held.is_some_and(|h| h.slot == slot);
+        let channels = &mut self.channels;
+        let cache = &mut self.cache;
+        self.hardware.retain(|sound| {
+            if !ours(&sound.held) {
+                return true;
+            }
+            for &channel in &sound.channels[..sound.count] {
+                // SAFETY: a plain call on a channel of ours; `ndsp` forgets its buffers.
+                unsafe { ctru_sys::ndspChnReset((channel + FIRST_EFFECT_CHANNEL) as i32) };
+                channels[channel].taken = false;
+                channels[channel].wave = empty_wave();
+            }
+            cache.release(sound.clip);
+            false
+        });
+        self.software.retain(|sound| {
+            let keep = !ours(&sound.held);
+            if !keep {
+                cache.release(sound.clip);
+            }
+            keep
+        });
+        for (index, stream) in self.streams.iter_mut().enumerate() {
+            if stream.as_ref().is_some_and(|s| ours(&s.held)) {
+                // SAFETY: as above.
+                unsafe { ctru_sys::ndspChnReset(index as i32) };
+                *stream = None;
+            }
+        }
     }
 
     /// New gains for everything, the listener having moved.
@@ -796,5 +1003,16 @@ impl Engine {
         set(&self.stats.streams, streams);
         set(&self.stats.dropped, self.dropped as usize);
         set(&self.stats.cached_kb, self.cache.bytes / 1024);
+        let mut held = 0u32;
+        let slots = self
+            .hardware
+            .iter()
+            .map(|s| s.held)
+            .chain(self.software.iter().map(|s| s.held))
+            .chain(self.streams.iter().flatten().map(|s| s.held));
+        for slot in slots.flatten() {
+            held |= 1 << slot.slot;
+        }
+        self.stats.held.store(held, Ordering::Relaxed);
     }
 }
