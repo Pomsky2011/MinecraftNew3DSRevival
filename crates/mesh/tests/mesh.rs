@@ -79,6 +79,8 @@ fn cube_models() -> ModelData {
         format: 1,
         models: vec![BakedModel {
             particle: SpriteRef::Missing,
+            gui: None,
+            gui_light_front: false,
             ambient_occlusion: true,
             quads,
         }],
@@ -311,6 +313,8 @@ fn a_quad_lying_on_an_earlier_one_of_its_model_is_an_overlay() {
         format: 1,
         models: vec![BakedModel {
             particle: SpriteRef::Missing,
+            gui: None,
+            gui_light_front: false,
             ambient_occlusion: true,
             quads: vec![quad(1, -1), quad(2, 0)],
         }],

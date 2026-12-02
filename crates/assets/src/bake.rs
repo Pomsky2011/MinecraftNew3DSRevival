@@ -39,6 +39,10 @@ pub struct Baked {
     /// The `particle` texture (`None`: unresolved, the missing texture), which bits of the block
     /// show when it breaks.
     pub particle: Option<Id>,
+    /// `display.gui` of the nearest model in the chain that has one.
+    pub gui: Option<crate::modeldata::ItemTransform>,
+    /// The nearest `gui_light` is `front`.
+    pub gui_light_front: bool,
 }
 
 // ---- The cube's 48 symmetries (`OctahedralGroup`) ----
@@ -314,6 +318,13 @@ impl Models {
             quads: bake_elements(&elements, &textures, state),
             ambient_occlusion,
             particle: textures.get("particle").cloned(),
+            gui: chain
+                .iter()
+                .find_map(|m| gui_transform(m.display.as_ref()?.get("gui")?)),
+            gui_light_front: chain
+                .iter()
+                .find_map(|m| m.gui_light.as_deref())
+                .is_some_and(|l| l == "front"),
         }
     }
 
@@ -327,6 +338,26 @@ impl Models {
                 .is_some_and(|m| m.elements.is_none())
         })
     }
+}
+
+/// One context of a `display` (`ItemTransform.Deserializer`): rotation in degrees, translation in
+/// sixteenths held to ±80 then made blocks, scale held to ±4; what's missing is the identity's.
+fn gui_transform(json: &serde_json::Value) -> Option<crate::modeldata::ItemTransform> {
+    let vec = |key: &str, default: f32| -> [f32; 3] {
+        let mut out = [default; 3];
+        if let Some(list) = json.get(key).and_then(serde_json::Value::as_array) {
+            for (slot, v) in out.iter_mut().zip(list) {
+                *slot = v.as_f64().unwrap_or(f64::from(default)) as f32;
+            }
+        }
+        out
+    };
+    let translation = vec("translation", 0.0).map(|t| t.clamp(-80.0, 80.0) * 0.0625);
+    Some(crate::modeldata::ItemTransform {
+        rotation: vec("rotation", 0.0),
+        translation,
+        scale: vec("scale", 1.0).map(|s| s.clamp(-4.0, 4.0)),
+    })
 }
 
 /// Marks the generated model in a chain (it has no file of its own).

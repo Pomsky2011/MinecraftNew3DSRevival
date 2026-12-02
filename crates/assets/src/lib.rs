@@ -8,6 +8,7 @@ pub mod atlas;
 pub mod bake;
 pub mod entitymodel;
 pub mod font;
+pub mod icon;
 pub mod image;
 pub mod joml;
 pub mod mipmap;

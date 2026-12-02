@@ -12,6 +12,8 @@ use citro3d::buffer;
 use citro3d::texture::{ColorFormat, Face, Mode, Texture, TextureParameters};
 use ctru::linear::LinearAllocator;
 use lcer_assets::font::{Font, Shape};
+use lcer_assets::icon::IconQuad;
+use lcer_assets::modeldata::SpriteRef;
 
 use crate::data::{self, Atlas};
 use crate::viewer::Vertex;
@@ -34,6 +36,12 @@ const PANEL_EDGE: u32 = 0x21_2121;
 const BUTTON_LIGHT: u32 = 0x6D_6D6D;
 const BUTTON_DARK: u32 = 0x55_5555;
 const WHITE: u32 = 0xFF_FFFF;
+/// The green tinted parts of an item show (grass, leaves) until item tints are read.
+const ITEM_TINT: [f32; 3] = [
+    0x91 as f32 / 255.0,
+    0xBD as f32 / 255.0,
+    0x59 as f32 / 255.0,
+];
 
 /// Where things are, in pixels: the hotbar's slots (left edge of the first, pitch, size), the band,
 /// the map panel and the buttons.
@@ -59,6 +67,9 @@ enum Tex {
     #[allow(dead_code)]
     Gui(usize),
     Font(usize),
+    /// A page of the blocks or the items atlas (item icons).
+    Blocks(usize),
+    Items(usize),
 }
 
 pub struct Hud {
@@ -75,7 +86,8 @@ pub struct Hud {
 /// One frame's quads, by texture.
 pub struct Painter<'a> {
     hud: &'a Hud,
-    quads: BTreeMap<Tex, Vec<Vertex>>,
+    quads: BTreeMap<TexKey, Vec<Vertex>>,
+    layer: u8,
 }
 
 fn rgb(colour: u32) -> [f32; 3] {
@@ -128,13 +140,14 @@ impl Hud {
         Painter {
             hud: self,
             quads: BTreeMap::new(),
+            layer: 0,
         }
     }
 
     /// Makes this frame's buffers; not within a frame.
     pub fn prepare(&mut self, painter: BTreeMap<TexKey, Vec<Vertex>>, attributes: &attrib::Info) {
         let mut frame = Vec::new();
-        for (TexKey(tex), vertices) in painter {
+        for (TexKey(_, tex), vertices) in painter {
             if vertices.is_empty() {
                 continue;
             }
@@ -158,32 +171,87 @@ impl Hud {
     }
 
     /// This frame's draws: each texture and its buffer.
-    pub fn draws(&self) -> impl Iterator<Item = (&Texture, &buffer::Info)> {
+    pub fn draws<'a>(
+        &'a self,
+        blocks: &'a Atlas,
+        items: &'a Atlas,
+    ) -> impl Iterator<Item = (&'a Texture, &'a buffer::Info)> {
         self.ring
             .back()
             .into_iter()
             .flatten()
-            .filter_map(|(tex, info)| {
+            .filter_map(move |(tex, info)| {
                 let texture = match tex {
                     Tex::Flat => &self.flat,
                     Tex::Gui(page) => self.gui.pages.get(*page)?,
                     Tex::Font(i) => &self.font_pages.get(*i)?.as_ref()?.0,
+                    Tex::Blocks(page) => blocks.pages.get(*page)?,
+                    Tex::Items(page) => items.pages.get(*page)?,
                 };
                 Some((texture, info))
             })
     }
 }
 
-/// A painter's texture, opaque to the caller.
+/// A painter's layer and texture, opaque to the caller: layers draw in order, so what is painted
+/// in a later one lies over what came before.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct TexKey(Tex);
+pub struct TexKey(u8, Tex);
 
 impl<'a> Painter<'a> {
     pub fn finish(self) -> BTreeMap<TexKey, Vec<Vertex>> {
         self.quads
-            .into_iter()
-            .map(|(t, v)| (TexKey(t), v))
-            .collect()
+    }
+
+    /// What is painted from now on lies over what was painted before.
+    pub fn next_layer(&mut self) {
+        self.layer += 1;
+    }
+
+    /// An item's icon (`icon`, already in screen pixels about its middle) centred at (`x`, `y`): its
+    /// quads back to front, those facing away left out, tinted ones in the item's default green.
+    pub fn icon(&mut self, quads: &[IconQuad], x: f32, y: f32, blocks: &Atlas, items: &Atlas) {
+        let mut order: Vec<&IconQuad> = quads.iter().collect();
+        let depth = |q: &IconQuad| q.positions.iter().map(|p| p[2]).sum::<f32>();
+        order.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
+        for q in order {
+            // Facing away: the corners turn the other way round on the screen.
+            let [a, b, c] = [q.positions[0], q.positions[1], q.positions[2]];
+            let cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+            if cross > 0.0 {
+                continue;
+            }
+            let (atlas, sprite, is_block) = match q.sprite {
+                SpriteRef::Blocks(i) => (blocks, usize::from(i), true),
+                SpriteRef::Items(i) => (items, usize::from(i), false),
+                SpriteRef::Missing => (blocks, 0, true),
+            };
+            let Some(s) = atlas.sprites.get(sprite) else {
+                continue;
+            };
+            let tex = if is_block {
+                Tex::Blocks(s.page)
+            } else {
+                Tex::Items(s.page)
+            };
+            let (pw, ph) = atlas.sizes[s.page];
+            let [sx, sy] = s.frames.first().map_or([0, 0], |f| f.1);
+            let tint = if q.tint >= 0 { ITEM_TINT } else { [1.0; 3] };
+            let colour = tint.map(|c| c * q.shade);
+            let corner = |i: usize| Vertex {
+                position: [x + q.positions[i][0], y + q.positions[i][1], 0.0],
+                uv: [
+                    (sx as f32 + q.uvs[i][0] * s.width as f32) / pw as f32,
+                    1.0 - (sy as f32 + q.uvs[i][1] * s.height as f32) / ph as f32,
+                ],
+                colour: [colour[0], colour[1], colour[2], 255.0],
+            };
+            let v = [0, 1, 2, 3].map(corner);
+            self.quads
+                .entry(TexKey(self.layer, tex))
+                .or_default()
+                .extend([v[0], v[1], v[2], v[0], v[2], v[3]]);
+        }
     }
 
     /// A quad from (`x`, `y`) to (`x1`, `y1`) with texture coordinates `uv` (u0, v0, u1, v1, already
@@ -208,7 +276,7 @@ impl<'a> Painter<'a> {
             v(x0, y1, u0, v1),
         );
         self.quads
-            .entry(tex)
+            .entry(TexKey(self.layer, tex))
             .or_default()
             .extend([a, b2, c, a, c, d]);
     }
@@ -304,6 +372,8 @@ impl<'a> Painter<'a> {
 #[derive(Clone, PartialEq)]
 pub struct State {
     pub selected: usize,
+    /// The hotbar's items, by name.
+    pub hotbar: [&'static str; 9],
     /// The player's block position.
     pub position: [i32; 3],
 }
@@ -313,8 +383,16 @@ pub fn slot_x(i: usize) -> f32 {
     (SLOT_X + SLOT_PITCH * i as f32).round()
 }
 
+/// What the HUD draws item icons from.
+pub struct Icons<'a> {
+    /// An item's icon at the slot size, by name (none: no model).
+    pub icon: &'a dyn Fn(&str) -> Option<Vec<IconQuad>>,
+    pub blocks: &'a Atlas,
+    pub items: &'a Atlas,
+}
+
 /// Lays the 3DS Edition's bottom screen out.
-pub fn paint(painter: &mut Painter, state: &State) {
+pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     painter.rect(0.0, 0.0, WIDTH, HEIGHT, BACKGROUND);
     // The hotbar strip.
     painter.rect(0.0, 0.0, WIDTH, 40.0, STRIP);
@@ -374,6 +452,36 @@ pub fn paint(painter: &mut Painter, state: &State) {
         painter.rect(bx, by, bw - 2.0, bh - 2.0, BUTTON_LIGHT);
         painter.rect(bx + 2.0, by + 2.0, bw - 4.0, bh - 4.0, BACKGROUND);
     }
+    // The items in the hotbar, and the chest and crafting table on the buttons.
+    painter.next_layer();
+    for (i, name) in state.hotbar.iter().enumerate() {
+        if let Some(quads) = (icons.icon)(name) {
+            let centre = slot_x(i) + SLOT_SIZE / 2.0;
+            painter.icon(
+                &quads,
+                centre,
+                SLOT_Y + SLOT_SIZE / 2.0,
+                icons.blocks,
+                icons.items,
+            );
+        }
+    }
+    for (button, name) in BUTTONS
+        .iter()
+        .zip(["minecraft:chest", "minecraft:crafting_table"])
+    {
+        if let Some(quads) = (icons.icon)(name) {
+            let [bx, by, bw, bh] = *button;
+            painter.icon(
+                &quads,
+                bx + bw / 2.0,
+                by + bh / 2.0,
+                icons.blocks,
+                icons.items,
+            );
+        }
+    }
+    painter.next_layer();
     // The pause button's bars.
     let [bx, by, bw, bh] = BUTTONS[2];
     let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);

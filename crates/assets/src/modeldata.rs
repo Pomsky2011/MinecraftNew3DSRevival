@@ -9,7 +9,7 @@ use crate::bake::{Baked, Quad};
 use crate::model::{Condition, Direction};
 
 /// Bumped when the shape changes.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 
 /// Positions and UVs are stored as `i16` in units of 1/4096 (of a block, of a sprite).
 pub const FIXED_ONE: f32 = 4096.0;
@@ -28,6 +28,19 @@ pub struct BakedModel {
     pub quads: Vec<PackedQuad>,
     /// The texture the bits of a broken block show.
     pub particle: SpriteRef,
+    /// How the model sits in an inventory slot (its `display.gui`; none: as it is).
+    pub gui: Option<ItemTransform>,
+    /// Lit from the front, flat (`gui_light: front`, generated items), not from the side as a block.
+    pub gui_light_front: bool,
+}
+
+/// A model's transform for one display context (`ItemTransform`): rotated (degrees, about x then y
+/// then z), moved (blocks) and scaled, about the model's middle.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct ItemTransform {
+    pub rotation: [f32; 3],
+    pub translation: [f32; 3],
+    pub scale: [f32; 3],
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -116,6 +129,8 @@ impl BakedModel {
         Self {
             ambient_occlusion: baked.ambient_occlusion,
             particle: sprite(baked.particle.as_deref()),
+            gui: baked.gui,
+            gui_light_front: baked.gui_light_front,
             quads: baked
                 .quads
                 .iter()
@@ -240,6 +255,8 @@ mod tests {
             format: FORMAT,
             models: vec![BakedModel {
                 particle: SpriteRef::Missing,
+                gui: None,
+                gui_light_front: false,
                 ambient_occlusion: true,
                 quads: vec![packed],
             }],

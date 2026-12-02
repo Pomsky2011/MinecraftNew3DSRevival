@@ -831,12 +831,24 @@ fn main() {
                     let feet = view.feet();
                     let state = hud::State {
                         selected: view.slot,
+                        hotbar: view.hotbar,
                         position: feet.map(|c| c.floor() as i32),
                     };
                     // Only when something on it changed: an untouched screen keeps its picture.
                     if view.hud_shown.as_ref() != Some(&state) {
                         let mut painter = hud.painter();
-                        hud::paint(&mut painter, &state);
+                        // Each item's first model, as an icon two GUI pixels to one of the game's.
+                        let icon = |name: &str| {
+                            let item = models.items.iter().find(|i| i.id == name)?;
+                            let model = models.models.get(item.models.first()?.1 as usize)?;
+                            Some(lcer_assets::icon::icon(model, 32.0))
+                        };
+                        let icons = hud::Icons {
+                            icon: &icon,
+                            blocks: &blocks,
+                            items: &items,
+                        };
+                        hud::paint(&mut painter, &state, &icons);
                         let quads = painter.finish();
                         hud.prepare(quads, &attributes);
                         view.hud_shown = Some(state);
@@ -1130,7 +1142,7 @@ fn main() {
                             ctru_sys::GPU_ZERO,
                         );
                     }
-                    for (texture, info) in hud.draws() {
+                    for (texture, info) in hud.draws(&blocks, &items) {
                         frame.bind_texture(TextureIndex::Texture0, texture);
                         frame
                             .draw_arrays(buffer::Primitive::Triangles, info, None)
