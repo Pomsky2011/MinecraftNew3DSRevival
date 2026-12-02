@@ -41,6 +41,8 @@ pub struct Baked {
     pub particle: Option<Id>,
     /// `display.gui` of the nearest model in the chain that has one.
     pub gui: Option<crate::modeldata::ItemTransform>,
+    /// `display.firstperson_righthand`, likewise.
+    pub first_person: Option<crate::modeldata::ItemTransform>,
     /// The nearest `gui_light` is `front`.
     pub gui_light_front: bool,
 }
@@ -321,6 +323,9 @@ impl Models {
             gui: chain
                 .iter()
                 .find_map(|m| gui_transform(m.display.as_ref()?.get("gui")?)),
+            first_person: chain
+                .iter()
+                .find_map(|m| gui_transform(m.display.as_ref()?.get("firstperson_righthand")?)),
             gui_light_front: chain
                 .iter()
                 .find_map(|m| m.gui_light.as_deref())

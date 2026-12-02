@@ -8,6 +8,7 @@ mod anim;
 mod clouddraw;
 mod controls;
 mod data;
+mod handdraw;
 mod hud;
 mod inventory;
 mod net;
@@ -296,6 +297,8 @@ fn main() {
         }
     };
     let mut skin_lines: Vec<String> = Vec::new();
+    // The skin's arms are slim (three pixels wide) or wide (four); the default skin's are slim.
+    let mut skin_slim = true;
 
     // The music's volume as the music manager last set it.
     let mut music_gain = 1.0f32;
@@ -330,6 +333,7 @@ fn main() {
                 Some(page) => match data::page_texture(page) {
                     Ok((texture, _)) => {
                         textures.insert(PLAYER_SKIN.to_owned(), texture);
+                        skin_slim = found.slim;
                         skin_lines.insert(
                             0,
                             format!("Skin: {}", if found.slim { "slim" } else { "wide" }),
@@ -456,6 +460,8 @@ fn main() {
                             edit: built.edit,
                             rules: lcer_core::placement::Rules::builtin(),
                             cues: Vec::new(),
+                            hand: lcer_pose::hand::Hand::new(Some("minecraft:stone"), 0.0, 0.0),
+                            hand_draw: Default::default(),
                             particles: Default::default(),
                             particle_seeds: lcer_core::random::JavaRandom::new(frame_seed()),
                             particle_draw: Default::default(),
@@ -928,6 +934,61 @@ fn main() {
                     view.edit.light(),
                 );
                 view.particle_draw.prepare(pages, &attributes);
+                // The hand: the held item, or the arm from the skin.
+                if !textures.contains_key(PLAYER_SKIN)
+                    && let Ok((texture, _)) = data::load_texture(PLAYER_SKIN)
+                {
+                    textures.insert(PLAYER_SKIN.to_owned(), texture);
+                }
+                let arm_layer = entities.as_ref().and_then(|(m, _)| {
+                    let id = if skin_slim {
+                        "minecraft:player_slim#main"
+                    } else {
+                        "minecraft:player#main"
+                    };
+                    m.layers.iter().find(|l| l.id == id)
+                });
+                let eye_world = [
+                    (view.pos[0] as f64 + f64::from(view.origin[0])).floor() as i32,
+                    (view.pos[1] as f64).floor() as i32,
+                    (view.pos[2] as f64 + f64::from(view.origin[1])).floor() as i32,
+                ];
+                let light = {
+                    use lcer_core::physics::Blocks;
+                    let l = view.edit.light();
+                    let (x, y, z) = (eye_world[0], eye_world[1], eye_world[2]);
+                    let sky = l.sky(x, y, z).unwrap_or(15);
+                    let glow = view.blocks.state(x, y, z).map_or(0, |s| {
+                        world_assets.as_ref().unwrap().table().light_emission(s)
+                    });
+                    let block = l.block(x, y, z).unwrap_or(0).max(glow);
+                    f32::from(block) * 16.0 + f32::from(sky)
+                };
+                let shown = view.hand.pose(
+                    view.clock.partial(),
+                    -view.pitch.to_degrees(),
+                    180.0 - view.yaw.to_degrees(),
+                );
+                let tints = |name: &str| {
+                    let assets = world_assets.as_ref().unwrap();
+                    models
+                        .items
+                        .iter()
+                        .find(|i| i.id == name)
+                        .map(|i| item_tints(&i.definition, assets))
+                        .unwrap_or_default()
+                };
+                let runs = handdraw::vertices(&handdraw::Inputs {
+                    shown: &shown,
+                    models: &models,
+                    blocks: &blocks,
+                    items: &items,
+                    arm: arm_layer,
+                    skin_scale: [1.0, 1.0],
+                    tints: &tints,
+                    light,
+                });
+                view.hand_draw.prepare(runs, &attributes);
                 // The HUD's quads, for the bottom screen.
                 view.hud_due = false;
                 if let (Some(hud), false) = (hud.as_mut(), view.debug_page) {
@@ -952,24 +1013,7 @@ fn main() {
                         let icon = |name: &str| {
                             let item = models.items.iter().find(|i| i.id == name)?;
                             let model = models.models.get(item.models.first()?.1 as usize)?;
-                            let rgb =
-                                |argb: u32| [16, 8, 0].map(|s| ((argb >> s) & 0xFF) as f32 / 255.0);
-                            let maps = world_assets.as_ref()?.colormaps();
-                            let tints = lcer_assets::icon::first_model_tints(&item.definition)
-                                .into_iter()
-                                .map(|source| match source {
-                                    lcer_assets::icon::TintSource::Constant(c)
-                                    | lcer_assets::icon::TintSource::Default(c) => rgb(c),
-                                    lcer_assets::icon::TintSource::Grass {
-                                        temperature,
-                                        downfall,
-                                    } => rgb(lcer_mesh::Colormaps::look_up(
-                                        &maps.grass,
-                                        temperature,
-                                        downfall,
-                                    )),
-                                })
-                                .collect();
+                            let tints = item_tints(&item.definition, world_assets.as_ref()?);
                             Some((lcer_assets::icon::icon(model, 32.0), tints))
                         };
                         let icons = hud::Icons {
@@ -987,6 +1031,12 @@ fn main() {
                 }
             }
             let (left_eye, right_eye) = world_eyes(view.fov());
+            let (left_hand, right_hand) = hand_eyes(view.walking && view.player.eye_in_water());
+            // The hand bobs as the view does.
+            let mut hand_bob = Matrix4::identity();
+            if controls.view_bobbing && view.walking {
+                view.bob_camera(&mut hand_bob);
+            }
             let (left_sky, right_sky) = sky_eyes(view.fov());
             let (yaw, pitch) = (view.yaw, view.pitch);
             let fog_colour = view.sky.fog.map_or([0.5, 0.7, 1.0], |f| f.colour);
@@ -1008,9 +1058,9 @@ fn main() {
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
                 };
-                for (target, eye, sky_eye) in [
-                    (&mut left, &left_eye, &left_sky),
-                    (&mut right, &right_eye, &right_sky),
+                for (target, eye, sky_eye, hand_eye) in [
+                    (&mut left, &left_eye, &left_sky, &left_hand),
+                    (&mut right, &right_eye, &right_sky, &right_hand),
                 ] {
                     target.clear(ClearFlags::ALL, clear, 0);
                     frame.select_render_target(target).unwrap();
@@ -1230,6 +1280,66 @@ fn main() {
                             .unwrap();
                         frame.bind_program(&program);
                         frame.set_attr_info(&attributes);
+                        // SAFETY: a plain state call within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                true,
+                                ctru_sys::GPU_GEQUAL,
+                                ctru_sys::GPU_WRITE_ALL,
+                            )
+                        };
+                    }
+                    // The hand, over everything: its own projection, no depth, back to front.
+                    if !view.hand_draw.current().is_empty() && view.layer != 1 {
+                        frame.bind_program(&program);
+                        frame.set_attr_info(&attributes);
+                        frame.bind_vertex_uniform(transform, *hand_eye * hand_bob);
+                        frame.bind_vertex_uniform(
+                            fog_uniform,
+                            citro3d::math::FVec4::new(1.0e9, 0.0, 1.0e9, 0.0),
+                        );
+                        frame.set_texenvs(&[textured.clone(), light.clone()]);
+                        frame.set_cull_face(CullMode::None);
+                        // SAFETY: plain state calls within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                false,
+                                ctru_sys::GPU_ALWAYS,
+                                ctru_sys::GPU_WRITE_COLOR,
+                            );
+                            citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
+                            citro3d_sys::C3D_AlphaBlend(
+                                ctru_sys::GPU_BLEND_ADD,
+                                ctru_sys::GPU_BLEND_ADD,
+                                ctru_sys::GPU_SRC_ALPHA,
+                                ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                                ctru_sys::GPU_ONE,
+                                ctru_sys::GPU_ZERO,
+                            );
+                        }
+                        for (tex, info) in view.hand_draw.current() {
+                            let texture = match tex {
+                                handdraw::HandTex::Blocks(page) => blocks.pages.get(*page),
+                                handdraw::HandTex::Items(page) => items.pages.get(*page),
+                                handdraw::HandTex::Skin => textures.get(PLAYER_SKIN),
+                            };
+                            if let Some(texture) = texture {
+                                frame.bind_texture(TextureIndex::Texture0, texture);
+                                frame
+                                    .draw_arrays(buffer::Primitive::Triangles, info, None)
+                                    .unwrap();
+                            }
+                        }
+                        frame.bind_vertex_uniform(transform, eye * camera);
+                        frame.bind_vertex_uniform(
+                            fog_uniform,
+                            citro3d::math::FVec4::new(
+                                fog_start,
+                                fog_slope,
+                                fog_render_start,
+                                fog_render_slope,
+                            ),
+                        );
                         // SAFETY: a plain state call within the frame.
                         unsafe {
                             citro3d_sys::C3D_DepthTest(
@@ -1870,6 +1980,44 @@ fn play_audio(
     }
 }
 
+/// The colour of each tint index of an item, from its definition's tints (the grass colour map
+/// for grass).
+fn item_tints(definition: &str, assets: &world::Assets) -> Vec<[f32; 3]> {
+    use lcer_assets::icon::TintSource;
+    let rgb = |argb: u32| [16, 8, 0].map(|s| ((argb >> s) & 0xFF) as f32 / 255.0);
+    let maps = assets.colormaps();
+    lcer_assets::icon::first_model_tints(definition)
+        .into_iter()
+        .map(|source| match source {
+            TintSource::Constant(c) | TintSource::Default(c) => rgb(c),
+            TintSource::Grass {
+                temperature,
+                downfall,
+            } => rgb(lcer_mesh::Colormaps::look_up(
+                &maps.grass,
+                temperature,
+                downfall,
+            )),
+        })
+        .collect()
+}
+
+/// The eyes for the hand: the game's 70 degrees (narrower in water), near enough for the hand.
+fn hand_eyes(in_fluid: bool) -> (Matrix4, Matrix4) {
+    let spread = world_spread();
+    let (left, right) = StereoDisplacement::new(spread, 8.0);
+    let fov = if in_fluid { 70.0 * 0.857_142_87 } else { 70.0 };
+    Projection::perspective(
+        f32::to_radians(fov),
+        AspectRatio::TopScreen,
+        ClipPlanes {
+            near: 0.05,
+            far: 50.0,
+        },
+    )
+    .stereo_matrices(left, right)
+}
+
 /// A seed from the clock, as the game's unseeded randoms take.
 fn frame_seed() -> i64 {
     // SAFETY: a plain system call.
@@ -1955,6 +2103,9 @@ struct WorldView {
     rules: lcer_core::placement::Rules,
     /// Sounds made this frame, for the main loop to play: event, volume, pitch, where.
     cues: Vec<Cue>,
+    /// The first-person hand, and its buffers.
+    hand: lcer_pose::hand::Hand,
+    hand_draw: handdraw::HandDraw,
     /// The bits of broken blocks, what their randoms are seeded from, and their buffers.
     particles: lcer_core::particles::Particles,
     particle_seeds: lcer_core::random::JavaRandom,
@@ -2172,6 +2323,10 @@ impl WorldView {
             self.sky
                 .tick(fast, self.walking && self.player.eye_in_water());
             self.tick_audio();
+            // The hand follows the view and what is held.
+            let (pitch, yaw) = (-self.pitch.to_degrees(), 180.0 - self.yaw.to_degrees());
+            self.hand
+                .tick(self.hotbar[self.slot].as_deref(), pitch, yaw);
             self.particles.tick(&Env {
                 table: ctx.assets.table(),
                 blocks: &self.blocks,
@@ -2241,6 +2396,7 @@ impl WorldView {
                     .table()
                     .has_flag(old, lcer_core::block::flags::AIR)
             {
+                self.hand.swing();
                 let cue = ctx.assets.block_sounds().broken(old);
                 self.cue(cue, hit.block);
                 // The bits it breaks into, over its outline (level event 2001).
@@ -2337,6 +2493,7 @@ impl WorldView {
             }
         }
         self.edit_block(ctx, at, state);
+        self.hand.swing();
         let cue = ctx.assets.block_sounds().placed(state);
         self.cue(cue, at);
     }

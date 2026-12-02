@@ -6,6 +6,7 @@
 use lcer_assets::entitymodel::Layer;
 
 pub mod ease;
+pub mod hand;
 pub mod keyframe;
 pub mod model;
 pub mod state;

@@ -9,7 +9,7 @@ use crate::bake::{Baked, Quad};
 use crate::model::{Condition, Direction};
 
 /// Bumped when the shape changes.
-pub const FORMAT: u32 = 3;
+pub const FORMAT: u32 = 4;
 
 /// Positions and UVs are stored as `i16` in units of 1/4096 (of a block, of a sprite).
 pub const FIXED_ONE: f32 = 4096.0;
@@ -30,6 +30,8 @@ pub struct BakedModel {
     pub particle: SpriteRef,
     /// How the model sits in an inventory slot (its `display.gui`; none: as it is).
     pub gui: Option<ItemTransform>,
+    /// How it sits in the right hand in first person (`display.firstperson_righthand`).
+    pub first_person: Option<ItemTransform>,
     /// Lit from the front, flat (`gui_light: front`, generated items), not from the side as a block.
     pub gui_light_front: bool,
 }
@@ -130,6 +132,7 @@ impl BakedModel {
             ambient_occlusion: baked.ambient_occlusion,
             particle: sprite(baked.particle.as_deref()),
             gui: baked.gui,
+            first_person: baked.first_person,
             gui_light_front: baked.gui_light_front,
             quads: baked
                 .quads
@@ -256,6 +259,7 @@ mod tests {
             models: vec![BakedModel {
                 particle: SpriteRef::Missing,
                 gui: None,
+                first_person: None,
                 gui_light_front: false,
                 ambient_occlusion: true,
                 quads: vec![packed],
