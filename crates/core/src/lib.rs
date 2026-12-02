@@ -12,6 +12,7 @@ pub mod lightmap;
 pub mod mth;
 pub mod nbt;
 pub mod physics;
+pub mod placement;
 pub mod random;
 pub mod raycast;
 pub mod region;

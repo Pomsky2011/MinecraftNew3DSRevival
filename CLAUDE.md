@@ -55,6 +55,7 @@ cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew gameData            #
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew animationVectors   # keyframe animations played (pose/tests/animation_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew skyEnvironmentVectors  # the game's attribute system over a made-up biome field (core/tests/sky_environment_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew placementVectors  # the game's placement of every block item in 5.9M contexts (assets/<rel>/vectors/placement.txt; python3 tools/analyze_placement.py summarises it)
+cargo run --release -p lcer-core --example infer_placement -- --write  # fits core/src/placement_rules.txt to the placement recordings; add --explain <item> to see how close each rule gets
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew rayVectors         # the game's Level.clip on 6000 rays through a made-up mix of shapes (core/tests/raycast_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew skyVectors         # timelines played by the game's samplers (core/tests/sky_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # every model's setupAnim on sampled states (pose_vanilla.rs)

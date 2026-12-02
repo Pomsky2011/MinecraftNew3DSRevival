@@ -133,6 +133,8 @@ public final class PlacementVectors {
 								for (float pitch : PITCHES) {
 									for (int y = 0; y < YAWS; y++) {
 										player.setYRot(y * 22.5F);
+										// The view's yaw is the head's, which the body's doesn't set.
+										player.setYHeadRot(y * 22.5F);
 										player.setXRot(pitch);
 										String value;
 										try {
