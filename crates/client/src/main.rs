@@ -430,6 +430,7 @@ fn main() {
                             outline: controls.outline,
                             mark: selection::Mark::default(),
                             retired: Vec::new(),
+                            layer: 0,
                             pending: Default::default(),
                             last_light_ms: 0.0,
                             last_mesh_ms: 0.0,
@@ -489,6 +490,10 @@ fn main() {
             if down.intersects(controls.fly) {
                 view.toggle_walking();
             }
+            if down.contains(KeyPad::TOUCH) {
+                view.layer = (view.layer + 1) % LAYERS.len() as u8;
+            }
+            view.sky.freeze_light = view.layer == 4;
             let ctx = Ctx {
                 models: &models,
                 assets: world_assets.as_ref().unwrap(),
@@ -529,7 +534,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  \ntap bottom screen: {:<22}",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -571,12 +576,13 @@ fn main() {
                     view.last_light_ms,
                     view.last_mesh_ms,
                     view.last_mesh_sections,
-                    view.pending.len()
+                    view.pending.len(),
+                    LAYERS[usize::from(view.layer)]
                 );
             }
             // The sprites' frames for this tick go to the GPU before the frame begins: inside it,
             // copies are only queued (and the queue panics when full), here each runs and is waited for.
-            if let Some(animator) = &mut animator {
+            if let (Some(animator), true) = (&mut animator, view.layer != 6) {
                 animator.update(&blocks, view.clock.total);
             }
             // The light table and the fog for this frame, before it begins: the table is a copy.
@@ -681,7 +687,11 @@ fn main() {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
                 frame.set_texenvs(&[textured.clone()]);
-                view.sky.bind_fog();
+                if view.layer == 5 {
+                    skyview::unbind_fog();
+                } else {
+                    view.sky.bind_fog();
+                }
                 // SAFETY: plain state calls within the frame, as the viewer's.
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
@@ -693,7 +703,7 @@ fn main() {
                     target.clear(ClearFlags::ALL, clear, 0);
                     frame.select_render_target(target).unwrap();
                     // The sky first, behind everything: no depth, no fog, its own shader.
-                    if let Some(celestial) = &view.sky.celestial {
+                    if let (Some(celestial), true) = (&view.sky.celestial, view.layer != 3) {
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             citro3d_sys::C3D_DepthTest(
@@ -716,7 +726,9 @@ fn main() {
                             celestial,
                             fog_colour,
                         );
-                        if let (Some(clouds), Some((place, height))) = (&view.clouds, cloud) {
+                        if let (Some(clouds), Some((place, height)), true) =
+                            (&view.clouds, cloud, view.layer != 2)
+                        {
                             clouds.draw(
                                 &mut frame,
                                 sky_transform,
@@ -733,7 +745,11 @@ fn main() {
                         // Back to the world's own state.
                         frame.bind_program(&program);
                         frame.set_attr_info(&attributes);
-                        view.sky.bind_fog();
+                        if view.layer == 5 {
+                            skyview::unbind_fog();
+                        } else {
+                            view.sky.bind_fog();
+                        }
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             citro3d_sys::C3D_DepthTest(
@@ -832,7 +848,7 @@ fn main() {
                         }
                     }
                     // The mark on the block aimed at, over everything, tested against the terrain.
-                    if let Some(info) = view.mark.current() {
+                    if let (Some(info), true) = (view.mark.current(), view.layer != 1) {
                         skyview::unbind_fog();
                         frame.bind_program(&sky_program);
                         frame.set_attr_info(&attributes);
@@ -1387,6 +1403,17 @@ fn section_view(section: world::SectionDraws, attributes: &attrib::Info) -> Sect
     }
 }
 
+/// What a tap of the bottom screen switches off, one at a time, to tell where a glitch comes from.
+const LAYERS: [&str; 7] = [
+    "everything on",
+    "no selection mark",
+    "no clouds",
+    "no sky at all",
+    "light table frozen",
+    "no fog",
+    "no sprite animation",
+];
+
 /// What the world mode reads when it changes a block.
 struct Ctx<'a> {
     models: &'a lcer_assets::modeldata::ModelData,
@@ -1453,6 +1480,9 @@ struct WorldView {
     mark: selection::Mark,
     /// Sections replaced by an edit, kept a few frames while the GPU may still be drawing them.
     retired: Vec<(u32, SectionView)>,
+    /// Which layer is switched off to find what a glitch comes from (a tap of the bottom screen
+    /// steps it): see `LAYERS`.
+    layer: u8,
     /// Sections an edit made out of date, to mesh again, and what the last edit cost.
     pending: std::collections::VecDeque<(i32, i32, i8)>,
     last_light_ms: f32,

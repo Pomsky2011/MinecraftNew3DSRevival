@@ -64,6 +64,8 @@ pub struct SkyView {
     lut: Box<citro3d_sys::C3D_FogLut>,
     /// The debug dial's step.
     preset: usize,
+    /// Don't rewrite the light table (a way to tell if rewriting it is what glitches).
+    pub freeze_light: bool,
 }
 
 impl SkyView {
@@ -101,6 +103,7 @@ impl SkyView {
             celestial: None,
             lut,
             preset: 0,
+            freeze_light: false,
         })
     }
 
@@ -216,7 +219,7 @@ impl SkyView {
             cloud_colour: colour("minecraft:visual/cloud_color"),
             cloud_height: float("minecraft:visual/cloud_height"),
         };
-        if self.last_light != Some(inputs) {
+        if !self.freeze_light && self.last_light != Some(inputs) {
             self.last_light = Some(inputs);
             self.upload_lightmap(&inputs);
         }
