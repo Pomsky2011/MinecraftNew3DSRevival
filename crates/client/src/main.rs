@@ -474,6 +474,8 @@ fn main() {
                             retired: Vec::new(),
                             layer: 0,
                             debug_page: false,
+                            hud_shown: None,
+                            hud_due: false,
                             pending: Default::default(),
                             last_light_ms: 0.0,
                             last_mesh_ms: 0.0,
@@ -569,6 +571,7 @@ fn main() {
                     .ok();
             } else if view.debug_page && console.is_none() {
                 bottom = None;
+                view.hud_shown = None;
                 console = Some(Console::new(gfx.bottom_screen.borrow_mut()));
             }
             view.sky.freeze_light = view.layer == 4;
@@ -799,16 +802,24 @@ fn main() {
                 );
                 view.particle_draw.prepare(pages, &attributes);
                 // The HUD's quads, for the bottom screen.
+                view.hud_due = false;
                 if let (Some(hud), false) = (hud.as_mut(), view.debug_page) {
                     let feet = view.feet();
                     let state = hud::State {
                         selected: view.slot,
                         position: feet.map(|c| c.floor() as i32),
+                        fps: view.clock.fps.round() as u32,
+                        worst_ms: view.clock.worst_ms.round() as u32,
                     };
-                    let mut painter = hud.painter();
-                    hud::paint(&mut painter, &state);
-                    let quads = painter.finish();
-                    hud.prepare(quads, &attributes);
+                    // Only when something on it changed: an untouched screen keeps its picture.
+                    if view.hud_shown.as_ref() != Some(&state) {
+                        let mut painter = hud.painter();
+                        hud::paint(&mut painter, &state);
+                        let quads = painter.finish();
+                        hud.prepare(quads, &attributes);
+                        view.hud_shown = Some(state);
+                        view.hud_due = true;
+                    }
                 }
             }
             let (left_eye, right_eye) = world_eyes(view.fov());
@@ -1059,7 +1070,9 @@ fn main() {
                     }
                 }
                 // The bottom screen's HUD, flat, in its own pixels.
-                if let (Some(target), Some(hud)) = (bottom.as_mut(), hud.as_ref()) {
+                if let (Some(target), Some(hud), true) =
+                    (bottom.as_mut(), hud.as_ref(), view.hud_due)
+                {
                     target.clear(ClearFlags::ALL, 0x8B8B_8BFF, 0);
                     frame.select_render_target(target).unwrap();
                     frame.bind_program(&program);
@@ -1775,6 +1788,10 @@ struct WorldView {
     layer: u8,
     /// The bottom screen shows the debug readout instead of the HUD.
     debug_page: bool,
+    /// What the bottom screen shows now, if drawn: it is drawn again only when this changes.
+    hud_shown: Option<hud::State>,
+    /// This frame draws the bottom screen.
+    hud_due: bool,
     /// Sections an edit made out of date, to mesh again, and what the last edit cost.
     pending: std::collections::VecDeque<(i32, i32, i8)>,
     last_light_ms: f32,

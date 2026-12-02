@@ -300,11 +300,15 @@ impl<'a> Painter<'a> {
     }
 }
 
-/// What the HUD shows this frame.
+/// What the HUD shows this frame; it is only drawn again when this changes.
+#[derive(Clone, PartialEq)]
 pub struct State {
     pub selected: usize,
     /// The player's block position.
     pub position: [i32; 3],
+    /// The last second's frames and slowest frame (ms), for finding a stutter.
+    pub fps: u32,
+    pub worst_ms: u32,
 }
 
 /// The left edge of hotbar slot `i`.
@@ -373,6 +377,9 @@ pub fn paint(painter: &mut Painter, state: &State) {
         painter.rect(bx, by, bw - 2.0, bh - 2.0, BUTTON_LIGHT);
         painter.rect(bx + 2.0, by + 2.0, bw - 4.0, bh - 4.0, BACKGROUND);
     }
+    // The frame rate, small, in the corner.
+    let rate = format!("{} fps, slowest {} ms", state.fps, state.worst_ms);
+    painter.text(&rate, 4.0, HEIGHT - 10.0, 1.0, WHITE, true);
     // The pause button's bars.
     let [bx, by, bw, bh] = BUTTONS[2];
     let (cx, cy) = (bx + bw / 2.0, by + bh / 2.0);
