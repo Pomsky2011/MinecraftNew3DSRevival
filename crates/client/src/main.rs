@@ -476,6 +476,9 @@ fn main() {
                             debug_page: false,
                             hud_shown: None,
                             hud_due: false,
+                            render_ms: [0.0; 2],
+                            render_shown: [0.0; 2],
+                            render_window: Instant::now(),
                             pending: Default::default(),
                             last_light_ms: 0.0,
                             last_mesh_ms: 0.0,
@@ -810,6 +813,8 @@ fn main() {
                         position: feet.map(|c| c.floor() as i32),
                         fps: view.clock.fps.round() as u32,
                         worst_ms: view.clock.worst_ms.round() as u32,
+                        hud_frame_ms: view.render_shown[0].round() as u32,
+                        plain_frame_ms: view.render_shown[1].round() as u32,
                     };
                     // Only when something on it changed: an untouched screen keeps its picture.
                     if view.hud_shown.as_ref() != Some(&state) {
@@ -829,6 +834,7 @@ fn main() {
             let fog = fog_blend.clone().color(view.sky.fog_constant());
             let [fog_start, fog_slope, fog_render_start, fog_render_slope] =
                 view.sky.fog_params(view.layer == 5);
+            let render_started = Instant::now();
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
@@ -1113,6 +1119,15 @@ fn main() {
                 cmd_usage = unsafe { citro3d_sys::C3D_GetCmdBufUsage() };
                 frame
             });
+            // How long the render call took, by whether it drew the bottom screen.
+            let took = render_started.elapsed().as_secs_f32() * 1000.0;
+            let which = usize::from(!view.hud_due);
+            view.render_ms[which] = view.render_ms[which].max(took);
+            if view.render_window.elapsed().as_secs_f32() >= 1.0 {
+                view.render_shown = view.render_ms;
+                view.render_ms = [0.0; 2];
+                view.render_window = Instant::now();
+            }
             continue;
         }
         let total = match (&entities, mode) {
@@ -1792,6 +1807,10 @@ struct WorldView {
     hud_shown: Option<hud::State>,
     /// This frame draws the bottom screen.
     hud_due: bool,
+    /// The slowest render calls of this second and the last, with and without the bottom screen.
+    render_ms: [f32; 2],
+    render_shown: [f32; 2],
+    render_window: Instant,
     /// Sections an edit made out of date, to mesh again, and what the last edit cost.
     pending: std::collections::VecDeque<(i32, i32, i8)>,
     last_light_ms: f32,
