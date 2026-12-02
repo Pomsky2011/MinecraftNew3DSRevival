@@ -133,7 +133,8 @@ impl Animator {
         self.sprites.len()
     }
 
-    /// Shows every sprite's frame at game tick `tick`, uploading what changed.
+    /// Shows every sprite's frame at game tick `tick`, uploading what changed. Never inside a
+    /// citro3d frame: there the copies are only queued, and libctru's queue panics when it fills.
     pub fn update(&mut self, atlas: &Atlas, tick: u32) {
         self.show_all(atlas, |s| s.frame_at(tick));
     }

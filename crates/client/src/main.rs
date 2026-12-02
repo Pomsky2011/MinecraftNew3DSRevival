@@ -421,12 +421,13 @@ fn main() {
                     animator.as_ref().map_or(0, |a| a.last.micros)
                 );
             }
+            // The sprites' frames for this tick go to the GPU before the frame begins: inside it,
+            // copies are only queued (and the queue panics when full), here each runs and is waited for.
+            if let Some(animator) = &mut animator {
+                animator.update(&blocks, view.clock.total);
+            }
             let (left_eye, right_eye) = world_eyes();
             gpu.render_frame_with(|mut frame| {
-                // The GPU is idle at the start of a frame: the sprites' frames for this tick go in now.
-                if let Some(animator) = &mut animator {
-                    animator.update(&blocks, view.clock.total);
-                }
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
                 frame.set_texenvs(&[textured.clone()]);
