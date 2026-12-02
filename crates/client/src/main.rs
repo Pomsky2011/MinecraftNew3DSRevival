@@ -651,7 +651,8 @@ fn main() {
                 .collect();
             let drawn = visible.len();
             frame_count += 1;
-            if frame_count % 15 == 0 {
+            // The readout only where it shows: with the HUD up there is no console to print to.
+            if view.debug_page && frame_count % 15 == 0 {
                 let quads: usize = view
                     .sections
                     .iter()
