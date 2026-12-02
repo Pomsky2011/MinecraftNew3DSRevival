@@ -621,6 +621,18 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   atlas's 73 in the test world). Sprites with `interpolate` step instead of blending; the viewer still
   rebuilds UVs per tick for its own batches, and the world restores every sprite's first frame on
   leaving.
+- 2026-12-02 (user): world generation gets a **looser milestone**, in a bounded world, ahead of
+  the exact one (this narrows §5.4, which asks for Java's blocks from the same seed, for these world
+  types; the Java-seed generator stays the long goal). Two world types, selectable per world: an
+  **LCE-style generator** written in `core` from the older releases' behaviour (noise terrain and the
+  classic biome layers, the classic caves and ores, and the structures that make everything
+  obtainable in one world; never from LCE's source, §1 and the grey-zone rule), and the **data-driven
+  1.21.11 generator** (§3.3) made finite. The world is **8192 by 8192 blocks** in every dimension, 384
+  high in the Overworld (-64 to 320) and 256 high in the Nether and the End, the End with many outer
+  islands, with a hard edge as LCE's worlds have. Checked by rules (biomes, ore heights, structure
+  spacing, every needed structure present) and by rendered previews, not block by block against
+  Java. Open: the Nether's portal scale against an Overworld of the same size, and the End's
+  layout. Comes after the sandbox milestone (steps 5 and 9).
 
 ## 14. Steps
 
@@ -640,7 +652,9 @@ Each step its own commit, its tests passing.
    recorded vanilla traces.
 5. **Blocks and items**: breaking, placing, the inventory, crafting from the recipes.
 6. **Ticking**: block updates, redstone, fluids, random ticks, in Java's order; the parity cases.
-7. **World generation**: superflat, then noise; seed parity tests (§11.2). For 1.21.11 first.
+7. **World generation**: superflat; then the bounded 8192 world of §13 (2026-12-02), as an LCE-style
+   generator and a data-driven one, checked by rules and renders; then seed parity tests (§11.2)
+   for 1.21.11.
 8. **Entities and mobs**: AI, spawning, combat, the loot tables.
 9. **Saving** (§6), so a world goes back to the PC.
 10. **Java servers** (§9).

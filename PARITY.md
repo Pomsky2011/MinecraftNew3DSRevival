@@ -29,3 +29,5 @@ Mojang fixed or introduced the bug; the build base decides whether an entry appl
 | Two streamed sounds at once (music, discs); a third is dropped | 8 | 1.13– | Each is a Vorbis decode on an 804 MHz core; to revisit once measured on hardware |
 | Audio above about 16 kHz is lost | Device's rate | 1.13– | The DSP mixes at 32.7 kHz, so effects are stored at that rate |
 | A file that any event streams is always streamed | Per entry | 1.13– | Each file is stored one way only |
+| The world is 8192 by 8192 blocks in every dimension with a hard edge (the Nether and the End as wide as the Overworld) | Unbounded in x and z (30 million out) | 1.13– | Storage and generation on the SD card and the 3DS; the world-generation milestone (`DESIGN.md` §13, 2026-12-02) | 
+| World generation: an LCE-style generator that does not give Java's blocks from a seed | Per seed, exact | 1.13– | The looser milestone; a world type, the data-driven generator being the other |
