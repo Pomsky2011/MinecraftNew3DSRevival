@@ -6,6 +6,7 @@ pub mod adpcm;
 pub mod animate;
 pub mod atlas;
 pub mod bake;
+pub mod blockentity;
 pub mod creative;
 pub mod entitymodel;
 pub mod font;

@@ -242,6 +242,18 @@ tasks.register('entityModels', JavaExec) {
 	args "$out/entity_geometry.txt", "$out/entity_renders.txt", "$out/entity_animations.txt", "$out/block_entities.txt"
 }
 
+tasks.register('blockEntityVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's block entity draws with the vertices each makes, for crates/assets/tests/block_entity_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.EntityGeometry'
+	systemProperty 'lcer.vertices', '1'
+	def out = file("../assets/${project.minecraft_version}/vectors/block-entities")
+	doFirst { out.mkdirs() }
+	workingDir = out
+	args "$out/entity_geometry.txt", "$out/entity_renders.txt", "$out/entity_animations.txt", "$out/block_entities.txt"
+}
+
 tasks.register('itemModelVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes vanilla's baked item models for crates/assets/tests/bake_items_vanilla.rs."

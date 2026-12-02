@@ -11,6 +11,7 @@ import java.lang.reflect.ParameterizedType;
 import java.util.concurrent.CompletableFuture;
 import com.mojang.authlib.minecraft.UserApiService;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GlyphSource;
@@ -55,6 +56,7 @@ import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.dimension.BuiltinDimensionTypes;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 
@@ -78,8 +80,11 @@ import org.joml.Quaternionf;
  * text itself is the world's, laid out by the 3DS);</li>
  * <li>{@code other <what>} for anything else (items, blocks, custom geometry).</li>
  * </ul>
- * Floats are raw bits in hex, colours ARGB in hex, matrices JOML's sixteen fields in their own order
- * ({@code m00 m01 m02 m03 m10 ... m33}, column by column). {@code failed <state> <exception>} where
+ * Floats are raw bits in hex, colours ARGB in hex; a {@code <matrix>} is the pose: JOML's sixteen
+ * fields in their own order ({@code m00 m01 m02 m03 m10 ... m33}, column by column), its property
+ * flags in hex, the normal matrix's nine and whether its normals are trusted. With
+ * {@code -Dlcer.vertices}, each model draw is followed by the vertices the game makes of it,
+ * {@code v <x y z u v nx ny nz>}. {@code failed <state> <exception>} where
  * the game couldn't be asked.
  */
 public final class BlockEntityRenders {
@@ -190,10 +195,81 @@ public final class BlockEntityRenders {
 		EntityGeometry.progress("Asked " + renderers.size() + " block entity renderers how " + states + " block states draw");
 	}
 
+	/** {@code PoseStack.Pose}'s one boolean: whether its normals need no normalising. */
+	static final Field TRUSTED = EntityRenders.field(PoseStack.Pose.class, boolean.class);
+	/** Set (the {@code vectors} task sets it) to note the vertices each draw makes, for the parity test. */
+	static final boolean VERTICES = System.getProperty("lcer.vertices") != null;
+
+	/**
+	 * Where a draw goes: the pose matrix and its JOML property flags (which pick JOML's arithmetic
+	 * paths), the normal matrix ({@code m00 m01 m02 m10 ... m22}) and whether its normals are trusted.
+	 */
 	static String matrix(PoseStack pose) {
 		Matrix4f m = pose.last().pose();
-		return EntityGeometry.bits(m.m00(), m.m01(), m.m02(), m.m03(), m.m10(), m.m11(), m.m12(), m.m13(), m.m20(), m.m21(), m.m22(), m.m23(),
-			m.m30(), m.m31(), m.m32(), m.m33());
+		Matrix3f n = pose.last().normal();
+		try {
+			return EntityGeometry.bits(m.m00(), m.m01(), m.m02(), m.m03(), m.m10(), m.m11(), m.m12(), m.m13(), m.m20(), m.m21(), m.m22(), m.m23(),
+				m.m30(), m.m31(), m.m32(), m.m33()) + " " + Integer.toHexString(m.properties()) + " "
+				+ EntityGeometry.bits(n.m00(), n.m01(), n.m02(), n.m10(), n.m11(), n.m12(), n.m20(), n.m21(), n.m22()) + " "
+				+ TRUSTED.getBoolean(pose.last());
+		} catch (IllegalAccessException e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	/** Notes each vertex, {@code v <x y z u v nx ny nz>}, as the model makes them (before any sprite's own UVs). */
+	record Vertices(List<String> draws) implements VertexConsumer {
+		@Override
+		public void addVertex(float x, float y, float z, int colour, float u, float v, int overlay, int light, float nx, float ny, float nz) {
+			draws.add("v " + EntityGeometry.bits(x, y, z, u, v, nx, ny, nz));
+		}
+
+		@Override
+		public VertexConsumer addVertex(float x, float y, float z) {
+			throw new UnsupportedOperationException();
+		}
+
+		@Override
+		public VertexConsumer setColor(int r, int g, int b, int a) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setColor(int colour) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setUv(float u, float v) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setUv1(int u, int v) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setUv2(int u, int v) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setNormal(float x, float y, float z) {
+			return this;
+		}
+
+		@Override
+		public VertexConsumer setLineWidth(float width) {
+			return this;
+		}
+	}
+
+	/** A copy of where `pose` is now, as the game's submit storage keeps it. */
+	static PoseStack at(PoseStack pose) {
+		PoseStack copy = new PoseStack();
+		copy.last().set(pose.last());
+		return copy;
 	}
 
 	static String sprite(TextureAtlasSprite sprite) {
@@ -227,15 +303,21 @@ public final class BlockEntityRenders {
 				+ Integer.toHexString(colour) + " " + matrix(pose));
 			// Posed as the game poses it when it draws.
 			((Model) model).setupAnim(state);
-			for (ModelPart part : model.allParts()) {
-				PartPose at = part.getInitialPose();
-				boolean moved = part.x != at.x() || part.y != at.y() || part.z != at.z() || part.xRot != at.xRot() || part.yRot != at.yRot()
-					|| part.zRot != at.zRot() || part.xScale != at.xScale() || part.yScale != at.yScale() || part.zScale != at.zScale();
-				if (moved || !part.visible || part.skipDraw) {
-					draws.add("pose " + named(part) + " "
-						+ EntityGeometry.bits(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot, part.xScale, part.yScale, part.zScale) + " "
-						+ part.visible + " " + part.skipDraw);
-				}
+			model.allParts().forEach(this::pose);
+			if (VERTICES) {
+				model.renderToBuffer(at(pose), new Vertices(draws), light, overlay, colour);
+			}
+		}
+
+		/** A `pose` line for a part moved off its baked pose or hidden. */
+		void pose(ModelPart part) {
+			PartPose at = part.getInitialPose();
+			boolean moved = part.x != at.x() || part.y != at.y() || part.z != at.z() || part.xRot != at.xRot() || part.yRot != at.yRot()
+				|| part.zRot != at.zRot() || part.xScale != at.xScale() || part.yScale != at.yScale() || part.zScale != at.zScale();
+			if (moved || !part.visible || part.skipDraw) {
+				draws.add("pose " + named(part) + " "
+					+ EntityGeometry.bits(part.x, part.y, part.z, part.xRot, part.yRot, part.zRot, part.xScale, part.yScale, part.zScale) + " "
+					+ part.visible + " " + part.skipDraw);
 			}
 		}
 
@@ -244,6 +326,10 @@ public final class BlockEntityRenders {
 			boolean sheeted, boolean foil, int colour, ModelFeatureRenderer.CrumblingOverlay crumbling, int outline) {
 			draws.add("model " + named(part) + " " + EntityRenders.describe(type) + " " + sprite(sprite) + " "
 				+ Integer.toHexString(colour) + " " + matrix(pose));
+			part.getAllParts().forEach(this::pose);
+			if (VERTICES) {
+				part.render(at(pose), new Vertices(draws), light, overlay, colour);
+			}
 		}
 
 		@Override

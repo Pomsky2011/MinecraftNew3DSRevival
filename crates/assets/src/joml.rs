@@ -77,6 +77,12 @@ pub fn cos_from_sin(sin: f32, angle: f32) -> f32 {
 /// A 3-vector.
 pub type Vec3 = [f32; 3];
 
+/// `Vector3f.normalize()`.
+pub fn normalize([x, y, z]: Vec3) -> Vec3 {
+    let scalar = invsqrt(fma(x, x, fma(y, y, z * z)));
+    [x * scalar, y * scalar, z * scalar]
+}
+
 /// A column-major 4×4 matrix, `m[col][row]` as JOML's `mColRow`, with its property flags.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mat4 {
@@ -417,6 +423,27 @@ impl Mat4 {
         out
     }
 
+    /// `translate(x, y, z)` in place, by JOML's paths: the identity becomes a translation.
+    pub fn translate(&self, [x, y, z]: Vec3) -> Mat4 {
+        if self.properties & IDENTITY != 0 {
+            let mut out = Mat4::identity();
+            out.m[3][..3].copy_from_slice(&[x, y, z]);
+            out.properties = AFFINE | TRANSLATION | ORTHONORMAL;
+            return out;
+        }
+        let a = &self.m;
+        let mut out = *self;
+        for row in 0..4 {
+            out.m[3][row] = fma(
+                a[0][row],
+                x,
+                fma(a[1][row], y, fma(a[2][row], z, a[3][row])),
+            );
+        }
+        out.properties = self.properties & !(PERSPECTIVE | IDENTITY);
+        out
+    }
+
     /// `transformPosition`, by `Vector3f.mulPosition`'s paths.
     pub fn transform_position(&self, [x, y, z]: Vec3) -> Vec3 {
         let m = &self.m;
@@ -556,6 +583,24 @@ impl Mat3 {
         }
     }
 
+    /// `scale(x, y, z)` in place: each column times its factor.
+    pub fn scale(&self, [x, y, z]: Vec3) -> Mat3 {
+        let m = &self.m;
+        Mat3 {
+            m: [
+                [m[0][0] * x, m[0][1] * x, m[0][2] * x],
+                [m[1][0] * y, m[1][1] * y, m[1][2] * y],
+                [m[2][0] * z, m[2][1] * z, m[2][2] * z],
+            ],
+        }
+    }
+
+    /// `transform(x, y, z, dest)` (`Vector3f.mul(Matrix3fc)`).
+    pub fn transform(&self, [x, y, z]: Vec3) -> Vec3 {
+        let m = &self.m;
+        std::array::from_fn(|row| fma(m[0][row], x, fma(m[1][row], y, m[2][row] * z)))
+    }
+
     /// `getEulerAnglesZYX`: the x, y and z angles this rotation is made of.
     pub fn euler_angles_zyx(&self) -> Vec3 {
         let m = &self.m;
@@ -606,6 +651,23 @@ impl Quat {
         z: 0.0,
         w: 1.0,
     };
+
+    /// `new Quaternionf().rotationZYX(z, y, x)`.
+    pub fn rotation_zyx(angle_z: f32, angle_y: f32, angle_x: f32) -> Quat {
+        let sx = sin(angle_x * 0.5);
+        let cx = cos_from_sin(sx, angle_x * 0.5);
+        let sy = sin(angle_y * 0.5);
+        let cy = cos_from_sin(sy, angle_y * 0.5);
+        let sz = sin(angle_z * 0.5);
+        let cz = cos_from_sin(sz, angle_z * 0.5);
+        let (cycz, sysz, sycz, cysz) = (cy * cz, sy * sz, sy * cz, cy * sz);
+        Quat {
+            w: cx * cycz + sx * sysz,
+            x: sx * cycz - cx * sysz,
+            y: cx * sycz + sx * cysz,
+            z: cx * cysz - sx * sycz,
+        }
+    }
 
     pub fn rotate_x(&self, angle: f32) -> Quat {
         let s = sin(angle * 0.5);
