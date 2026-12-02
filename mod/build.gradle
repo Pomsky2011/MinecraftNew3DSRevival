@@ -219,6 +219,17 @@ tasks.register('gameData', JavaExec) {
 	args out.toString()
 }
 
+tasks.register('supportProbe', JavaExec) {
+	group = 'verification'
+	description = "Runs only the support probe (what each block needs beside it to stay) into build/game-data/support.txt."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.SupportProbe'
+	def out = layout.buildDirectory.dir('game-data').get().asFile
+	doFirst { out.mkdirs() }
+	workingDir = out
+	args out.toString()
+}
+
 tasks.register('entityModels', JavaExec) {
 	group = 'verification'
 	description = "Runs the entity model helper lcer-build runs, on the dev classpath, into build/entity-models/."

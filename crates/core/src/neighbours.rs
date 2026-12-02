@@ -8,6 +8,7 @@ use crate::block::{BlockTable, Face, StateId};
 use crate::physics::Blocks;
 use crate::placement::{clockwise, face_name, face_named, set};
 use crate::shapes::{ShapeTable, covers_on_face};
+use crate::support::SupportTable;
 
 /// A position in the world.
 pub type Pos = (i32, i32, i32);
@@ -304,11 +305,20 @@ fn stairs_shape(table: &BlockTable, state: StateId, pos: Pos, blocks: &dyn Block
 pub fn update_shape(
     table: &BlockTable,
     shapes: &ShapeTable,
+    support: &SupportTable,
     state: StateId,
     pos: Pos,
     dir: Face,
     blocks: &dyn Blocks,
 ) -> StateId {
+    // A block that has lost what it needs goes, when the side that asks is updated.
+    let near = |face: Face| {
+        let p = at(pos, face);
+        blocks.state(p.0, p.1, p.2)
+    };
+    if support.goes(state, dir, &near) {
+        return table.default_state(table.block_by_name("minecraft:air").unwrap());
+    }
     if is_wall(table, state) {
         return wall_update(table, shapes, state, pos, dir, blocks);
     }
@@ -369,11 +379,12 @@ pub fn update_shape(
 pub fn settle(
     table: &BlockTable,
     shapes: &ShapeTable,
+    support: &SupportTable,
     state: StateId,
     pos: Pos,
     blocks: &dyn Blocks,
 ) -> StateId {
     UPDATE_ORDER.into_iter().fold(state, |s, dir| {
-        update_shape(table, shapes, s, pos, dir, blocks)
+        update_shape(table, shapes, support, s, pos, dir, blocks)
     })
 }

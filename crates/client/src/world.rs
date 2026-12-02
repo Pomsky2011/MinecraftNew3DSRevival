@@ -17,6 +17,7 @@ use lcer_core::light::Light;
 use lcer_core::physics::Blocks;
 use lcer_core::region::Region;
 use lcer_core::shapes::ShapeTable;
+use lcer_core::support::SupportTable;
 use lcer_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
 
 use crate::data::{self, Atlas};
@@ -31,6 +32,7 @@ pub struct Assets {
     biomes: BiomeTable,
     colormaps: Colormaps,
     shapes: ShapeTable,
+    support: SupportTable,
 }
 
 impl Assets {
@@ -117,6 +119,10 @@ impl Assets {
     pub fn shapes(&self) -> &ShapeTable {
         &self.shapes
     }
+
+    pub fn support(&self) -> &SupportTable {
+        &self.support
+    }
 }
 
 pub fn load_assets() -> Result<Assets, String> {
@@ -135,6 +141,8 @@ pub fn load_assets() -> Result<Assets, String> {
             .map_err(|e| format!("colormaps.bin: {e}"))?,
         shapes: ShapeTable::from_bytes(&read("shapes.bin")?)
             .map_err(|e| format!("shapes.bin: {e}"))?,
+        support: SupportTable::from_bytes(&read("support.bin")?)
+            .map_err(|e| format!("support.bin: {e}"))?,
     })
 }
 

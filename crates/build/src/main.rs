@@ -8,6 +8,7 @@ mod proof;
 mod release;
 mod shapes;
 mod sky;
+mod support;
 mod tags;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -46,8 +47,8 @@ struct Cli {
     /// Development: only rewrite `romfs/sky.bin` and `romfs/clouds.bin` from the jar (vanilla's picture), without any other step.
     #[arg(long)]
     sky_only: bool,
-    /// Development: only rewrite `romfs/shapes.bin` from `blocks.bin` and `game-data/block_info.txt`
-    /// already in `assets/<release>/`.
+    /// Development: only rewrite `romfs/shapes.bin` and `romfs/support.bin` from `blocks.bin` and
+    /// `game-data/` already in `assets/<release>/`.
     #[arg(long)]
     shapes_only: bool,
 }
@@ -589,6 +590,28 @@ fn shapes(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What each block needs beside it to stay, from the helper's dump, as `support.bin` (after
+/// `blocks.bin` and `game-data/`).
+fn support(out: &Path) -> Result<()> {
+    let table = lcer_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
+        .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
+    let text = fs::read_to_string(out.join("game-data/support.txt"))
+        .context("game-data/support.txt (the game-data helper writes it)")?;
+    let (data, report) =
+        support::read(&text, &table).map_err(|e| anyhow::anyhow!("support: {e}"))?;
+    let bytes = postcard::to_stdvec(&data)?;
+    lcer_core::support::SupportTable::from_bytes(&bytes)
+        .map_err(|e| anyhow::anyhow!("support.bin: {e}"))?;
+    fs::write(out.join("romfs/support.bin"), &bytes)?;
+    println!(
+        "Support: {} classes ({} that need more than neighbours), {:.1} KB",
+        report.classes,
+        report.unusable,
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 /// The cloud grid from the picture's alpha, as `clouds.bin`.
 fn clouds_from(png: &[u8], out: &Path) -> Result<()> {
     let image = lcer_assets::image::Image::decode_png(png)?;
@@ -845,7 +868,9 @@ fn main() -> Result<()> {
     }
     if cli.shapes_only {
         let repository = Path::new(REPOSITORY).canonicalize()?;
-        return shapes(&proof, &repository.join("assets").join(&proof.release));
+        let out = repository.join("assets").join(&proof.release);
+        shapes(&proof, &out)?;
+        return support(&out);
     }
     if cli.sky_only {
         let repository = Path::new(REPOSITORY).canonicalize()?;
@@ -892,6 +917,7 @@ fn main() -> Result<()> {
     blocks(&proof, &out)?;
     game_data(&proof, &out)?;
     shapes(&proof, &out)?;
+    support(&out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
     sky(&proof, &out)?;

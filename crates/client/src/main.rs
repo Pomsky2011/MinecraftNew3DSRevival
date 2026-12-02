@@ -429,12 +429,12 @@ fn main() {
                             "minecraft:stone",
                             "minecraft:cobblestone_wall",
                             "minecraft:oak_log",
-                            "minecraft:oak_stairs",
+                            "minecraft:oak_sapling",
                             "minecraft:oak_slab",
                             "minecraft:torch",
                             "minecraft:oak_fence",
                             "minecraft:glass_pane",
-                            "minecraft:iron_bars",
+                            "minecraft:oak_sign",
                         ];
                         world_view = Some(WorldView {
                             sections,
@@ -1769,6 +1769,14 @@ impl WorldView {
         else {
             return;
         };
+        // Not where it couldn't stay (a torch in the air, a sapling on stone).
+        let near = |face: lcer_core::block::Face| {
+            let (dx, dy, dz) = face.offset();
+            self.blocks.state(at.0 + dx, at.1 + dy, at.2 + dz)
+        };
+        if !ctx.assets.support().stays(state, &near) {
+            return;
+        }
         // Not where the player stands.
         if self.walking {
             let body = self.player.bounds();
@@ -1814,7 +1822,14 @@ impl WorldView {
         use lcer_core::neighbours::{UPDATE_ORDER, settle, update_shape};
         use lcer_core::physics::Blocks;
         let table = ctx.assets.table();
-        let settled = settle(table, ctx.assets.shapes(), state, at, &self.blocks);
+        let settled = settle(
+            table,
+            ctx.assets.shapes(),
+            ctx.assets.support(),
+            state,
+            at,
+            &self.blocks,
+        );
         self.set_block(ctx, at, settled);
         let mut queue = std::collections::VecDeque::from([at]);
         let mut changes = 0;
@@ -1828,6 +1843,7 @@ impl WorldView {
                 let new = update_shape(
                     table,
                     ctx.assets.shapes(),
+                    ctx.assets.support(),
                     current,
                     n,
                     dir.opposite(),

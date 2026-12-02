@@ -375,6 +375,8 @@ public final class GameData {
 		creativeTabs(out, registries, ops);
 		EntityGeometry.progress("Blocks' sounds, hardness and shapes");
 		blockInfo(out);
+		EntityGeometry.progress("What each block needs beside it to stay");
+		SupportProbe.write(out, registries);
 		EntityGeometry.progress("Entities, attributes, effects, potions");
 		entities(out);
 		attributes(out);

@@ -19,4 +19,5 @@ pub mod raycast;
 pub mod region;
 pub mod shapes;
 pub mod sky;
+pub mod support;
 pub mod time;
