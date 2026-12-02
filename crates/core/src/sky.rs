@@ -281,17 +281,31 @@ pub fn apply_modifier(modifier: Modifier, base: &Value, argument: &Value) -> Val
     }
 }
 
+/// An attribute a dimension or biome sets: a value to put in place of what is below it, or an
+/// argument for a modifier (swamp water fog reaches 0.85 times as far).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Entry {
+    pub modifier: Modifier,
+    pub argument: Value,
+}
+
+impl Entry {
+    pub fn apply(&self, base: &Value) -> Value {
+        apply_modifier(self.modifier, base, &self.argument)
+    }
+}
+
 /// A dimension's own attributes (its base sky, fog and cloud colours, cloud height...) and the
 /// timelines that play in it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Dimension {
     pub name: String,
-    pub attributes: Vec<(String, Value)>,
+    pub attributes: Vec<(String, Entry)>,
     pub timelines: Vec<String>,
 }
 
 impl Dimension {
-    pub fn attribute(&self, name: &str) -> Option<&Value> {
+    pub fn attribute(&self, name: &str) -> Option<&Entry> {
         self.attributes
             .iter()
             .find(|(n, _)| n == name)
@@ -299,11 +313,24 @@ impl Dimension {
     }
 }
 
+/// A biome's own attributes (a sky or fog colour of its own, how far water fog reaches...).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BiomeAttributes {
+    pub name: String,
+    /// The visual ones (colours, distances); the rest (music, particles) aren't the sky's.
+    pub attributes: Vec<(String, Entry)>,
+    /// Whether the biome has any attributes at all: one that does has a map of its own in the
+    /// game, one that doesn't shares the empty map, which matters to how weights add up.
+    pub has_attributes: bool,
+}
+
 /// Everything the sky needs from the jar: `sky.bin`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SkyData {
     pub timelines: Vec<Timeline>,
     pub dimensions: Vec<Dimension>,
+    /// Every biome, by name order.
+    pub biomes: Vec<BiomeAttributes>,
 }
 
 impl SkyData {
@@ -317,5 +344,212 @@ impl SkyData {
 
     pub fn dimension(&self, name: &str) -> Option<&Dimension> {
         self.dimensions.iter().find(|d| d.name == name)
+    }
+}
+
+/// What an attribute is when nothing sets it, and the range its value is held to, for the visual
+/// attributes (code constants in the game, not data; `tests/sky_environment_vanilla.rs` checks them
+/// against it).
+pub fn attribute_default(attribute: &str) -> Option<Value> {
+    use Value::{Colour, Float, Name};
+    Some(match attribute {
+        "minecraft:visual/fog_color" => Colour(0),
+        "minecraft:visual/fog_start_distance" => Float(0.0),
+        "minecraft:visual/fog_end_distance" => Float(1024.0),
+        "minecraft:visual/sky_fog_end_distance" => Float(512.0),
+        "minecraft:visual/cloud_fog_end_distance" => Float(2048.0),
+        "minecraft:visual/water_fog_color" => Colour(-16448205),
+        "minecraft:visual/water_fog_start_distance" => Float(-8.0),
+        "minecraft:visual/water_fog_end_distance" => Float(96.0),
+        "minecraft:visual/sky_color" => Colour(0),
+        "minecraft:visual/sunrise_sunset_color" => Colour(0),
+        "minecraft:visual/cloud_color" => Colour(0),
+        "minecraft:visual/cloud_height" => Float(192.33),
+        "minecraft:visual/sun_angle"
+        | "minecraft:visual/moon_angle"
+        | "minecraft:visual/star_angle"
+        | "minecraft:visual/star_brightness" => Float(0.0),
+        "minecraft:visual/moon_phase" => Name("full_moon".into()),
+        "minecraft:visual/sky_light_color" => Colour(-1),
+        "minecraft:visual/sky_light_factor" => Float(1.0),
+        "minecraft:gameplay/sky_light_level" => Float(15.0),
+        _ => return None,
+    })
+}
+
+/// The range an attribute's value is clamped to (`AttributeRange.sanitize`).
+fn attribute_range(attribute: &str) -> Option<(f32, f32)> {
+    match attribute {
+        "minecraft:visual/fog_end_distance"
+        | "minecraft:visual/sky_fog_end_distance"
+        | "minecraft:visual/cloud_fog_end_distance"
+        | "minecraft:visual/water_fog_end_distance" => Some((0.0, f32::INFINITY)),
+        "minecraft:visual/star_brightness" | "minecraft:visual/sky_light_factor" => {
+            Some((0.0, 1.0))
+        }
+        "minecraft:gameplay/sky_light_level" => Some((0.0, 15.0)),
+        _ => None,
+    }
+}
+
+fn sanitize(attribute: &str, value: Value) -> Value {
+    match (attribute_range(attribute), &value) {
+        (Some((min, max)), Value::Float(f)) => Value::Float(if *f >= min && *f <= max {
+            *f
+        } else {
+            mth::clamp(*f, min, max)
+        }),
+        _ => value,
+    }
+}
+
+/// How two values of an attribute blend between places (`AttributeType.spatialLerp`).
+fn spatial_lerp(f: f32, from: &Value, to: &Value) -> Value {
+    let lerp = match from {
+        Value::Float(_) => Lerp::Float,
+        Value::Colour(_) => Lerp::Colour,
+        Value::Bool(_) | Value::Name(_) => Lerp::Step(0.5),
+    };
+    lerp_value(lerp, f, from, to)
+}
+
+/// The biomes round a point, weighted: what `SpatialAttributeInterpolator` collects. A biome with
+/// attributes counts as itself; the game shares one empty attribute map between all the others, so
+/// those count as one (`None`).
+#[derive(Clone, Debug, Default)]
+pub struct Blend {
+    weights: Vec<(Option<usize>, f64)>,
+}
+
+impl Blend {
+    pub fn clear(&mut self) {
+        self.weights.clear();
+    }
+
+    pub fn accumulate(&mut self, weight: f64, biome: Option<usize>) {
+        match self.weights.iter_mut().find(|(b, _)| *b == biome) {
+            Some((_, w)) => *w += weight,
+            None => self.weights.push((biome, weight)),
+        }
+    }
+
+    /// The blend round the point `position`, sampling `biome_at(quart x, y, z)`, the biome in each
+    /// four-block cell, which is `Some(index into SkyData::biomes)` for one with attributes.
+    pub fn around(
+        position: [f64; 3],
+        mut biome_at: impl FnMut(i32, i32, i32) -> Option<usize>,
+    ) -> Blend {
+        let mut blend = Blend::default();
+        gaussian(
+            position.map(|c| c * 0.25),
+            |x, y, z| biome_at(x, y, z),
+            |w, b| blend.accumulate(w, b),
+        );
+        blend
+    }
+}
+
+/// `GaussianSampler.sample`: a 6 by 6 by 6 kernel of weights round `at`, in the game's order.
+pub fn gaussian<V>(
+    at: [f64; 3],
+    mut sample: impl FnMut(i32, i32, i32) -> V,
+    mut accumulate: impl FnMut(f64, V),
+) {
+    const KERNEL: [f64; 7] = [0.0, 1.0, 4.0, 6.0, 4.0, 1.0, 0.0];
+    let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
+    let p = at.map(|c| c - 0.5);
+    let (i, j, k) = (
+        p[0].floor() as i32,
+        p[1].floor() as i32,
+        p[2].floor() as i32,
+    );
+    let (d, e, f) = (
+        p[0] - f64::from(i),
+        p[1] - f64::from(j),
+        p[2] - f64::from(k),
+    );
+    for l in 0..6 {
+        let g = lerp(f, KERNEL[l + 1], KERNEL[l]);
+        let m = k - 2 + l as i32;
+        for n in 0..6 {
+            let h = lerp(d, KERNEL[n + 1], KERNEL[n]);
+            let o = i - 2 + n as i32;
+            for q in 0..6 {
+                let y = lerp(e, KERNEL[q + 1], KERNEL[q]);
+                let r = j - 2 + q as i32;
+                accumulate(h * y * g, sample(o, r, m));
+            }
+        }
+    }
+}
+
+/// A dimension's sky as the game's attribute system gives it: an attribute's default, the
+/// dimension's own value, the biomes round the viewer blended in, then each timeline that plays
+/// there, in order.
+pub struct Environment<'a> {
+    pub data: &'a SkyData,
+    pub dimension: &'a Dimension,
+}
+
+impl Environment<'_> {
+    /// `attribute` at day time `day_time`, with the biomes of `blend` (none: only what the dimension
+    /// and the timelines say).
+    pub fn value(&self, attribute: &str, day_time: i64, blend: Option<&Blend>) -> Option<Value> {
+        let mut value = attribute_default(attribute)?;
+        if let Some(own) = self.dimension.attribute(attribute) {
+            value = own.apply(&value);
+        }
+        if let Some(blend) = blend {
+            value = self.blend_biomes(attribute, value, blend);
+        }
+        for name in &self.dimension.timelines {
+            let Some(timeline) = self.data.timeline(name) else {
+                continue;
+            };
+            if let Some(track) = timeline.track(attribute) {
+                value = track.apply(timeline.period, day_time, &value);
+            }
+        }
+        Some(sanitize(attribute, value))
+    }
+
+    fn biome_value(&self, biome: Option<usize>, attribute: &str, base: &Value) -> Value {
+        biome
+            .and_then(|b| {
+                self.data.biomes[b]
+                    .attributes
+                    .iter()
+                    .find(|(n, _)| n == attribute)
+            })
+            .map_or_else(|| base.clone(), |(_, entry)| entry.apply(base))
+    }
+
+    fn blend_biomes(&self, attribute: &str, base: Value, blend: &Blend) -> Value {
+        match blend.weights.as_slice() {
+            [] => base,
+            [(biome, _)] => self.biome_value(*biome, attribute, &base),
+            weights => {
+                let mut total = 0.0;
+                let mut result: Option<Value> = None;
+                for (biome, weight) in weights {
+                    let v = self.biome_value(*biome, attribute, &base);
+                    total += weight;
+                    result = Some(match result {
+                        None => v,
+                        Some(so_far) => spatial_lerp((weight / total) as f32, &so_far, &v),
+                    });
+                }
+                result.unwrap()
+            }
+        }
+    }
+}
+
+impl SkyData {
+    /// The biome with attributes called `name`, if any.
+    pub fn biome_index(&self, name: &str) -> Option<usize> {
+        self.biomes
+            .iter()
+            .position(|b| b.name == name && b.has_attributes)
     }
 }

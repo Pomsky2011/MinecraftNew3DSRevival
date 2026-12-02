@@ -6,12 +6,48 @@
 use std::collections::BTreeSet;
 
 use lcer_assets::source::Source;
-use lcer_core::sky::{Dimension, Easing, Lerp, Modifier, SkyData, Timeline, Track, Value};
+use lcer_core::sky::{
+    BiomeAttributes, Dimension, Easing, Entry, Lerp, Modifier, SkyData, Timeline, Track, Value,
+};
 use serde_json::Value as Json;
 
 const TIMELINES: &str = "data/minecraft/timeline/";
 const DIMENSIONS: &str = "data/minecraft/dimension_type/";
 const TAGS: &str = "data/minecraft/tags/timeline/";
+const BIOMES: &str = "data/minecraft/worldgen/biome/";
+
+/// Visual attributes that aren't plain values and aren't the sky's; any other visual one that isn't
+/// plain fails the build.
+const NOT_THE_SKY: [&str; 2] = [
+    "minecraft:visual/ambient_particles",
+    "minecraft:visual/default_dripstone_particle",
+];
+
+/// The visual attributes of an `attributes` object: each a plain value, or a modifier with its
+/// argument.
+fn attributes(path: &str, json: Option<&Json>) -> Result<Vec<(String, Entry)>, String> {
+    let mut out = Vec::new();
+    for (key, v) in json.and_then(Json::as_object).into_iter().flatten() {
+        let at = |e: String| format!("{path}: {key}: {e}");
+        let (modifier, plain) = match v.as_object().filter(|o| o.contains_key("modifier")) {
+            Some(o) => (
+                modifier(o.get("modifier")).map_err(&at)?,
+                o.get("argument").ok_or_else(|| at("no argument".into()))?,
+            ),
+            None => (Modifier::Override, v),
+        };
+        match value(key, plain).map_err(&at)? {
+            Some(argument) => out.push((key.clone(), Entry { modifier, argument })),
+            None if key.starts_with("minecraft:visual/")
+                && !NOT_THE_SKY.contains(&key.as_str()) =>
+            {
+                return Err(at("isn't a value, which isn't modelled".into()));
+            }
+            None => {}
+        }
+    }
+    Ok(out)
+}
 
 fn json(source: &dyn Source, path: &str) -> Result<Json, String> {
     let bytes = source
@@ -188,17 +224,7 @@ pub fn read(source: &dyn Source) -> Result<SkyData, String> {
             continue;
         };
         let json = json(source, path)?;
-        let mut attributes = Vec::new();
-        for (key, v) in json
-            .get("attributes")
-            .and_then(Json::as_object)
-            .into_iter()
-            .flatten()
-        {
-            if let Some(v) = value(key, v).map_err(|e| format!("{path}: {key}: {e}"))? {
-                attributes.push((key.clone(), v));
-            }
-        }
+        let attributes = attributes(path, json.get("attributes"))?;
         let mut timelines = Vec::new();
         match json.get("timelines") {
             None => {}
@@ -215,5 +241,23 @@ pub fn read(source: &dyn Source) -> Result<SkyData, String> {
             timelines,
         });
     }
+    let mut biomes = Vec::new();
+    for path in &files {
+        let Some(name) = path
+            .strip_prefix(BIOMES)
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let json = json(source, path)?;
+        let own = json.get("attributes");
+        biomes.push(BiomeAttributes {
+            name: format!("minecraft:{name}"),
+            attributes: attributes(path, own)?,
+            has_attributes: own.and_then(Json::as_object).is_some_and(|o| !o.is_empty()),
+        });
+    }
+    biomes.sort_by(|a, b| a.name.cmp(&b.name));
+    data.biomes = biomes;
     Ok(data)
 }

@@ -127,6 +127,16 @@ tasks.register('skyVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('skyEnvironmentVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's attribute system over a made-up biome field for crates/core/tests/sky_environment_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.vectors.SkyEnvironmentVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors")
+	doFirst { out.mkdirs() }
+	args out.path
+}
+
 tasks.register('skinVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes the game's skin processing of noise skins for crates/assets/tests/skin_vanilla.rs."
