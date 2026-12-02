@@ -666,6 +666,24 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   dumps are converted to the app's binary tables by the step that first needs them. After the
   player installs this mod build and exports a fresh proof (it pins the jar's SHA-256), nothing
   here needs the mod again; a new release needs only its own run.
+- 2026-12-02 (user): **step 5 (a), sky and time**, decided: the game keeps the sky as data in the
+  jar (1.21.11's environment attributes: `dimension_type/*.json` `attributes` for sky, fog and cloud
+  colour and cloud height; each biome's `attributes`; `timeline/day.json` and `moon.json` as
+  keyframe tracks with easing and a modifier per attribute: sun, moon and star angle, sky and fog
+  colour multipliers, star brightness, sunrise/sunset colour, cloud colour, sky light level, factor
+  and colour). `lcer-build` reads that data; `core::sky` samples it as the game does (bit-exact,
+  checked against the game's own attribute system on sampled ticks, as the movement was). Pieces,
+  in order: **a1** the day clock and sampling (`core::sky`, `core::time`; parity vectors);
+  **a2** the sky dome, sky and fog colour, the sunrise glow, sun, moon (phases from the `moon`
+  timeline), stars (the game's fixed-seed layout); **a3** hardware fog on the PICA200's fog unit
+  from the game's colours (start and end from the view distance as the game sets them; water and
+  lava have their own) and the night's darkening of the world by the game's sky light level, factor
+  and colour (no brightness tweak; the lighter night the user declined); **a4** clouds, **3D only**
+  (the game's "Fancy": no setting for flat or off), scrolling by the game's rules at the dimension's
+  cloud height (192.33 in the Overworld), tinted by the timeline. Time runs at 20 ticks a second (a
+  day is 24000), with a debug dial: set dawn, noon, dusk, midnight, or run 60x. Weather (rain,
+  thunder, their sky darkening) waits for ticking; the Nether has no sky and the End its own, so
+  both wait for dimensions, but the data path takes any dimension's attributes.
 
 ## 14. Steps
 
