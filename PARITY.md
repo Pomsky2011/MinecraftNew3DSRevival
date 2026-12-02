@@ -26,7 +26,7 @@ Mojang fixed or introduced the bug; the build base decides whether an entry appl
 
 | Behaviour | Java | Releases | Why |
 | --- | --- | --- | --- |
-| Two streamed sounds at once (music, discs); a third is dropped | 8 | 1.13– | Each is a Vorbis decode on an 804 MHz core; to revisit once measured on hardware |
+| Three streamed sounds at once (music, the underwater loop, a biome's loop, discs); a fourth is dropped | 8 | 1.13– | Each is a Vorbis decode on an 804 MHz core; to revisit once measured on hardware |
 | Audio above about 16 kHz is lost | Device's rate | 1.13– | The DSP mixes at 32.7 kHz, so effects are stored at that rate |
 | A file that any event streams is always streamed | Per entry | 1.13– | Each file is stored one way only |
 | The world is 8192 by 8192 blocks in every dimension with a hard edge (the Nether and the End as wide as the Overworld) | Unbounded in x and z (30 million out) | 1.13– | Storage and generation on the SD card and the 3DS; the world-generation milestone (`DESIGN.md` §13, 2026-12-02) | 
@@ -36,3 +36,4 @@ Mojang fixed or introduced the bug; the build base decides whether an entry appl
 | The sky's own fade to the fog colour (the disc and the dark disc under the horizon) reaches the sky fog attribute's 512 blocks, not the render distance | The render distance, if less | 1.13– | Only a few chunks are loaded, so the game's rule would turn the whole dome fog-coloured within about 32 blocks; goes when the world streams chunks |
 | Under the camera is a mirror of the sky disc (the sky carried on below the horizon), always drawn, not the game's black dark disc that shows only below y = 63 | The dark disc | 1.13– | The world ends at the loaded chunks, so the lower half would be plain fog colour past them; goes when the world streams chunks |
 | The clouds reach `cloud_range` chunks (16 by default), fade by distance across the ground, not in three dimensions, and are drawn behind the terrain with the sky (no depth test against it), so terrain above the cloud layer never sits inside one | 128 chunks | 1.13– | Building and drawing a 128-chunk layer is far beyond the 3DS; the game's `cloudRange` default would be about 90 thousand cells |
+| At most 2048 particles at once (the oldest go first) | 16384 a kind | 1.13– | Each is a quad rebuilt every frame; a block breaks into 64, so this is 32 broken blocks' worth at once |

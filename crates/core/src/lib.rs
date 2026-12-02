@@ -15,6 +15,7 @@ pub mod mth;
 pub mod music;
 pub mod nbt;
 pub mod neighbours;
+pub mod particles;
 pub mod physics;
 pub mod placement;
 pub mod random;

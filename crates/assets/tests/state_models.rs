@@ -74,3 +74,42 @@ fn matches_the_runtime_selection_for_every_state() {
     let again = StateModels::from_bytes(&matched.to_bytes()).unwrap();
     assert_eq!(again, matched);
 }
+
+/// The texture each block's bits show: a block's own model's `particle` (grass shows dirt, the
+/// stairs and fences their planks, a multipart fence its post's).
+#[test]
+fn particle_textures_are_the_models_own() {
+    let (Ok(models), Ok(blocks), Ok(index)) = (
+        std::fs::read(format!("{ROMFS}/models.bin")),
+        std::fs::read(format!("{ROMFS}/blocks.bin")),
+        std::fs::read_to_string(format!("{ROMFS}/atlases/blocks.json")),
+    ) else {
+        eprintln!("note: no models.bin/blocks.bin/atlases/blocks.json in {ROMFS}; run lcer-build");
+        return;
+    };
+    let models = ModelData::from_bytes(&models).unwrap();
+    let table = BlockTable::from_bytes(&blocks).unwrap();
+    let matched = StateModels::build(&table, &models);
+    let index: serde_json::Value = serde_json::from_str(&index).unwrap();
+    let sprites = index["sprites"].as_array().unwrap();
+    let particle = |name: &str| {
+        let state = table.default_state(table.block_by_name(name).unwrap());
+        match matched.particle(state) {
+            lcer_assets::modeldata::SpriteRef::Blocks(i) => {
+                sprites[i as usize]["id"].as_str().unwrap().to_string()
+            }
+            other => format!("{other:?}"),
+        }
+    };
+    // Resource packs rename textures (the user's vary stone's), so by what they are made of.
+    let has = |name: &str, part: &str| {
+        let got = particle(name);
+        assert!(got.contains(part), "{name}: {got}");
+    };
+    has("minecraft:stone", "stone");
+    has("minecraft:grass_block", "dirt");
+    has("minecraft:oak_stairs", "oak_planks");
+    has("minecraft:oak_fence", "oak_planks");
+    has("minecraft:torch", "torch");
+    has("minecraft:water", "water_still");
+}

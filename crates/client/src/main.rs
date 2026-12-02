@@ -9,6 +9,7 @@ mod clouddraw;
 mod controls;
 mod data;
 mod net;
+mod particledraw;
 mod probe;
 mod selection;
 mod skydraw;
@@ -442,6 +443,9 @@ fn main() {
                             edit: built.edit,
                             rules: lcer_core::placement::Rules::builtin(),
                             cues: Vec::new(),
+                            particles: Default::default(),
+                            particle_seeds: lcer_core::random::JavaRandom::new(frame_seed()),
+                            particle_draw: Default::default(),
                             audio: Vec::new(),
                             music: lcer_core::music::MusicManager::new(frame_seed()),
                             ambience: lcer_core::ambience::Ambience::new(
@@ -730,6 +734,24 @@ fn main() {
                 };
                 let vertices = selection::vertices(view.outline, &boxes, eye);
                 view.mark.prepare(&vertices, &attributes);
+                // The bits of broken blocks, facing the camera.
+                let (sy, cy) = view.yaw.sin_cos();
+                let (sp, cp) = view.pitch.sin_cos();
+                let particle_view = particledraw::View {
+                    origin: view.origin,
+                    right: [cy, 0.0, -sy],
+                    up: [sp * sy, cp, sp * cy],
+                    partial: view.clock.partial(),
+                };
+                let pages = particledraw::vertices(
+                    &view.particles.list,
+                    &particle_view,
+                    world_assets.as_ref().unwrap(),
+                    &blocks,
+                    &view.blocks,
+                    view.edit.light(),
+                );
+                view.particle_draw.prepare(pages, &attributes);
             }
             let (left_eye, right_eye) = world_eyes(view.fov());
             let (left_sky, right_sky) = sky_eyes(view.fov());
@@ -905,6 +927,34 @@ fn main() {
                                     .draw_arrays(buffer::Primitive::Triangles, info, None)
                                     .unwrap();
                             }
+                        }
+                    }
+                    // The bits of broken blocks: cut out, lit and fogged as the terrain, both sides.
+                    if !view.particle_draw.current().is_empty() {
+                        frame.set_texenvs(&[textured.clone(), light.clone(), fog.clone()]);
+                        frame.set_cull_face(CullMode::None);
+                        // SAFETY: plain state calls within the frame.
+                        unsafe {
+                            citro3d_sys::C3D_DepthTest(
+                                true,
+                                ctru_sys::GPU_GEQUAL,
+                                ctru_sys::GPU_WRITE_ALL,
+                            );
+                            citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 127);
+                            citro3d_sys::C3D_AlphaBlend(
+                                ctru_sys::GPU_BLEND_ADD,
+                                ctru_sys::GPU_BLEND_ADD,
+                                ctru_sys::GPU_ONE,
+                                ctru_sys::GPU_ZERO,
+                                ctru_sys::GPU_ONE,
+                                ctru_sys::GPU_ZERO,
+                            );
+                        }
+                        for (page, info) in view.particle_draw.current() {
+                            frame.bind_texture(TextureIndex::Texture0, &blocks.pages[*page]);
+                            frame
+                                .draw_arrays(buffer::Primitive::Triangles, info, None)
+                                .unwrap();
                         }
                     }
                     // The mark on the block aimed at, over everything, tested against the terrain.
@@ -1600,6 +1650,10 @@ struct WorldView {
     rules: lcer_core::placement::Rules,
     /// Sounds made this frame, for the main loop to play: event, volume, pitch, where.
     cues: Vec<Cue>,
+    /// The bits of broken blocks, what their randoms are seeded from, and their buffers.
+    particles: lcer_core::particles::Particles,
+    particle_seeds: lcer_core::random::JavaRandom,
+    particle_draw: particledraw::ParticleDraw,
     /// What the music and the ambience asked for this frame, for the main loop.
     audio: Vec<AudioAction>,
     music: lcer_core::music::MusicManager,
@@ -1773,6 +1827,10 @@ impl WorldView {
             self.sky
                 .tick(fast, self.walking && self.player.eye_in_water());
             self.tick_audio();
+            self.particles.tick(&Env {
+                table: ctx.assets.table(),
+                blocks: &self.blocks,
+            });
             self.interact(held, controls, ctx);
         }
     }
@@ -1840,6 +1898,27 @@ impl WorldView {
             {
                 let cue = ctx.assets.block_sounds().broken(old);
                 self.cue(cue, hit.block);
+                // The bits it breaks into, over its outline (level event 2001).
+                let (x, y, z) = hit.block;
+                let boxes = ctx.assets.shapes().outline(old, x, z);
+                let tint = self.edit.particle_tint(
+                    &self.blocks,
+                    ctx.models,
+                    ctx.assets,
+                    ctx.atlas,
+                    old,
+                    hit.block,
+                );
+                let mut bits = Vec::new();
+                lcer_core::particles::destroy(
+                    &boxes,
+                    old,
+                    (x, y, z),
+                    tint,
+                    &mut self.particle_seeds,
+                    &mut bits,
+                );
+                self.particles.add(bits);
             }
             self.edit_block(ctx, hit.block, air);
         }

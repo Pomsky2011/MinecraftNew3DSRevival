@@ -36,6 +36,9 @@ pub struct Quad {
 pub struct Baked {
     pub quads: Vec<Quad>,
     pub ambient_occlusion: bool,
+    /// The `particle` texture (`None`: unresolved, the missing texture), which bits of the block
+    /// show when it breaks.
+    pub particle: Option<Id>,
 }
 
 // ---- The cube's 48 symmetries (`OctahedralGroup`) ----
@@ -310,6 +313,7 @@ impl Models {
         Baked {
             quads: bake_elements(&elements, &textures, state),
             ambient_occlusion,
+            particle: textures.get("particle").cloned(),
         }
     }
 

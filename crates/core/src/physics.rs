@@ -98,7 +98,7 @@ pub struct Aabb {
 }
 
 impl Aabb {
-    fn moved(self, v: Vec3) -> Aabb {
+    pub fn moved(self, v: Vec3) -> Aabb {
         Aabb {
             min: [self.min[X] + v.x, self.min[Y] + v.y, self.min[Z] + v.z],
             max: [self.max[X] + v.x, self.max[Y] + v.y, self.max[Z] + v.z],
@@ -275,6 +275,100 @@ fn collide_with_shapes(v: Vec3, aabb: &Aabb, shapes: &[Shape]) -> Vec3 {
         }
     }
     moved
+}
+
+/// The blocks' collision shapes that touch `aabb` (`BlockCollisions`), each moved to its place.
+/// `fall_distance` is the body's, for powder snow (none: a body without one, like a particle, which
+/// powder snow doesn't hold).
+fn block_collisions(
+    env: &Env,
+    aabb: &Aabb,
+    fall_distance: Option<f64>,
+) -> Vec<(i32, i32, i32, Shape)> {
+    let lo = [X, Y, Z].map(|a| (aabb.min[a] - 1.0E-7).floor() as i32 - 1);
+    let hi = [X, Y, Z].map(|a| (aabb.max[a] + 1.0E-7).floor() as i32 + 1);
+    let mut found = Vec::new();
+    for z in lo[2]..=hi[2] {
+        for y in lo[1]..=hi[1] {
+            for x in lo[0]..=hi[0] {
+                // How many of the three coordinates lie on the outer ring.
+                let ring = i32::from(x == lo[0] || x == hi[0])
+                    + i32::from(y == lo[1] || y == hi[1])
+                    + i32::from(z == lo[2] || z == hi[2]);
+                if ring == 3 {
+                    continue;
+                }
+                let Some(state) = env.blocks.state(x, y, z) else {
+                    continue;
+                };
+                let boxes = &env.table.physics(state).boxes;
+                // Powder snow holds up a body that has fallen far enough, and lets the rest through.
+                let falling_snow = [[0.0, 0.0, 0.0, 1.0, f64::from(0.9_f32), 1.0]];
+                let boxes: &[[f64; 6]] =
+                    if env.table.name(env.table.block_of(state)) == "minecraft:powder_snow" {
+                        if fall_distance.is_some_and(|d| d > 2.5) {
+                            &falling_snow
+                        } else {
+                            &[]
+                        }
+                    } else {
+                        boxes
+                    };
+                if boxes.is_empty() {
+                    continue;
+                }
+                // The ring holds only what reaches out of its own block.
+                let large = boxes
+                    .iter()
+                    .any(|b| (0..3).any(|a| b[a] < 0.0 || b[a + 3] > 1.0));
+                if (ring == 1 && !large) || ring == 2 {
+                    continue;
+                }
+                let at = [f64::from(x), f64::from(y), f64::from(z)];
+                let shape: Shape = boxes
+                    .iter()
+                    .map(|b| {
+                        [
+                            b[0] + at[0],
+                            b[1] + at[1],
+                            b[2] + at[2],
+                            b[3] + at[0],
+                            b[4] + at[1],
+                            b[5] + at[2],
+                        ]
+                    })
+                    .collect();
+                let full_block = boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+                let touches = if full_block {
+                    aabb.intersects_cell(x, y, z)
+                } else {
+                    shape.iter().any(|b| aabb.intersects(b))
+                };
+                if touches {
+                    found.push((x, y, z, shape));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// `Entity.collideBoundingBox` for a body with no entity (a particle): `movement` cut short by the
+/// blocks round `aabb`, with no step up.
+pub fn collide_box(env: &Env, aabb: &Aabb, movement: Vec3) -> Vec3 {
+    let shapes: Vec<Shape> = block_collisions(
+        env,
+        &aabb.expand_towards([movement.x, movement.y, movement.z]),
+        None,
+    )
+    .into_iter()
+    .map(|(_, _, _, shape)| shape)
+    .collect();
+    if movement.length_sqr() == 0.0 {
+        movement
+    } else {
+        collide_with_shapes(movement, aabb, &shapes)
+    }
 }
 
 /// What the player is doing with the keys, as the game's `Input`.
@@ -568,72 +662,7 @@ impl Player {
 
     /// The block collision shapes that touch `aabb`, in the order the game finds them.
     fn block_collisions(&self, env: &Env, aabb: &Aabb) -> Vec<(i32, i32, i32, Shape)> {
-        let lo = [X, Y, Z].map(|a| (aabb.min[a] - 1.0E-7).floor() as i32 - 1);
-        let hi = [X, Y, Z].map(|a| (aabb.max[a] + 1.0E-7).floor() as i32 + 1);
-        let mut found = Vec::new();
-        for z in lo[2]..=hi[2] {
-            for y in lo[1]..=hi[1] {
-                for x in lo[0]..=hi[0] {
-                    // How many of the three coordinates lie on the outer ring.
-                    let ring = i32::from(x == lo[0] || x == hi[0])
-                        + i32::from(y == lo[1] || y == hi[1])
-                        + i32::from(z == lo[2] || z == hi[2]);
-                    if ring == 3 {
-                        continue;
-                    }
-                    let Some(state) = env.blocks.state(x, y, z) else {
-                        continue;
-                    };
-                    let boxes = &env.table.physics(state).boxes;
-                    // Powder snow holds up a body that has fallen far enough, and lets the rest through.
-                    let falling_snow = [[0.0, 0.0, 0.0, 1.0, f64::from(0.9_f32), 1.0]];
-                    let boxes: &[[f64; 6]] = if Self::is_named(env, state, "minecraft:powder_snow")
-                    {
-                        if self.fall_distance > 2.5 {
-                            &falling_snow
-                        } else {
-                            &[]
-                        }
-                    } else {
-                        boxes
-                    };
-                    if boxes.is_empty() {
-                        continue;
-                    }
-                    // The ring holds only what reaches out of its own block.
-                    let large = boxes
-                        .iter()
-                        .any(|b| (0..3).any(|a| b[a] < 0.0 || b[a + 3] > 1.0));
-                    if (ring == 1 && !large) || ring == 2 {
-                        continue;
-                    }
-                    let at = [f64::from(x), f64::from(y), f64::from(z)];
-                    let shape: Shape = boxes
-                        .iter()
-                        .map(|b| {
-                            [
-                                b[0] + at[0],
-                                b[1] + at[1],
-                                b[2] + at[2],
-                                b[3] + at[0],
-                                b[4] + at[1],
-                                b[5] + at[2],
-                            ]
-                        })
-                        .collect();
-                    let full_block = boxes.len() == 1 && boxes[0] == [0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
-                    let touches = if full_block {
-                        aabb.intersects_cell(x, y, z)
-                    } else {
-                        shape.iter().any(|b| aabb.intersects(b))
-                    };
-                    if touches {
-                        found.push((x, y, z, shape));
-                    }
-                }
-            }
-        }
-        found
+        block_collisions(env, aabb, Some(self.fall_distance))
     }
 
     fn shapes_touching(&self, env: &Env, aabb: &Aabb) -> Vec<Shape> {

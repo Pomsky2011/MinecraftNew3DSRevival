@@ -12,10 +12,10 @@ use lcer_core::block::{BlockId, BlockTable, StateId};
 use lcer_core::random::JavaRandom;
 use serde::{Deserialize, Serialize};
 
-use crate::modeldata::{BlockStateData, Choice, ModelData, pick};
+use crate::modeldata::{BlockStateData, Choice, ModelData, SpriteRef, pick};
 
 /// Bumped when the shape changes.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// What a state draws. Many states share one.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -32,6 +32,10 @@ pub struct StateModels {
     /// Per state, the index of its shape.
     pub states: Vec<u32>,
     pub shapes: Vec<Shape>,
+    /// Per state, the texture the bits of it show when it breaks (`BlockStateModel.particleIcon`):
+    /// the first model of its variant, or of the first part of a multipart file whether or not
+    /// that part applies.
+    pub particles: Vec<SpriteRef>,
 }
 
 impl StateModels {
@@ -58,10 +62,21 @@ impl StateModels {
                     let p = properties.iter().position(|p| p.name == name)?;
                     Some(properties[p].values[table.value(state, p)].as_str())
                 };
-                let shape = match files.get(table.name(block)) {
+                let file = files.get(table.name(block));
+                let shape = match file {
                     Some(file) => shape_of(file, &value),
                     None => Shape::default(),
                 };
+                let first = file.and_then(|file| match (shape.multipart, shape.parts.first()) {
+                    (false, Some(choices)) => choices.first(),
+                    _ => file
+                        .multipart
+                        .first()
+                        .and_then(|(_, choices)| choices.first()),
+                });
+                out.particles.push(first.map_or(SpriteRef::Missing, |c| {
+                    models.models[c.model as usize].particle
+                }));
                 let next = seen.len() as u32;
                 let index = *seen.entry(shape.clone()).or_insert_with(|| {
                     out.shapes.push(shape);
@@ -71,6 +86,14 @@ impl StateModels {
             }
         }
         out
+    }
+
+    /// The texture the bits of `state` show when it breaks.
+    pub fn particle(&self, state: StateId) -> SpriteRef {
+        self.particles
+            .get(state.0 as usize)
+            .copied()
+            .unwrap_or(SpriteRef::Missing)
     }
 
     /// The baked models `state` draws at a position whose random is `random`: the same picks, in

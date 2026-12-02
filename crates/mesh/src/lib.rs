@@ -15,7 +15,7 @@ use lcer_core::biome::{BiomeId, BiomeTable};
 use lcer_core::block::{BlockTable, Face, Layer, StateId, flags};
 use lcer_core::random::{JavaRandom, position_seed};
 
-pub use colour::Colormaps;
+pub use colour::{Colormaps, tint};
 pub use fluid::FluidSprites;
 pub use window::ChunkWindow;
 

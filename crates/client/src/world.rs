@@ -122,6 +122,10 @@ impl Assets {
         &self.shapes
     }
 
+    pub fn states(&self) -> &StateModels {
+        &self.states
+    }
+
     pub fn support(&self) -> &SupportTable {
         &self.support
     }
@@ -548,6 +552,27 @@ impl Edit {
     /// The world's light, as kept up to date.
     pub fn light(&self) -> &Light {
         &self.light
+    }
+
+    /// The colour the bits of `state` broken at `at` are tinted (`BlockColors.getColor`, tint 0, as
+    /// the game's terrain particles take it; none for grass blocks, whose tint is only their top's).
+    pub fn particle_tint(
+        &self,
+        blocks: &ChunkBlocks,
+        models: &ModelData,
+        assets: &Assets,
+        atlas: &Atlas,
+        state: StateId,
+        (x, y, z): (i32, i32, i32),
+    ) -> Option<[f32; 3]> {
+        if assets.blocks.name(assets.blocks.block_of(state)) == "minecraft:grass_block" {
+            return None;
+        }
+        let window =
+            ChunkWindow::with_biomes(&assets.blocks, &blocks.chunks, &self.light, &blocks.biomes)
+                .ok()?;
+        let mesh = mesh_assets(models, assets, atlas);
+        lcer_mesh::tint(&window, &mesh, state, 0, x, y, z).map(|c| c.map(|v| f32::from(v) / 255.0))
     }
 
     /// Sets the block at (`x`, `y`, `z`) to `state` and brings the light up to date. Returns the

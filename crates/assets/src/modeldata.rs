@@ -9,7 +9,7 @@ use crate::bake::{Baked, Quad};
 use crate::model::{Condition, Direction};
 
 /// Bumped when the shape changes.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 
 /// Positions and UVs are stored as `i16` in units of 1/4096 (of a block, of a sprite).
 pub const FIXED_ONE: f32 = 4096.0;
@@ -26,6 +26,8 @@ pub struct ModelData {
 pub struct BakedModel {
     pub ambient_occlusion: bool,
     pub quads: Vec<PackedQuad>,
+    /// The texture the bits of a broken block show.
+    pub particle: SpriteRef,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
@@ -113,6 +115,7 @@ impl BakedModel {
     pub fn pack(baked: &Baked, sprite: impl Fn(Option<&str>) -> SpriteRef) -> Self {
         Self {
             ambient_occlusion: baked.ambient_occlusion,
+            particle: sprite(baked.particle.as_deref()),
             quads: baked
                 .quads
                 .iter()
@@ -236,6 +239,7 @@ mod tests {
         let data = ModelData {
             format: FORMAT,
             models: vec![BakedModel {
+                particle: SpriteRef::Missing,
                 ambient_occlusion: true,
                 quads: vec![packed],
             }],
