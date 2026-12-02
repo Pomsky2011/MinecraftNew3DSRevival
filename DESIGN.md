@@ -697,6 +697,18 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   select, B back), under the logo and splash text on the top screen. The bottom screen is a
   touch screen, so those buttons are touch targets as well as button-driven. The Java layout, the
   other setting, keeps everything on the top screen.
+- 2026-12-02 (user): **step 5 (e), placement and neighbour rules**, decided: no block's rules are hand-
+  written one by one. A harness (`PlacementVectors`, the game's own `getStateForPlacement` and
+  `canSurvive` called through a real player in a stub level) records, for every block, the state it
+  places or that it cannot be placed, across the clicked face, where on it, the player's yaw (16
+  steps) and pitch, sneaking, and whether the place is in water. `lcer-core` implements a small
+  library of rules (facing from the look or the face, axis from the face, half from where it was
+  aimed, waterlogged from the water, wall or floor mounting...) and a table says which rules each
+  block's properties follow; a test replays the recordings and every block must match, and a block
+  whose recorded behaviour no rule fits is listed in `PARITY.md` as unhandled (placed in its default
+  state) rather than silently wrong. Neighbour updates (fences, walls, panes and bars connecting, stairs'
+  corners, snowy grass, a torch whose support goes) come after, family by family, by the same
+  method, and run on both placing and breaking a block.
 
 ## 14. Steps
 
