@@ -1,12 +1,17 @@
-; The model viewer's vertex shader: each position through one matrix (projection × model), the
-; texture coordinate and the colour (face shading × tint) through unchanged.
+; The vertex shader: each position through one matrix (projection × model), the texture coordinate
+; through unchanged, and the colour (face shading × tint). The colour's fourth component carries a
+; face's light as `block * 16 + sky` (each 0 to 15): turned into the light table's texture
+; coordinates, which the fragment stage reads (DESIGN.md §13, 2026-12-02).
 
 .fvec transform[4]
 
 .constf ones(1.0, 1.0, 1.0, 1.0)
+; 1/16, 16 and 1/2 (a constant has to be the first operand of an instruction).
+.constf light(0.0625, 16.0, 0.5, 0.0)
 
 .out outpos position
 .out outtc0 texcoord0
+.out outtc1 texcoord1
 .out outclr color
 
 .alias inpos v0
@@ -25,7 +30,17 @@
 
 	mov outtc0, intc0
 
-	; Colours arrive as rgb; alpha is 1.
+	; The light code's block (u) and sky (v) levels: block = floor(code / 16), sky = code - block * 16.
+	mul r2.x, light.x, inclr.w
+	flr r3.x, r2.x
+	mul r4.x, light.y, r3.x
+	add r3.y, inclr.w, -r4.x
+	; To the middle of that texel of the 16 by 16 table.
+	add r3.xy, light.zz, r3.xy
+	mul r5.xy, light.xx, r3.xy
+	mov outtc1, r5
+
+	; The colour's rgb; alpha is 1.
 	mov r1.xyz, inclr
 	mov r1.w, ones
 	mov outclr, r1

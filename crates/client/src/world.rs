@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use lcer_assets::modeldata::{ModelData, SpriteRef};
 use lcer_assets::statemodels::StateModels;
-use lcer_core::biome::BiomeTable;
+use lcer_core::biome::{BiomeId, BiomeTable, decode_section, quart_index};
 use lcer_core::block::{BlockTable, Layer, StateId};
 use lcer_core::chunk::Chunk;
 use lcer_core::light::Light;
@@ -43,6 +43,31 @@ impl Assets {
 pub struct ChunkBlocks {
     chunks: HashMap<(i32, i32), Chunk>,
     air: StateId,
+    /// Each section's biomes, by four-block cell, decoded once (the camera's sky blends them).
+    biomes: HashMap<(i32, i32, i8), [BiomeId; 64]>,
+    /// What an unloaded place counts as, as the game's empty chunks do.
+    plains: BiomeId,
+    min_y: i32,
+    height: i32,
+}
+
+impl ChunkBlocks {
+    /// The biome of the four-block cell `(qx, qy, qz)` (block coordinates over four), the height
+    /// held within the world's as the game's chunks do.
+    pub fn biome_at_quart(&self, qx: i32, qy: i32, qz: i32) -> BiomeId {
+        let low = self.min_y >> 2;
+        let high = low + (self.height >> 2) - 1;
+        let qy = qy.clamp(low, high);
+        let (x, y, z) = (qx << 2, qy << 2, qz << 2);
+        let Ok(section) = i8::try_from(y >> 4) else {
+            return self.plains;
+        };
+        self.biomes
+            .get(&(x >> 4, z >> 4, section))
+            .map_or(self.plains, |grid| {
+                grid[quart_index((x & 15) as usize, (y & 15) as usize, (z & 15) as usize)]
+            })
+    }
 }
 
 impl Blocks for ChunkBlocks {
@@ -53,6 +78,12 @@ impl Blocks for ChunkBlocks {
                 .block((x & 15) as usize, y, (z & 15) as usize)
                 .unwrap_or(self.air),
         )
+    }
+}
+
+impl Assets {
+    pub fn biomes(&self) -> &BiomeTable {
+        &self.biomes
     }
 }
 
@@ -99,6 +130,8 @@ pub struct Built {
     pub blocks: ChunkBlocks,
     /// The world position of the middle chunk's corner, x and z: what the meshes are relative to.
     pub origin: [i32; 2],
+    /// How many chunks out from the middle one are loaded.
+    pub radius: i32,
 }
 
 /// How a batch is drawn: what happens to its texels' alpha.
@@ -116,12 +149,6 @@ pub enum Kind {
     Translucent,
     /// Water: translucent, with its own opacity (the client's X changes it).
     Water,
-}
-
-/// Brightness of a face from its light, as a gentle curve (daylight is fixed for now).
-fn brightness(sky: u8, block: u8) -> f32 {
-    let level = f32::from(sky.max(block)) / 15.0;
-    0.04 + 0.96 * level * level.sqrt()
 }
 
 pub fn build(
@@ -309,7 +336,16 @@ pub fn build(
         sections,
         quads,
         sprites: used.into_iter().collect(),
+        radius,
         blocks: ChunkBlocks {
+            biomes: chunk_biomes(&chunks, &assets.biomes)?,
+            plains: assets
+                .biomes
+                .by_name("minecraft:plains")
+                .unwrap_or(BiomeId(0)),
+            // The Overworld's, until the world has dimensions to ask.
+            min_y: -64,
+            height: 384,
             chunks,
             air: assets
                 .blocks
@@ -356,8 +392,10 @@ fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, bool
     let placement = atlas.sprites.get(sprite)?;
     let (page_w, page_h) = atlas.sizes[placement.page];
     let [x, y] = placement.frame_at(0);
-    let light = brightness(quad.sky, quad.block);
-    let colour = quad.colour.map(|c| f32::from(c) / 255.0 * light);
+    // The face's light goes to the shader as it is: it reads the light table (which the time of
+    // day changes) for the colour.
+    let [r, g, b] = quad.colour.map(|c| f32::from(c) / 255.0);
+    let colour = [r, g, b, f32::from(quad.block) * 16.0 + f32::from(quad.sky)];
     let corner = |i: usize| {
         let p = quad.positions[i];
         let [u, v] = quad.uvs[i].map(|c| f32::from(c) / 4096.0);
@@ -372,4 +410,21 @@ fn vertices(quad: &Quad, origin: [f32; 3], atlas: &Atlas) -> Option<(usize, bool
     };
     let bush = placement.id.contains("_bush");
     Some((placement.page, bush, [0, 1, 2, 0, 2, 3].map(corner)))
+}
+
+/// Every section's biomes of `chunks`, decoded.
+fn chunk_biomes(
+    chunks: &HashMap<(i32, i32), Chunk>,
+    table: &BiomeTable,
+) -> Result<HashMap<(i32, i32, i8), [BiomeId; 64]>, String> {
+    let mut grids = HashMap::new();
+    for chunk in chunks.values() {
+        for section in &chunk.sections {
+            grids.insert(
+                (chunk.x, chunk.z, section.y),
+                decode_section(&section.rest, table).map_err(|e| format!("biomes: {e}"))?,
+            );
+        }
+    }
+    Ok(grids)
 }

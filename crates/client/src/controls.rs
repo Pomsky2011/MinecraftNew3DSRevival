@@ -6,7 +6,7 @@
 //! Actions: forward, back, left, right, jump, sneak, sprint (held, or toggled). Options, `on` or
 //! `off`: toggle_sprint and toggle_sneak (a press flips the action and a second press ends it, as
 //! the game's options of the same names), view_bobbing (the camera's sway while walking; on, as the
-//! game has it), auto_jump (hop onto a block a step high without pressing jump; off, as in the game).
+//! game has it), brightness (a number, 0 to 1, how far dim light is lifted; 0.5 as in the game), auto_jump (hop onto a block a step high without pressing jump; off, as in the game).
 //! Buttons: A B X Y L R ZL ZR
 //! START SELECT, DUP DDOWN DLEFT DRIGHT, CPADUP CPADDOWN CPADLEFT CPADRIGHT, and CSTICKUP CSTICKDOWN
 //! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick, and X, L, Y, START, ZL, ZR and SELECT keep their
@@ -32,6 +32,8 @@ pub struct Controls {
     pub toggle_sneak: bool,
     pub view_bobbing: bool,
     pub auto_jump: bool,
+    /// The game's Brightness option, 0 (moody) to 1 (bright): how far dim light is lifted.
+    pub brightness: f32,
 }
 
 impl Default for Controls {
@@ -48,6 +50,7 @@ impl Default for Controls {
             toggle_sneak: false,
             view_bobbing: true,
             auto_jump: false,
+            brightness: 0.5,
         }
     }
 }
@@ -105,6 +108,16 @@ impl Controls {
                 continue;
             };
             let (action, name) = (action.trim().to_ascii_lowercase(), name.trim());
+            if action == "brightness" {
+                match name.parse::<f32>() {
+                    Ok(v) if (0.0..=1.0).contains(&v) => controls.brightness = v,
+                    _ => problems.push(format!(
+                        "controls.txt line {}: brightness is a number from 0 to 1",
+                        n + 1
+                    )),
+                }
+                continue;
+            }
             if let Some(option) = match action.as_str() {
                 "toggle_sprint" => Some(&mut controls.toggle_sprint),
                 "toggle_sneak" => Some(&mut controls.toggle_sneak),

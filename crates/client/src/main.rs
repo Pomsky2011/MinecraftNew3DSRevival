@@ -9,6 +9,7 @@ mod controls;
 mod data;
 mod net;
 mod probe;
+mod skyview;
 mod sound;
 mod viewer;
 mod world;
@@ -126,8 +127,9 @@ fn main() {
     attributes
         .add_loader(attrib::Register::V1, attrib::Format::Float, 2)
         .unwrap();
+    // Red, green, blue and the face's light code (`block * 16 + sky`).
     attributes
-        .add_loader(attrib::Register::V2, attrib::Format::Float, 3)
+        .add_loader(attrib::Register::V2, attrib::Format::Float, 4)
         .unwrap();
     // Texture × the vertex colour (face shading, tint), alpha from the texture.
     let textured = texenv::TexEnv::new()
@@ -174,6 +176,18 @@ fn main() {
 
     // Water's alpha, scaled: the texture's own is about a third, and on the 3DS's screen that reads
     // thin. The constant's alpha times four is the factor; X steps through WATER_OPACITY.
+    // The face's light: what is drawn so far times the light table's colour at the face's levels
+    // (texture unit 1, its coordinates from the vertex shader); alpha stays.
+    let light = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::RGB,
+            texenv::Source::Previous,
+            Some(texenv::Source::Texture1),
+            None,
+        )
+        .func(texenv::Mode::RGB, texenv::CombineFunc::Modulate)
+        .src(texenv::Mode::ALPHA, texenv::Source::Previous, None, None)
+        .func(texenv::Mode::ALPHA, texenv::CombineFunc::Replace);
     let water_alpha = texenv::TexEnv::new()
         .src(
             texenv::Mode::BOTH,
@@ -372,6 +386,17 @@ fn main() {
                         let player = Player::new(spawn, 180.0 - yaw.to_degrees());
                         let eye = built.start[1] + player.eye_height();
                         let start = [built.start[0], eye, built.start[2]];
+                        let sky = match skyview::SkyView::new(assets.biomes(), controls.brightness)
+                        {
+                            Ok(sky) => sky,
+                            Err(e) => {
+                                skin_lines.insert(0, format!("World: {e}"));
+                                mode = Mode::Blocks;
+                                index = 0;
+                                selection_changed = true;
+                                continue;
+                            }
+                        };
                         world_view = Some(WorldView {
                             sections,
                             pos: start,
@@ -395,6 +420,10 @@ fn main() {
                             walk_dist_o: 0.0,
                             bob: 0.0,
                             bob_o: 0.0,
+                            sky,
+                            // The loaded area's edge is a chunk and a half out from the middle of the
+                            // middle chunk's: fog that ends a chunk past the radius hides it.
+                            render_distance: (built.radius + 1).max(2),
                         });
                     }
                     Err(e) => {
@@ -448,7 +477,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \n{} (L)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \n{} (L)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  ZR time  ZL fast  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -472,7 +501,11 @@ fn main() {
                     animator.as_ref().map_or(0, |a| a.last.changed),
                     animator.as_ref().map_or(0, |a| a.last.copies),
                     animator.as_ref().map_or(0, |a| a.last.bytes),
-                    animator.as_ref().map_or(0, |a| a.last.micros)
+                    animator.as_ref().map_or(0, |a| a.last.micros),
+                    view.sky.time.time_of_day(),
+                    view.sky.time.days(),
+                    view.sky.fog.map_or(0.0, |f| f.render_start),
+                    view.sky.fog.map_or(0.0, |f| f.render_end)
                 );
             }
             // The sprites' frames for this tick go to the GPU before the frame begins: inside it,
@@ -480,18 +513,43 @@ fn main() {
             if let Some(animator) = &mut animator {
                 animator.update(&blocks, view.clock.total);
             }
+            // The light table and the fog for this frame, before it begins: the table is a copy.
+            {
+                let eye = view.eye();
+                let (sin_yaw, cos_yaw) = view.yaw.sin_cos();
+                let (sin_pitch, cos_pitch) = view.pitch.sin_cos();
+                let camera = skyview::Camera {
+                    eye: [
+                        f64::from(view.origin[0]) + f64::from(eye[0]),
+                        f64::from(eye[1]),
+                        f64::from(view.origin[1]) + f64::from(eye[2]),
+                    ],
+                    forward: [-sin_yaw * cos_pitch, sin_pitch, -cos_yaw * cos_pitch],
+                    fov_degrees: view.fov(),
+                    eye_in_water: view.walking && view.player.eye_in_water(),
+                    render_distance: view.render_distance,
+                    chunks: &view.blocks,
+                };
+                let blocks_table = world_assets.as_ref().unwrap().table();
+                // (`sky` is its own field of the view the camera borrows only through `blocks`.)
+                let sky = &mut view.sky;
+                sky.prepare(&camera, blocks_table);
+            }
+            let clear = view.sky.clear_colour();
             let (left_eye, right_eye) = world_eyes(view.fov());
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
                 frame.set_texenvs(&[textured.clone()]);
+                view.sky.bind_fog();
                 // SAFETY: plain state calls within the frame, as the viewer's.
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
                 };
                 for (target, eye) in [(&mut left, &left_eye), (&mut right, &right_eye)] {
-                    target.clear(ClearFlags::ALL, SKY, 0);
+                    target.clear(ClearFlags::ALL, clear, 0);
                     frame.select_render_target(target).unwrap();
+                    frame.bind_texture(TextureIndex::Texture1, view.sky.lightmap());
                     frame.bind_vertex_uniform(transform, eye * camera);
                     frame.set_cull_face(CullMode::BackCounterClockwise);
                     // Everything opaque first, then the cutouts, the leaves' veil, and the translucent
@@ -537,16 +595,20 @@ fn main() {
                             }
                         }
                         if wanted == world::Kind::Leaves {
-                            frame.set_texenvs(&[leaf_fade.clone(), leaf_tint.clone()]);
+                            frame.set_texenvs(&[
+                                leaf_fade.clone(),
+                                leaf_tint.clone(),
+                                light.clone(),
+                            ]);
                         } else if wanted == world::Kind::Water {
                             let alpha = water_alpha.clone().color(
                                 u32::from(WATER_OPACITY[view.water as usize]) << 24 | 0xFF_FFFF,
                             );
-                            frame.set_texenvs(&[textured.clone(), alpha]);
+                            frame.set_texenvs(&[textured.clone(), alpha, light.clone()]);
                         } else if wanted == world::Kind::Overlay && view.debug == 1 {
                             frame.set_texenvs(&[overlay_marker.clone()]);
                         } else {
-                            frame.set_texenvs(&[textured.clone()]);
+                            frame.set_texenvs(&[textured.clone(), light.clone()]);
                         }
                         if wanted == world::Kind::Overlay && view.debug != 0 {
                             // No cut and nothing blended: whatever the overlay draws, in full.
@@ -890,6 +952,8 @@ fn main() {
             frame.bind_program(&program);
             frame.set_attr_info(&attributes);
             frame.set_texenvs(&[textured]);
+            // The viewers show models as they are: no fog.
+            skyview::unbind_fog();
             // Cutout: drop fully transparent texels (translucent ones still blend).
             // SAFETY: a plain state call within the frame.
             unsafe { citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0) };
@@ -1095,6 +1159,10 @@ struct WorldView {
     walk_dist_o: f32,
     bob: f32,
     bob_o: f32,
+    /// The time of day, the light table and the fog.
+    sky: skyview::SkyView,
+    /// The render distance the fog is set by, in chunks.
+    render_distance: i32,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
@@ -1206,6 +1274,10 @@ impl WorldView {
         table: &BlockTable,
     ) {
         self.pressed |= down;
+        // ZR steps the time of day through sunrise, noon, sunset and midnight.
+        if down.contains(KeyPad::ZR) {
+            self.sky.next_preset();
+        }
         let dt = self.clock.frame();
         // A very long frame (a stall) doesn't whip the view round.
         self.look(held, dt.min(0.25));
@@ -1218,6 +1290,10 @@ impl WorldView {
             }
             self.pressed = KeyPad::empty();
             self.tick_fov();
+            self.sky.tick(
+                held.contains(KeyPad::ZL),
+                self.walking && self.player.eye_in_water(),
+            );
         }
     }
 

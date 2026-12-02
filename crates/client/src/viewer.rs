@@ -15,12 +15,16 @@ use lcer_pose::{PartPose, keyframe};
 
 use crate::data::{self, Atlas, TextureSize};
 
+/// A face lit fully by both sky and block light, as the light code `block * 16 + sky`.
+pub const FULL_LIGHT: f32 = 255.0;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Vertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
-    pub colour: [f32; 3],
+    /// Red, green, blue, and the light as `block * 16 + sky` (the viewer's are full, 255).
+    pub colour: [f32; 4],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -334,7 +338,7 @@ pub fn build(
                 Vertex {
                     position: p,
                     uv: [pu, pv],
-                    colour,
+                    colour: [colour[0], colour[1], colour[2], FULL_LIGHT],
                 }
             };
             // A new batch at each change of page, so quads draw in the model's order: an overlay
@@ -376,7 +380,7 @@ pub fn page((sheet, page): (Sheet, usize)) -> (Shown, Vec<Batch>) {
     let corner = |x: f32, y: f32| Vertex {
         position: [x * 2.0 - 1.0, 0.5 - y, 0.0],
         uv: [x, 1.0 - y],
-        colour: [1.0; 3],
+        colour: [1.0, 1.0, 1.0, FULL_LIGHT],
     };
     let [mut a, b, c, d] = [
         corner(0.0, 0.0),
@@ -385,7 +389,7 @@ pub fn page((sheet, page): (Sheet, usize)) -> (Shown, Vec<Batch>) {
         corner(1.0, 0.0),
     ];
     // The top-left corner red, from the geometry alone: tells a turned texture from a turned view.
-    a.colour = [1.0, 0.0, 0.0];
+    a.colour = [1.0, 0.0, 0.0, FULL_LIGHT];
     let shown = Shown {
         name: format!("page view: {name}-{page}"),
         detail: "red corner = geometry's top left".into(),
@@ -684,7 +688,7 @@ pub fn build_entity(
                 let corner = |v: &[f32; 5]| Vertex {
                     position: pose.point([v[0] / 16.0, v[1] / 16.0, v[2] / 16.0]),
                     uv: [off_u + v[3] * scale_u, 1.0 - (off_v + v[4] * scale_v)],
-                    colour,
+                    colour: [colour[0], colour[1], colour[2], FULL_LIGHT],
                 };
                 for i in [0, 1, 2, 0, 2, 3] {
                     batch.vertices.push(corner(&face.vertices[i]));
