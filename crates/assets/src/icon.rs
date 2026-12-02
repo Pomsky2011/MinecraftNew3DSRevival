@@ -4,6 +4,8 @@
 //! the two lights the game sets for items (`Lighting`, from the side for blocks, the front for flat
 //! items) on its facing. Pure arithmetic, so the 3DS draws what is checked here.
 
+use std::f32::consts::{FRAC_PI_4, FRAC_PI_8};
+
 use crate::modeldata::{BakedModel, FIXED_ONE, ItemTransform, SpriteRef};
 
 /// One quad of an icon: corners in screen pixels about the slot's middle (x right, y down; z
@@ -66,7 +68,7 @@ fn lights(front: bool) -> [[f32; 3]; 2] {
         let flip = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]];
         mul(&flip, &mul(&rot_y(1.082_104_1), &rot_x(3.237_585_8)))
     } else {
-        mul(&rot_y(-0.392_699_1), &rot_x(2.356_194_5))
+        mul(&rot_y(-FRAC_PI_8), &rot_x(3.0 * FRAC_PI_4))
     };
     base.map(|l| normalize(apply(&m, l)))
 }
