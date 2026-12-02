@@ -396,6 +396,43 @@ pub struct State {
     pub position: [i32; 3],
     /// The inventory screen, if open.
     pub inventory: Option<InventoryState>,
+    /// The pause menu is up.
+    pub paused: bool,
+    /// A message for a moment.
+    pub toast: Option<String>,
+}
+
+/// The pause menu's buttons: back to the game, back to the viewer.
+const PAUSE_BUTTONS: [([f32; 4], &str); 2] = [
+    ([40.0, 80.0, 240.0, 40.0], "Back to Game"),
+    ([40.0, 132.0, 240.0, 40.0], "Quit to Viewer"),
+];
+
+/// Which pause button (by index) is at (`x`, `y`).
+pub fn pause_hit(x: f32, y: f32) -> Option<usize> {
+    PAUSE_BUTTONS
+        .iter()
+        .position(|([bx, by, bw, bh], _)| x >= *bx && x < bx + bw && y >= *by && y < by + bh)
+}
+
+fn paint_pause(painter: &mut Painter) {
+    painter.rect(0.0, 42.0, WIDTH, HEIGHT - 42.0, BAND);
+    let title = "Game Menu";
+    let w = painter.text_width(title, 2.0);
+    painter.text(title, ((WIDTH - w) / 2.0).round(), 52.0, 2.0, WHITE, false);
+    for (rect, label) in PAUSE_BUTTONS {
+        button(painter, rect, false);
+        let w = painter.text_width(label, 2.0);
+        let [bx, by, bw, bh] = rect;
+        painter.text(
+            label,
+            (bx + (bw - w) / 2.0).round(),
+            by + (bh - 16.0) / 2.0,
+            2.0,
+            WHITE,
+            true,
+        );
+    }
 }
 
 /// The creative inventory screen: the tab shown, how far down it is scrolled (rows), and the item
@@ -406,6 +443,8 @@ pub struct InventoryState {
     pub scroll: usize,
     pub held: Option<String>,
     pub held_at: (f32, f32),
+    /// The stylus's press in progress.
+    pub press: Option<crate::inventory::Press>,
 }
 
 /// The inventory screen's places, in pixels.
@@ -591,8 +630,20 @@ pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     painter.frame(edge[0], edge[1], edge[2], edge[3], 2.0, SELECTED_SHADE);
     painter.frame(edge[0], edge[1], edge[2], edge[3], 1.0, SELECTED);
     match &state.inventory {
+        _ if state.paused => {
+            paint_pause(painter);
+            painter.next_layer();
+            paint_hotbar_items(painter, state, icons);
+        }
         Some(inventory) => paint_inventory(painter, state, inventory, icons),
         None => paint_hud(painter, state, icons),
+    }
+    if let Some(toast) = &state.toast {
+        painter.next_layer();
+        let w = painter.text_width(toast, 1.0);
+        let x = ((WIDTH - w) / 2.0).round();
+        painter.rect(x - 4.0, HEIGHT - 16.0, w + 8.0, 13.0, STRIP);
+        painter.text(toast, x, HEIGHT - 14.0, 1.0, WHITE, false);
     }
 }
 
