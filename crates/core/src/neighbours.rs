@@ -7,7 +7,7 @@
 use crate::block::{BlockTable, Face, StateId};
 use crate::physics::Blocks;
 use crate::placement::{clockwise, face_name, face_named, set};
-use crate::shapes::ShapeTable;
+use crate::shapes::{ShapeTable, covers_on_face};
 
 /// A position in the world.
 pub type Pos = (i32, i32, i32);
@@ -128,6 +128,126 @@ fn pane_connects(table: &BlockTable, shapes: &ShapeTable, other: StateId, dir: F
         || is_wall(table, other)
 }
 
+/// How a wall side stands, as the game's `WallSide` says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    None,
+    Low,
+    Tall,
+}
+
+impl Side {
+    fn name(self) -> &'static str {
+        match self {
+            Side::None => "none",
+            Side::Low => "low",
+            Side::Tall => "tall",
+        }
+    }
+}
+
+/// The sides a wall can have, in the order the game keeps them.
+const WALL_SIDES: [Face; 4] = [Face::North, Face::East, Face::South, Face::West];
+
+/// Where a wall's post and each arm are, from above, in 16ths: x then z, min then max (the game's
+/// `TEST_SHAPE_POST` and `TEST_SHAPES_WALL`); the arms are tested for being under the block above.
+const POST: [f64; 4] = [7.0, 7.0, 9.0, 9.0];
+
+fn arm(side: Face) -> [f64; 4] {
+    match side {
+        Face::North => [7.0, 0.0, 9.0, 9.0],
+        Face::South => [7.0, 7.0, 9.0, 16.0],
+        Face::East => [7.0, 7.0, 16.0, 9.0],
+        _ => [0.0, 7.0, 9.0, 9.0],
+    }
+}
+
+fn covered_by(above: &[[f64; 6]], rect: [f64; 4]) -> bool {
+    covers_on_face(above, Face::Down, rect.map(|c| c / 16.0))
+}
+
+fn wall_side(table: &BlockTable, state: StateId, side: Face) -> Side {
+    match table.property(state, face_name(side)) {
+        Some("low") => Side::Low,
+        Some("tall") => Side::Tall,
+        _ => Side::None,
+    }
+}
+
+/// Whether a wall joins `other`, which lies in direction `dir` from it (`WallBlock.connectsTo`).
+fn wall_connects(table: &BlockTable, shapes: &ShapeTable, other: StateId, dir: Face) -> bool {
+    let back = dir.opposite();
+    is_wall(table, other)
+        || (!connection_exception(table, other) && shapes.sturdy(other, back))
+        || is_pane(table, other)
+        || (is_gate(table, other) && gate_connects(table, other, back))
+}
+
+/// A wall with the sides `joined` (north, east, south, west), under the block `above` (its collision
+/// shape's underside decides how tall the arms stand and whether the post stays): the game's
+/// `WallBlock.updateShape`.
+fn wall_shape(
+    table: &BlockTable,
+    shapes: &ShapeTable,
+    state: StateId,
+    above: StateId,
+    joined: [bool; 4],
+) -> StateId {
+    let boxes = &table.physics(above).boxes;
+    let mut state = state;
+    let mut sides = [Side::None; 4];
+    for (i, side) in WALL_SIDES.into_iter().enumerate() {
+        sides[i] = match (joined[i], covered_by(boxes, arm(side))) {
+            (false, _) => Side::None,
+            (true, true) => Side::Tall,
+            (true, false) => Side::Low,
+        };
+        state = set(table, state, face_name(side), sides[i].name()).unwrap_or(state);
+    }
+    let [n, e, s, w] = sides;
+    let up = if is_wall(table, above) && table.property(above, "up") == Some("true") {
+        true
+    } else if (n == Side::None && s == Side::None && w == Side::None && e == Side::None)
+        || (n == Side::None) != (s == Side::None)
+        || (e == Side::None) != (w == Side::None)
+    {
+        true
+    } else if (n == Side::Tall && s == Side::Tall) || (e == Side::Tall && w == Side::Tall) {
+        false
+    } else {
+        shapes.wall_post(above) || covered_by(boxes, POST)
+    };
+    set(table, state, "up", if up { "true" } else { "false" }).unwrap_or(state)
+}
+
+fn wall_update(
+    table: &BlockTable,
+    shapes: &ShapeTable,
+    state: StateId,
+    pos: Pos,
+    dir: Face,
+    blocks: &dyn Blocks,
+) -> StateId {
+    let get = |p: Pos| blocks.state(p.0, p.1, p.2);
+    let current = WALL_SIDES.map(|side| wall_side(table, state, side) != Side::None);
+    match dir {
+        Face::Down => state,
+        Face::Up => match get(at(pos, Face::Up)) {
+            Some(above) => wall_shape(table, shapes, state, above, current),
+            None => state,
+        },
+        _ => {
+            let (Some(other), Some(above)) = (get(at(pos, dir)), get(at(pos, Face::Up))) else {
+                return state;
+            };
+            let mut joined = current;
+            let i = WALL_SIDES.iter().position(|s| *s == dir).unwrap();
+            joined[i] = wall_connects(table, shapes, other, dir);
+            wall_shape(table, shapes, state, above, joined)
+        }
+    }
+}
+
 /// The way the stairs next to `pos` in direction `dir` face, if they are stairs on `half`.
 fn stairs_beside(
     table: &BlockTable,
@@ -190,6 +310,9 @@ pub fn update_shape(
     dir: Face,
     blocks: &dyn Blocks,
 ) -> StateId {
+    if is_wall(table, state) {
+        return wall_update(table, shapes, state, pos, dir, blocks);
+    }
     if !horizontal(dir) {
         return state;
     }

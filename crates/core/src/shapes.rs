@@ -30,6 +30,8 @@ pub struct StateShape {
     /// The faces a thing can be built against: bit `Face as u8` is set where the block's support shape
     /// fills the whole side (the game's `isFaceSturdy`; glass has it, a fence gate has only when shut).
     pub sturdy: u8,
+    /// Whether the block is in the game's `wall_post_override` tag: a wall under it keeps its post.
+    pub wall_post: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -84,6 +86,10 @@ impl ShapeTable {
         self.state(state).replaceable
     }
 
+    pub fn wall_post(&self, state: StateId) -> bool {
+        self.state(state).wall_post
+    }
+
     /// Whether `state`'s side `face` is sturdy (`BlockState.isFaceSturdy`).
     pub fn sturdy(&self, state: StateId, face: Face) -> bool {
         self.state(state).sturdy >> face as u8 & 1 != 0
@@ -93,6 +99,13 @@ impl ShapeTable {
 /// Whether the boxes of a shape together fill the whole of the side `face` (`Block.isFaceFull`): the
 /// boxes that reach that side, flattened onto it, cover the unit square.
 pub fn fills_face(boxes: &[Box6], face: Face) -> bool {
+    covers_on_face(boxes, face, [0.0, 0.0, 1.0, 1.0])
+}
+
+/// Whether the boxes that reach the side `face` cover `rect` on it, `[min u, min v, max u, max v]`
+/// where u and v are the two axes other than the face's, in x, y, z order (the game's
+/// `getFaceShape` of a shape, tested for being covered).
+pub fn covers_on_face(boxes: &[Box6], face: Face, rect: [f64; 4]) -> bool {
     let axis = match face {
         Face::West | Face::East => 0,
         Face::Down | Face::Up => 1,
@@ -116,14 +129,15 @@ pub fn fills_face(boxes: &[Box6], face: Face) -> bool {
         return false;
     }
     // Cover the square cell by cell between the box edges.
-    let mut us = vec![0.0, 1.0];
-    let mut vs = vec![0.0, 1.0];
+    let mut us = vec![rect[0], rect[2]];
+    let mut vs = vec![rect[1], rect[3]];
     for b in &side {
         us.extend([b[u], b[u + 3]]);
         vs.extend([b[v], b[v + 3]]);
     }
     for list in [&mut us, &mut vs] {
-        list.retain(|c| (0.0..=1.0).contains(c));
+        let (lo, hi) = (list[0], list[1]);
+        list.retain(|c| (lo..=hi).contains(c));
         list.sort_by(f64::total_cmp);
         list.dedup_by(|a, b| (*a - *b).abs() < 1e-7);
     }
@@ -199,6 +213,7 @@ impl ShapeBuilder {
                 moves: false,
                 replaceable: false,
                 sturdy: 0,
+                wall_post: false,
             };
             states
         ];
@@ -300,6 +315,7 @@ mod tests {
                 offset: [-0.25, 0.0, -0.25],
                 moves: true,
                 sturdy: 0,
+                wall_post: false,
                 replaceable: false,
             },
         );

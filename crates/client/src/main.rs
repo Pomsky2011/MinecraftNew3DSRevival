@@ -427,14 +427,14 @@ fn main() {
                         };
                         let hotbar = [
                             "minecraft:stone",
-                            "minecraft:oak_planks",
+                            "minecraft:cobblestone_wall",
                             "minecraft:oak_log",
                             "minecraft:oak_stairs",
                             "minecraft:oak_slab",
                             "minecraft:torch",
-                            "minecraft:oak_trapdoor",
-                            "minecraft:lantern",
-                            "minecraft:lever",
+                            "minecraft:oak_fence",
+                            "minecraft:glass_pane",
+                            "minecraft:iron_bars",
                         ];
                         world_view = Some(WorldView {
                             sections,

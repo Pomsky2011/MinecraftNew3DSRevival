@@ -336,6 +336,7 @@ mod tests {
                     offset: [0.0; 3],
                     moves: false,
                     sturdy: 0,
+                    wall_post: false,
                     replaceable: false,
                 },
             );

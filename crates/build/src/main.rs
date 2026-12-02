@@ -8,6 +8,7 @@ mod proof;
 mod release;
 mod shapes;
 mod sky;
+mod tags;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -565,12 +566,16 @@ fn sky(proof: &Proof, out: &Path) -> Result<()> {
 
 /// The outline and interaction shapes, offsets and replaceable flags, from the helper's dump, as
 /// `shapes.bin` (after `blocks.bin` and `game-data/`, which it is matched to).
-fn shapes(out: &Path) -> Result<()> {
+fn shapes(proof: &Proof, out: &Path) -> Result<()> {
     let table = lcer_core::block::BlockTable::from_bytes(&fs::read(out.join("romfs/blocks.bin"))?)
         .map_err(|e| anyhow::anyhow!("blocks.bin: {e}"))?;
     let text = fs::read_to_string(out.join("game-data/block_info.txt"))
         .context("game-data/block_info.txt (the game-data helper writes it)")?;
-    let shapes = shapes::read(&text, &table).map_err(|e| anyhow::anyhow!("shapes: {e}"))?;
+    let jar = Zip::open(&proof.client_jar.path)?;
+    let wall_post =
+        tags::block_tag(&jar, "wall_post_override").map_err(|e| anyhow::anyhow!("tags: {e}"))?;
+    let shapes =
+        shapes::read(&text, &table, &wall_post).map_err(|e| anyhow::anyhow!("shapes: {e}"))?;
     let bytes = postcard::to_stdvec(&shapes)?;
     lcer_core::shapes::ShapeTable::from_bytes(&bytes)
         .map_err(|e| anyhow::anyhow!("shapes.bin: {e}"))?;
@@ -840,7 +845,7 @@ fn main() -> Result<()> {
     }
     if cli.shapes_only {
         let repository = Path::new(REPOSITORY).canonicalize()?;
-        return shapes(&repository.join("assets").join(&proof.release));
+        return shapes(&proof, &repository.join("assets").join(&proof.release));
     }
     if cli.sky_only {
         let repository = Path::new(REPOSITORY).canonicalize()?;
@@ -886,7 +891,7 @@ fn main() -> Result<()> {
     models(&stack, &out, &sprites)?;
     blocks(&proof, &out)?;
     game_data(&proof, &out)?;
-    shapes(&out)?;
+    shapes(&proof, &out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
     sky(&proof, &out)?;

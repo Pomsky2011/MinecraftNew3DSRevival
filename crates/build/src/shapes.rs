@@ -3,6 +3,8 @@
 //! boxes, the offset at the origin and whether the outline follows it, whether it is
 //! replaceable, and which sides are sturdy. States are matched to ours by the game's id.
 
+use std::collections::BTreeSet;
+
 use lcer_core::block::{BlockTable, Face};
 use lcer_core::shapes::{Box6, ShapeBuilder, ShapeTable, StateShape, fills_face};
 
@@ -30,7 +32,12 @@ fn boxes(words: &mut std::str::SplitWhitespace) -> Result<Vec<Box6>, String> {
     Ok(out)
 }
 
-pub fn read(text: &str, table: &BlockTable) -> Result<ShapeTable, String> {
+/// `wall_post` holds the names of the blocks in the `wall_post_override` tag.
+pub fn read(
+    text: &str,
+    table: &BlockTable,
+    wall_post: &BTreeSet<String>,
+) -> Result<ShapeTable, String> {
     let mut builder = ShapeBuilder::new(table.state_count());
     let mut current: Option<(lcer_core::block::StateId, StateShape)> = None;
     let flush = |builder: &mut ShapeBuilder, current: &mut Option<(_, StateShape)>| {
@@ -60,6 +67,7 @@ pub fn read(text: &str, table: &BlockTable) -> Result<ShapeTable, String> {
                         moves: false,
                         replaceable: false,
                         sturdy: 0,
+                        wall_post: wall_post.contains(table.name(table.block_of(state))),
                     },
                 ));
             }
