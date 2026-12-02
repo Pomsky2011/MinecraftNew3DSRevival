@@ -5,6 +5,7 @@
 //! gives an app (`probe`).
 
 mod anim;
+mod controls;
 mod data;
 mod net;
 mod probe;
@@ -28,7 +29,9 @@ use citro3d::{attrib, buffer, shader, texenv};
 use ctru::linear::LinearAllocator;
 use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
+use lcer_core::block::BlockTable;
 use lcer_core::clock::TickClock;
+use lcer_core::physics::{Env, Player, Vec3};
 
 use lcer_assets::mixer::Listener;
 use viewer::{Mode, Pick, Sheet};
@@ -189,6 +192,8 @@ fn main() {
 
     let mut mode = Mode::Blocks;
     let mut index = 0usize;
+    // What each button does when walking: the defaults, or the user's controls.txt.
+    let (controls, control_problems) = controls::Controls::load();
     let mut pick = Pick::default();
     let (mut yaw, mut pitch) = (0.6f32, 0.45f32);
     let mut spinning = true;
@@ -350,17 +355,36 @@ fn main() {
                             })
                             .collect();
                         println!(
-                            "\nD-pad move  A/B up/down  R fast\nC-stick look  3D slider  X water  Y back  START quit"
+                            "\n{}\nC-stick look  3D slider  X water  L fly/walk  Y back  START quit",
+                            controls.describe()
                         );
+                        for problem in &control_problems {
+                            println!("{problem}");
+                        }
+                        let origin = built.origin;
+                        let spawn = Vec3::new(
+                            f64::from(origin[0]) + f64::from(built.start[0]),
+                            f64::from(built.start[1]),
+                            f64::from(origin[1]) + f64::from(built.start[2]),
+                        );
+                        let yaw = 0.0_f32;
+                        let player = Player::new(spawn, 180.0 - yaw.to_degrees());
+                        let eye = built.start[1] + player.eye_height();
+                        let start = [built.start[0], eye, built.start[2]];
                         world_view = Some(WorldView {
                             sections,
-                            pos: built.start,
-                            prev_pos: built.start,
-                            yaw: 0.0,
+                            pos: start,
+                            prev_pos: start,
+                            yaw,
                             pitch: -0.4,
                             clock: Clock::new(),
                             debug: 0,
                             water: 2,
+                            player,
+                            blocks: built.blocks,
+                            origin,
+                            walking: true,
+                            spawn,
                         });
                     }
                     Err(e) => {
@@ -380,7 +404,10 @@ fn main() {
             if down.contains(KeyPad::X) {
                 view.water = (view.water + 1) % WATER_OPACITY.len() as u8;
             }
-            view.advance(held);
+            if down.contains(KeyPad::L) {
+                view.toggle_walking();
+            }
+            view.advance(held, &controls, world_assets.as_ref().unwrap().table());
             let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
             // relies on): the world moves to the camera, then turns about it.
@@ -403,7 +430,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \n{} (L)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -418,6 +445,10 @@ fn main() {
                     view.clock.worst_ms,
                     view.debug,
                     f32::from(WATER_OPACITY[view.water as usize]) / 64.0,
+                    if view.walking { "walking" } else { "flying" },
+                    u8::from(view.player.on_ground),
+                    u8::from(view.player.sprinting),
+                    u8::from(view.player.is_crouching()),
                     animator.as_ref().map_or(0, |a| a.counts().0),
                     animator.as_ref().map_or(0, |a| a.counts().1),
                     animator.as_ref().map_or(0, |a| a.last.changed),
@@ -1024,6 +1055,14 @@ struct WorldView {
     debug: u8,
     /// Which of `WATER_OPACITY` water is drawn with (X changes it).
     water: u8,
+    /// The player walking the world (L switches to flying and back), in the world's own
+    /// coordinates; the meshes are relative to `origin`, the middle chunk's corner.
+    player: Player,
+    blocks: world::ChunkBlocks,
+    origin: [i32; 2],
+    walking: bool,
+    /// Where the player starts, and starts again after falling out of the world.
+    spawn: Vec3,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
@@ -1127,14 +1166,57 @@ impl WorldView {
     }
 
     /// A frame: the look, which follows real time, then the ticks the time banked pays for.
-    fn advance(&mut self, held: KeyPad) {
+    fn advance(&mut self, held: KeyPad, controls: &controls::Controls, table: &BlockTable) {
         let dt = self.clock.frame();
         // A very long frame (a stall) doesn't whip the view round.
         self.look(held, dt.min(0.25));
         for _ in 0..self.clock.ticks_due() {
             self.prev_pos = self.pos;
-            self.tick(held);
+            if self.walking {
+                self.walk(held, controls, table);
+            } else {
+                self.tick(held);
+            }
         }
+    }
+
+    /// L: from the walking player to the flying camera where its eyes are, or from the camera
+    /// down to a player standing there, at rest.
+    fn toggle_walking(&mut self) {
+        if self.walking {
+            self.walking = false;
+        } else {
+            let at = Vec3::new(
+                f64::from(self.origin[0]) + f64::from(self.pos[0]),
+                f64::from(self.pos[1]),
+                f64::from(self.origin[1]) + f64::from(self.pos[2]),
+            );
+            let feet = Vec3::new(at.x, at.y - f64::from(self.player.eye_height()), at.z);
+            self.player = Player::new(feet, 180.0 - self.yaw.to_degrees());
+            self.walking = true;
+        }
+    }
+
+    /// One game tick of walking: the buttons as key presses, the player moved by the physics, the
+    /// camera put at its eyes.
+    fn walk(&mut self, held: KeyPad, controls: &controls::Controls, table: &BlockTable) {
+        // Minecraft's yaw is 0 facing +z; the view's is 0 facing -z.
+        self.player.yaw = 180.0 - self.yaw.to_degrees();
+        let env = Env {
+            table,
+            blocks: &self.blocks,
+        };
+        self.player.tick(&env, controls.input(held));
+        if self.player.position.y < -80.0 {
+            // Out of the world: back to the start.
+            self.player = Player::new(self.spawn, self.player.yaw);
+        }
+        let at = self.player.position;
+        self.pos = [
+            (at.x - f64::from(self.origin[0])) as f32,
+            at.y as f32 + self.player.eye_height(),
+            (at.z - f64::from(self.origin[1])) as f32,
+        ];
     }
 
     /// The C-stick turns the view, in radians a second (so not by the frame).

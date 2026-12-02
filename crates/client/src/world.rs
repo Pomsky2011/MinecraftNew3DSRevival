@@ -11,9 +11,10 @@ use std::time::Instant;
 use lcer_assets::modeldata::{ModelData, SpriteRef};
 use lcer_assets::statemodels::StateModels;
 use lcer_core::biome::BiomeTable;
-use lcer_core::block::{BlockTable, Layer};
+use lcer_core::block::{BlockTable, Layer, StateId};
 use lcer_core::chunk::Chunk;
 use lcer_core::light::Light;
+use lcer_core::physics::Blocks;
 use lcer_core::region::Region;
 use lcer_mesh::{Assets as MeshAssets, ChunkWindow, Colormaps, FluidSprites, Quad, mesh_section};
 
@@ -28,6 +29,31 @@ pub struct Assets {
     states: StateModels,
     biomes: BiomeTable,
     colormaps: Colormaps,
+}
+
+impl Assets {
+    /// The block table, which the physics reads along with the chunks.
+    pub fn table(&self) -> &BlockTable {
+        &self.blocks
+    }
+}
+
+/// The chunks of the built world, for the physics: a block is air where its chunk has no section
+/// there, and nothing where the chunk isn't held.
+pub struct ChunkBlocks {
+    chunks: HashMap<(i32, i32), Chunk>,
+    air: StateId,
+}
+
+impl Blocks for ChunkBlocks {
+    fn state(&self, x: i32, y: i32, z: i32) -> Option<StateId> {
+        let chunk = self.chunks.get(&(x >> 4, z >> 4))?;
+        Some(
+            chunk
+                .block((x & 15) as usize, y, (z & 15) as usize)
+                .unwrap_or(self.air),
+        )
+    }
 }
 
 pub fn load_assets() -> Result<Assets, String> {
@@ -69,6 +95,10 @@ pub struct Built {
     pub summary: String,
     /// The blocks atlas sprites any drawn quad shows, by index, sorted: what is worth animating.
     pub sprites: Vec<usize>,
+    /// The chunks as blocks, to walk on.
+    pub blocks: ChunkBlocks,
+    /// The world position of the middle chunk's corner, x and z: what the meshes are relative to.
+    pub origin: [i32; 2],
 }
 
 /// How a batch is drawn: what happens to its texels' alpha.
@@ -279,6 +309,15 @@ pub fn build(
         sections,
         quads,
         sprites: used.into_iter().collect(),
+        blocks: ChunkBlocks {
+            chunks,
+            air: assets
+                .blocks
+                .block_by_name("minecraft:air")
+                .map(|b| assets.blocks.default_state(b))
+                .ok_or("no air in the block table")?,
+        },
+        origin: [cx * 16, cz * 16],
         start: [8.0, top + 6.0, 8.0],
         summary: format!(
             "chunk {cx},{cz} radius {radius}: {quads} quads, {:.1} MB, {} draws, {:.1} s",

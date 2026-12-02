@@ -434,6 +434,15 @@ impl Player {
         self.crouching
     }
 
+    /// How high the eyes are above the feet, as the game's dimensions of the pose give it.
+    pub fn eye_height(&self) -> f32 {
+        match self.pose {
+            Pose::Standing => 1.62,
+            Pose::Crouching => 1.27,
+            Pose::Swimming => 0.4,
+        }
+    }
+
     fn make_bounds(&self, at: Vec3) -> Aabb {
         let (width, height) = self.pose.dimensions();
         let half = f64::from(width / 2.0);

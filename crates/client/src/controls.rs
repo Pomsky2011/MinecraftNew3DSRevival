@@ -1,0 +1,159 @@
+//! The walking controls (DESIGN.md §14 step 4): which button does what, from `controls.txt` in the
+//! data folder over defaults that leave the circle pad alone (the user's is disconnected and their
+//! D-pad drives it too). The file has a line per action, `jump = A`, `# comments` and blank lines
+//! allowed; an action it doesn't name keeps its default, and a line it can't read is reported.
+//!
+//! Actions: forward, back, left, right, jump, sneak, sprint (held). Buttons: A B X Y L R ZL ZR
+//! START SELECT, DUP DDOWN DLEFT DRIGHT, CPADUP CPADDOWN CPADLEFT CPADRIGHT, and CSTICKUP CSTICKDOWN
+//! CSTICKLEFT CSTICKRIGHT. Looking is the C-stick, and X, L, Y, START, ZL, ZR and SELECT keep their
+//! jobs in the world (water opacity, fly or walk, back, quit, 3D depth, the debug view), so a
+//! walking action on one of them works and does that too.
+
+use ctru::prelude::KeyPad;
+use lcer_core::physics::Input;
+
+use crate::data;
+
+/// The buttons that do each action.
+#[derive(Clone, Copy, Debug)]
+pub struct Controls {
+    pub forward: KeyPad,
+    pub back: KeyPad,
+    pub left: KeyPad,
+    pub right: KeyPad,
+    pub jump: KeyPad,
+    pub sneak: KeyPad,
+    pub sprint: KeyPad,
+}
+
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            forward: KeyPad::DPAD_UP,
+            back: KeyPad::DPAD_DOWN,
+            left: KeyPad::DPAD_LEFT,
+            right: KeyPad::DPAD_RIGHT,
+            jump: KeyPad::A,
+            sneak: KeyPad::B,
+            sprint: KeyPad::R,
+        }
+    }
+}
+
+fn button(name: &str) -> Option<KeyPad> {
+    Some(match name.to_ascii_uppercase().as_str() {
+        "A" => KeyPad::A,
+        "B" => KeyPad::B,
+        "X" => KeyPad::X,
+        "Y" => KeyPad::Y,
+        "L" => KeyPad::L,
+        "R" => KeyPad::R,
+        "ZL" => KeyPad::ZL,
+        "ZR" => KeyPad::ZR,
+        "START" => KeyPad::START,
+        "SELECT" => KeyPad::SELECT,
+        "DUP" => KeyPad::DPAD_UP,
+        "DDOWN" => KeyPad::DPAD_DOWN,
+        "DLEFT" => KeyPad::DPAD_LEFT,
+        "DRIGHT" => KeyPad::DPAD_RIGHT,
+        "CPADUP" => KeyPad::CPAD_UP,
+        "CPADDOWN" => KeyPad::CPAD_DOWN,
+        "CPADLEFT" => KeyPad::CPAD_LEFT,
+        "CPADRIGHT" => KeyPad::CPAD_RIGHT,
+        "CSTICKUP" => KeyPad::CSTICK_UP,
+        "CSTICKDOWN" => KeyPad::CSTICK_DOWN,
+        "CSTICKLEFT" => KeyPad::CSTICK_LEFT,
+        "CSTICKRIGHT" => KeyPad::CSTICK_RIGHT,
+        _ => return None,
+    })
+}
+
+impl Controls {
+    /// The defaults with what `controls.txt` says over them, and a line for each thing in it that
+    /// couldn't be used.
+    pub fn load() -> (Self, Vec<String>) {
+        let path = format!("{}controls.txt", data::root());
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Self::parse(&text),
+            // No file is the usual case.
+            Err(_) => (Self::default(), Vec::new()),
+        }
+    }
+
+    pub fn parse(text: &str) -> (Self, Vec<String>) {
+        let mut controls = Self::default();
+        let mut problems = Vec::new();
+        for (n, line) in text.lines().enumerate() {
+            let line = line.split('#').next().unwrap_or("").trim();
+            if line.is_empty() {
+                continue;
+            }
+            let Some((action, name)) = line.split_once('=') else {
+                problems.push(format!("controls.txt line {}: no '='", n + 1));
+                continue;
+            };
+            let (action, name) = (action.trim().to_ascii_lowercase(), name.trim());
+            let Some(key) = button(name) else {
+                problems.push(format!("controls.txt line {}: no button {name}", n + 1));
+                continue;
+            };
+            match action.as_str() {
+                "forward" => controls.forward = key,
+                "back" => controls.back = key,
+                "left" => controls.left = key,
+                "right" => controls.right = key,
+                "jump" => controls.jump = key,
+                "sneak" => controls.sneak = key,
+                "sprint" => controls.sprint = key,
+                _ => problems.push(format!("controls.txt line {}: no action {action}", n + 1)),
+            }
+        }
+        (controls, problems)
+    }
+
+    /// The keys the player is pressing, from the buttons held.
+    pub fn input(&self, held: KeyPad) -> Input {
+        Input {
+            forward: held.intersects(self.forward),
+            backward: held.intersects(self.back),
+            left: held.intersects(self.left),
+            right: held.intersects(self.right),
+            jump: held.intersects(self.jump),
+            shift: held.intersects(self.sneak),
+            sprint: held.intersects(self.sprint),
+        }
+    }
+
+    /// One line for the screen.
+    pub fn describe(&self) -> String {
+        let name = |k: KeyPad| {
+            [
+                (KeyPad::DPAD_UP, "Up"),
+                (KeyPad::DPAD_DOWN, "Down"),
+                (KeyPad::DPAD_LEFT, "Left"),
+                (KeyPad::DPAD_RIGHT, "Right"),
+                (KeyPad::A, "A"),
+                (KeyPad::B, "B"),
+                (KeyPad::X, "X"),
+                (KeyPad::Y, "Y"),
+                (KeyPad::L, "L"),
+                (KeyPad::R, "R"),
+                (KeyPad::ZL, "ZL"),
+                (KeyPad::ZR, "ZR"),
+            ]
+            .iter()
+            .find(|(pad, _)| *pad == k)
+            .map_or("?", |(_, n)| *n)
+        };
+        format!(
+            "move {}{}{}{}  jump {}  sneak {}  sprint {}",
+            name(self.forward),
+            name(self.back),
+            name(self.left),
+            name(self.right),
+            name(self.jump),
+            name(self.sneak),
+            name(self.sprint)
+        )
+    }
+}
