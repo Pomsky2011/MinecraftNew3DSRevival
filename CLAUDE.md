@@ -30,7 +30,7 @@ write the re-saved regions out, to open in the game). `core::light` computes sky
 --test vanilla_light -- --nocapture` compares it with a world's saved light (0.008% of cells differ,
 mostly around thin plants and leaves; cause open). Step 3 is mostly done: `lcer-mesh` meshes sections (biome tints, leaves, overlays, water and lava from the
 game's corner-height rules, waterlogged blocks) and the client's world mode flies through a world from the SD
-(Y cycles to it; X water opacity; `anim.rs` plays the blocks atlas's animated sprites in place). Step 5's sky and time is under way: `core::sky` samples the game's timelines (`romfs/sky.bin`, bit-exact on 134k samples), `core::time` is the clock. Open: translucent
+(Y cycles to it; X water opacity; `anim.rs` plays the blocks atlas's animated sprites in place). Step 5's sky and time is under way: `core::sky` samples the game's timelines and layers a dimension's attributes with the biomes round the viewer (`romfs/sky.bin`, bit-exact on 160k samples), `core::time` is the clock, `core::lightmap` and `core::fog` drive the light table and PICA fog (verified on hardware 2026-12-02: night, brightness, fog work; ZR/ZL time dial in the world mode); the sky dome, sun, moon, stars and clouds (a2, a4) are not drawn yet. Open: translucent
 sorting, the light mismatch (~0.004% of cells), then step 4, movement. The project is named LCE Revival (the
 legacy consoles: 3DS, then Wii U, then Xbox 360; Java parity stays). `lcer-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
