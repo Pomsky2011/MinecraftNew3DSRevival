@@ -849,7 +849,12 @@ fn main() {
             let fog = fog_blend.clone().color(view.sky.fog_constant());
             let [fog_start, fog_slope, fog_render_start, fog_render_slope] =
                 view.sky.fog_params(view.layer == 5);
-            view.stage(3);
+            // (Field by field: the visible sections still borrow the view.)
+            {
+                let now = Instant::now();
+                view.stage_now[3] += now.duration_since(view.stage_mark).as_secs_f32() * 1000.0;
+                view.stage_mark = now;
+            }
             let render_started = Instant::now();
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
@@ -1136,7 +1141,12 @@ fn main() {
                 frame
             });
             // How long the render call took, by whether it drew the bottom screen.
-            view.stage(4);
+            // (Field by field: the visible sections still borrow the view.)
+            {
+                let now = Instant::now();
+                view.stage_now[4] += now.duration_since(view.stage_mark).as_secs_f32() * 1000.0;
+                view.stage_mark = now;
+            }
             let took = render_started.elapsed().as_secs_f32() * 1000.0;
             let which = usize::from(!view.hud_due);
             view.render_ms[which] = view.render_ms[which].max(took);
