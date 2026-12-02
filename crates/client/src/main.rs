@@ -31,6 +31,7 @@ use ctru::prelude::*;
 use ctru::services::gfx::{RawFrameBuffer, Screen, TopScreen3D};
 use lcer_core::block::BlockTable;
 use lcer_core::clock::TickClock;
+use lcer_core::mth;
 use lcer_core::physics::{Env, Player, Vec3};
 
 use lcer_assets::mixer::Listener;
@@ -385,6 +386,8 @@ fn main() {
                             origin,
                             walking: true,
                             spawn,
+                            fov_modifier: 1.0,
+                            old_fov_modifier: 1.0,
                         });
                     }
                     Err(e) => {
@@ -462,7 +465,7 @@ fn main() {
             if let Some(animator) = &mut animator {
                 animator.update(&blocks, view.clock.total);
             }
-            let (left_eye, right_eye) = world_eyes();
+            let (left_eye, right_eye) = world_eyes(view.fov());
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
@@ -1063,6 +1066,10 @@ struct WorldView {
     walking: bool,
     /// Where the player starts, and starts again after falling out of the world.
     spawn: Vec3,
+    /// How much the field of view is widened (1.15 sprinting): this tick's and the last's, which the
+    /// picture is drawn between, as the game's renderer keeps them.
+    fov_modifier: f32,
+    old_fov_modifier: f32,
 }
 
 /// The game ticks 20 times a second whatever the framerate (DESIGN.md §5.1): real time is banked and
@@ -1177,7 +1184,30 @@ impl WorldView {
             } else {
                 self.tick(held);
             }
+            self.tick_fov();
         }
+    }
+
+    /// `GameRenderer.tickFov`: the modifier goes halfway to what the player asks each tick.
+    fn tick_fov(&mut self) {
+        let target = if self.walking {
+            self.player.fov_modifier()
+        } else {
+            1.0
+        };
+        self.old_fov_modifier = self.fov_modifier;
+        self.fov_modifier += (target - self.fov_modifier) * 0.5;
+        self.fov_modifier = self.fov_modifier.clamp(0.1, 1.5);
+    }
+
+    /// The vertical field of view to draw with, in degrees: the game's 70, widened as the player's
+    /// speed asks, between the last tick's and this one's.
+    fn fov(&self) -> f32 {
+        70.0 * mth::lerp(
+            self.clock.partial(),
+            self.old_fov_modifier,
+            self.fov_modifier,
+        )
     }
 
     /// L: from the walking player to the flying camera where its eyes are, or from the camera
@@ -1274,12 +1304,12 @@ fn world_spread() -> f32 {
     ctru::os::current_3d_slider_state() * 0.5
 }
 
-fn world_eyes() -> (Matrix4, Matrix4) {
+fn world_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
     // The slider sets how far apart the eyes are, 0 to 0.5 blocks.
     let spread = world_spread();
     let (left, right) = StereoDisplacement::new(spread, 8.0);
     Projection::perspective(
-        70.0_f32.to_radians(),
+        fov_degrees.to_radians(),
         AspectRatio::TopScreen,
         ClipPlanes {
             near: 0.1,

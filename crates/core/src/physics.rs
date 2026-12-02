@@ -434,6 +434,13 @@ impl Player {
         self.crouching
     }
 
+    /// What the player asks of the field of view (`getFieldOfViewModifier`, fov effects at their
+    /// default full strength): 1 walking, wider at a faster speed, so 1.15 sprinting.
+    pub fn fov_modifier(&self) -> f32 {
+        let ratio = self.movement_speed() / 0.1;
+        (ratio + 1.0) / 2.0
+    }
+
     /// How high the eyes are above the feet, as the game's dimensions of the pose give it.
     pub fn eye_height(&self) -> f32 {
         match self.pose {
