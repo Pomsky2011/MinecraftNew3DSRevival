@@ -68,4 +68,5 @@ def main():
             print(key, level[key])
 
 
-main()
+if __name__ == "__main__":
+    main()

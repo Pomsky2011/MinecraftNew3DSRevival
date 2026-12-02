@@ -409,7 +409,8 @@ fn chunk_biomes(
 ) -> Result<HashMap<(i32, i32, i8), [BiomeId; 64]>, String> {
     let mut grids = HashMap::new();
     for chunk in chunks.values() {
-        for section in &chunk.sections {
+        // Sections outside the world's height (the light-only one under the bottom) have no biomes.
+        for section in chunk.sections.iter().filter(|s| s.has_blocks) {
             grids.insert(
                 (chunk.x, chunk.z, section.y),
                 decode_section(&section.rest, table).map_err(|e| format!("biomes: {e}"))?,
