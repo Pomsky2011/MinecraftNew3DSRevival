@@ -1,7 +1,7 @@
 //! Drawing the first-person hand (`lcer_pose::hand`): the held item's model in its first-person
 //! pose, or the player's right arm and sleeve from the skin, in the view's own space. Each quad is
 //! lit by the two lights the game sets for the level, on its facing, and by the light where the
-//! eyes are; the quads go back to front, as the hand is drawn over the world without depth. Buffers
+//! eyes are; the quads go back to front, as the hand is drawn into a picture of its own. Buffers
 //! are made each frame and the last few kept while the GPU may still be drawing them.
 
 use std::collections::VecDeque;
@@ -200,31 +200,28 @@ fn arm_quads(inputs: &Inputs, quads: &mut Vec<Quad>) {
 #[derive(Default)]
 pub struct HandDraw {
     ring: VecDeque<Vec<(HandTex, buffer::Info)>>,
-    /// A square far out in the hand's view, covering it, drawn into the depth buffer only: the
-    /// world's depths behind the hand are reset to far, so the hand's own faces are ordered by
-    /// depth (a flat item's many thin edges can't be ordered by sorting alone).
-    reset: Option<buffer::Info>,
+    /// The square the hand's picture is laid over the eye's with: the whole view, in clip space,
+    /// the texture's corner that was drawn (made with the first buffers).
+    overlay: Option<buffer::Info>,
 }
 
 impl HandDraw {
     /// Makes this frame's buffers; not within a frame.
     pub fn prepare(&mut self, runs: Vec<(HandTex, Vec<Vertex>)>, attributes: &attrib::Info) {
-        if self.reset.is_none() {
-            // 40 blocks out, just over the 70 degree view there (a tenth more each way, for the
-            // bob and the eyes' offset): corners far outside the screen are dropped by the GPU
-            // rather than clipped, so a bigger square resets nothing.
-            let half_h = 40.0 * 35.0f32.to_radians().tan() * 1.1;
-            let half_w = half_h * 400.0 / 240.0;
+        if self.overlay.is_none() {
+            // The drawn corner of the texture: the screen's 240 by 400 of its 256 by 512.
+            let (u, v) = (240.0 / 256.0, 400.0 / 512.0);
             let corner = |x: f32, y: f32| Vertex {
-                position: [x, y, -40.0],
-                uv: [0.0, 0.0],
-                colour: [0.0, 0.0, 0.0, 0.0],
+                // Inside the GPU's clip range for depth (-1 to 0).
+                position: [x, y, -0.5],
+                uv: [(x + 1.0) / 2.0 * u, (y + 1.0) / 2.0 * v],
+                colour: [1.0, 1.0, 1.0, 255.0],
             };
             let (a, b, c, d) = (
-                corner(-half_w, -half_h),
-                corner(half_w, -half_h),
-                corner(half_w, half_h),
-                corner(-half_w, half_h),
+                corner(-1.0, -1.0),
+                corner(1.0, -1.0),
+                corner(1.0, 1.0),
+                corner(-1.0, 1.0),
             );
             let mut linear = Vec::with_capacity_in(6, LinearAllocator);
             linear.extend_from_slice(&[a, b, c, a, c, d]);
@@ -236,7 +233,7 @@ impl HandDraw {
                 )
                 .is_ok()
             {
-                self.reset = Some(info);
+                self.overlay = Some(info);
             }
         }
         let mut frame = Vec::new();
@@ -260,9 +257,8 @@ impl HandDraw {
         }
     }
 
-    /// The square that resets the depth behind the hand (made with the first buffers).
-    pub fn reset(&self) -> Option<&buffer::Info> {
-        self.reset.as_ref()
+    pub fn overlay(&self) -> Option<&buffer::Info> {
+        self.overlay.as_ref()
     }
 
     pub fn current(&self) -> &[(HandTex, buffer::Info)] {
