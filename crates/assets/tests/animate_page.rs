@@ -82,6 +82,22 @@ fn animating_touches_only_the_animated_slots() {
                 let at = offsets[upload.level].0 + upload.offset;
                 gpu[at..at + upload.len].copy_from_slice(anim.bytes(&upload));
             }
+            // After its uploads, the GPU holds exactly what the animator does, slots and all.
+            for (level, &(start, w, _)) in offsets.iter().enumerate() {
+                let (ours, _) = anim.level(level);
+                if let Some(i) = ours
+                    .iter()
+                    .zip(&gpu[start..start + ours.len()])
+                    .position(|(a, b)| a != b)
+                {
+                    let (x, y) = lcer_assets::pica::texel_position(w, i / 2);
+                    panic!(
+                        "page {p} step {step}: level {level} texel ({x}, {y}) [({}, {}) at level 0] wasn't uploaded",
+                        x << level,
+                        y << level
+                    );
+                }
+            }
         }
         // Every texel outside the slots must be as built.
         let mut wrong = Vec::new();

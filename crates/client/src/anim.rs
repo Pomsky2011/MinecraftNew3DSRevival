@@ -10,13 +10,12 @@ use std::time::Instant;
 
 use citro3d::texture::Texture;
 use citro3d_sys::C3D_Tex;
-use ctru::linear::LinearAllocator;
 use lcer_assets::animate::{PageAnim, Upload};
 
 use crate::data::Atlas;
 
-/// The most bytes one copy to the GPU carries; the scratch buffer in linear memory is this big.
-const SCRATCH: usize = 64 * 1024;
+/// The most bytes one copy to the GPU carries.
+const MAX_COPY: usize = 64 * 1024;
 
 /// Changed tiles this close (in tiles of 128 bytes) share one copy: starting a copy costs about
 /// what moving 4 KB does.
@@ -48,7 +47,6 @@ struct Sprite {
 pub struct Animator {
     pages: Vec<Page>,
     sprites: Vec<Sprite>,
-    scratch: Vec<u8, LinearAllocator>,
     pub last: Stats,
     /// The first place a page's texture was found to differ from the animator's own copy (which
     /// it always should match), and when (frames since start); for the debug readout.
@@ -136,7 +134,6 @@ impl Animator {
         Ok(Some(Self {
             pages,
             sprites,
-            scratch: Vec::with_capacity_in(SCRATCH, LinearAllocator),
             last: Stats::default(),
             mismatch: None,
             latest: None,
@@ -251,10 +248,10 @@ impl Animator {
             }
         }
         for page in &mut self.pages {
-            for upload in page.anim.take_uploads(SCRATCH, GAP) {
+            for upload in page.anim.take_uploads(MAX_COPY, GAP) {
                 let bytes = page.anim.bytes(&upload);
                 // SAFETY: the texture is alive as long as the atlas, which outlives the animator.
-                unsafe { copy_to_gpu(page.tex, &mut self.scratch, &upload, bytes) };
+                unsafe { copy_to_gpu(page.tex, &upload, bytes) };
                 stats.copies += 1;
                 stats.bytes += upload.len as u32;
             }
@@ -264,17 +261,11 @@ impl Animator {
     }
 }
 
-/// Copies `bytes` to `upload`'s place in the texture: by DMA for the GPU's memory (from linear
-/// memory, the only kind it reads), by the CPU for main memory.
+/// Copies `bytes` to `upload`'s place in the texture, by the CPU, and writes it out of the cache.
 ///
 /// # Safety
 /// `tex` must be a live 2D texture the upload lies within.
-unsafe fn copy_to_gpu(
-    tex: *mut C3D_Tex,
-    scratch: &mut Vec<u8, LinearAllocator>,
-    upload: &Upload,
-    bytes: &[u8],
-) {
+unsafe fn copy_to_gpu(tex: *mut C3D_Tex, upload: &Upload, bytes: &[u8]) {
     let mut size = 0u32;
     let level = unsafe { citro3d_sys::C3D_Tex2DGetImagePtr(tex, upload.level as i32, &mut size) }
         as *mut u8;
@@ -282,28 +273,11 @@ unsafe fn copy_to_gpu(
         return;
     }
     let to = unsafe { level.add(upload.offset) };
-    if in_vram(to) {
-        scratch.clear();
-        scratch.extend_from_slice(bytes);
-        unsafe {
-            let _ = ctru_sys::GSPGPU_FlushDataCache(
-                scratch.as_ptr() as *const c_void,
-                scratch.len() as u32,
-            );
-            // Flat copy (no dimensions), as citro3d's own upload does it.
-            citro3d_sys::C3D_SyncTextureCopy(
-                scratch.as_mut_ptr() as *mut u32,
-                0,
-                to as *mut u32,
-                0,
-                scratch.len() as u32,
-                8,
-            );
-        }
-    } else {
-        unsafe {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
-            let _ = ctru_sys::GSPGPU_FlushDataCache(to as *const c_void, bytes.len() as u32);
-        }
+    // The CPU writes the texture directly, VRAM or main memory alike, then writes its cache out.
+    // A DMA copy from a staging buffer (as citro3d uploads) left one stale cache line of a lava
+    // tile behind on hardware now and then, though the buffer was flushed first (2026-12-02).
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
+        let _ = ctru_sys::GSPGPU_FlushDataCache(to as *const c_void, bytes.len() as u32);
     }
 }
