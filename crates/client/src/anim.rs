@@ -53,6 +53,8 @@ pub struct Animator {
     /// The first place a page's texture was found to differ from the animator's own copy (which
     /// it always should match), and when (frames since start); for the debug readout.
     pub mismatch: Option<(String, u32)>,
+    /// What the last check found, if anything.
+    pub latest: Option<(String, u32)>,
     checks: u32,
 }
 
@@ -137,6 +139,7 @@ impl Animator {
             scratch: Vec::with_capacity_in(SCRATCH, LinearAllocator),
             last: Stats::default(),
             mismatch: None,
+            latest: None,
             checks: 0,
         }))
     }
@@ -164,15 +167,16 @@ impl Animator {
         self.show_all(atlas, true, |s| s.frame_at(tick));
     }
 
-    /// Compares every page's texture with the animator's copy of it, level by level, keeping the
-    /// first place they differ (texels in level-0 coordinates). Something other than the animator
-    /// writing into a page shows up here.
+    /// Compares every page's texture with the animator's copy of it, level by level: the first
+    /// place they differ (texels in level-0 coordinates), when, and how much of each page differs
+    /// now. Something other than the animator writing into a page shows up here.
     pub fn check(&mut self, frame: u32) {
         self.checks += 1;
-        if self.mismatch.is_some() {
-            return;
-        }
+        let mut now = Vec::new();
         for (p, page) in self.pages.iter().enumerate() {
+            let (mut bytes, mut low, mut high, mut first) = (0usize, usize::MAX, 0usize, None);
+            let mut vram = false;
+            let mut offset = 0;
             for level in 0..page.anim.level_count() {
                 let (ours, width) = page.anim.level(level);
                 let mut size = 0u32;
@@ -183,17 +187,36 @@ impl Animator {
                     if at.is_null() || (size as usize) < ours.len() {
                         continue;
                     }
+                    vram = in_vram(at);
                     std::slice::from_raw_parts(at, ours.len())
                 };
-                if let Some(at) = ours.iter().zip(gpu).position(|(a, b)| a != b) {
-                    let (x, y) = lcer_assets::pica::texel_position(width, at / 2);
-                    let found =
-                        format!("page {p} level {level} at ({}, {})", x << level, y << level);
-                    println!("Texture check: {found} differs (frame {frame})");
-                    self.mismatch = Some((found, frame));
-                    return;
+                for (i, (a, b)) in ours.iter().zip(gpu).enumerate() {
+                    if a != b {
+                        bytes += 1;
+                        low = low.min(offset + i);
+                        high = high.max(offset + i);
+                        if first.is_none() {
+                            let (x, y) = lcer_assets::pica::texel_position(width, i / 2);
+                            first = Some(format!("L{level} ({}, {})", x << level, y << level));
+                        }
+                    }
                 }
+                offset += ours.len();
             }
+            if let Some(first) = first {
+                let place = if vram { "vram" } else { "main" };
+                now.push(format!(
+                    "p{p} {place} {bytes} B in {low:#x}..{high:#x}, first {first}"
+                ));
+            }
+        }
+        if !now.is_empty() {
+            let summary = now.join("; ");
+            if self.mismatch.is_none() {
+                println!("Texture check (tick {frame}): {summary}");
+                self.mismatch = Some((summary.clone(), frame));
+            }
+            self.latest = Some((summary, frame));
         }
     }
 

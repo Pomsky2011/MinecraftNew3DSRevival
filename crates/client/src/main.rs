@@ -876,9 +876,11 @@ fn main() {
                     LAYERS[usize::from(view.layer)],
                     animator.as_ref().map_or_else(
                         || "no animator".to_string(),
-                        |a| match &a.mismatch {
-                            Some((at, frame)) => format!("{at} differs (tick {frame})"),
-                            None => format!("ok ({} checks)", a.checks()),
+                        |a| match (&a.mismatch, &a.latest) {
+                            (Some((first, t0)), Some((now, t1))) => {
+                                format!("first t{t0}: {first}\n  now t{t1}: {now}")
+                            }
+                            _ => format!("ok ({} checks)", a.checks()),
                         }
                     ),
                     view.stage_shown[0],
@@ -894,11 +896,11 @@ fn main() {
             if let (Some(animator), true) = (&mut animator, view.layer != 6) {
                 animator.update(&blocks, view.clock.total);
             }
-            // Every couple of seconds, whether the animated pages on the GPU still hold what the
+            // Every second, whether the animated pages on the GPU still hold what the
             // animator says they do (hunting what spoils some sprites, 2026-12-02).
             if let Some(animator) = &mut animator
-                && view.clock.total % 40 == 0
-                && animator.checks() < view.clock.total / 40 + 1
+                && view.clock.total % 20 == 0
+                && animator.checks() < view.clock.total / 20 + 1
             {
                 animator.check(view.clock.total);
             }
