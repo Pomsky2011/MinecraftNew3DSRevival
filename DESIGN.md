@@ -714,6 +714,10 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   ("Inventory"), a bar with the selected item's name, and the face-button legends (A Take All,
   B Exit, X Quick Move, Y Take Half). Tabs here follow the game's own creative tabs and order (as
   decided), in this layout.
+- 2026-12-02 (user): **3D depth**: the world lies behind the screen from a block away (the screen
+  plane 1 block out, the eyes up to 1/16 block apart), and the first-person hand, nearer, just in
+  front of it, with the same eyes, so the hand and what it overlaps (the block outline) never
+  disagree. Before, the screen plane was 8 blocks out and the world popped out of the screen.
 - 2026-12-02 (user): **step 5 (e), placement and neighbour rules**, decided: no block's rules are hand-
   written one by one. A harness (`PlacementVectors`, the game's own `getStateForPlacement` and
   `canSurvive` called through a real player in a stub level) records, for every block, the state it

@@ -2020,7 +2020,7 @@ fn item_tints(definition: &str, assets: &world::Assets) -> Vec<[f32; 3]> {
 /// The eyes for the hand: the game's 70 degrees (narrower in water), near enough for the hand.
 fn hand_eyes(in_fluid: bool) -> (Matrix4, Matrix4) {
     let spread = world_spread();
-    let (left, right) = StereoDisplacement::new(spread, 8.0);
+    let (left, right) = StereoDisplacement::new(spread, SCREEN_PLANE);
     let fov = if in_fluid { 70.0 * 0.857_142_87 } else { 70.0 };
     Projection::perspective(
         f32::to_radians(fov),
@@ -2855,12 +2855,15 @@ impl WorldView {
     }
 }
 
-/// The eyes for the world, where a block is a metre: the screen plane 8 blocks off and the eyes
-/// close together, so a block at arm's length doesn't split the picture (the viewer's, for a model
-/// 2 units away, does).
-/// The eye separation the 3D slider asks for: 0 at the bottom, 0.5 blocks at the top.
+/// How far off the screen plane is, in blocks, for the world, the sky and the hand alike: the
+/// world lies behind the screen from a block away, as through a window, and the hand, nearer, just
+/// in front of it, so the two always agree (DESIGN.md §13, 2026-12-02).
+const SCREEN_PLANE: f32 = 1.0;
+
+/// The eye separation the 3D slider asks for: 0 at the bottom, 1/16 block at the top (the far
+/// field as deep as the earlier 0.5 blocks with the screen plane 8 blocks off).
 fn world_spread() -> f32 {
-    ctru::os::current_3d_slider_state() * 0.5
+    ctru::os::current_3d_slider_state() * 0.0625
 }
 
 /// The bottom screen's pixels, y down, for the HUD.
@@ -2879,7 +2882,7 @@ fn hud_projection() -> Matrix4 {
 fn world_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
     // The slider sets how far apart the eyes are, 0 to 0.5 blocks.
     let spread = world_spread();
-    let (left, right) = StereoDisplacement::new(spread, 8.0);
+    let (left, right) = StereoDisplacement::new(spread, SCREEN_PLANE);
     Projection::perspective(
         fov_degrees.to_radians(),
         AspectRatio::TopScreen,
@@ -2894,7 +2897,7 @@ fn world_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
 /// The eyes for the sky: as the world's, but reaching far enough for the disc (512 blocks).
 fn sky_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {
     let spread = world_spread();
-    let (left, right) = StereoDisplacement::new(spread, 8.0);
+    let (left, right) = StereoDisplacement::new(spread, SCREEN_PLANE);
     Projection::perspective(
         fov_degrees.to_radians(),
         AspectRatio::TopScreen,
