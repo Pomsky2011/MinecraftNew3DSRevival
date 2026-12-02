@@ -200,11 +200,41 @@ fn arm_quads(inputs: &Inputs, quads: &mut Vec<Quad>) {
 #[derive(Default)]
 pub struct HandDraw {
     ring: VecDeque<Vec<(HandTex, buffer::Info)>>,
+    /// A square far out in the hand's view, covering it, drawn into the depth buffer only: the
+    /// world's depths behind the hand are reset to far, so the hand's own faces are ordered by
+    /// depth (a flat item's many thin edges can't be ordered by sorting alone).
+    reset: Option<buffer::Info>,
 }
 
 impl HandDraw {
     /// Makes this frame's buffers; not within a frame.
     pub fn prepare(&mut self, runs: Vec<(HandTex, Vec<Vertex>)>, attributes: &attrib::Info) {
+        if self.reset.is_none() {
+            // 40 blocks out, far wider and taller than the 70 degree view there.
+            let corner = |x: f32, y: f32| Vertex {
+                position: [x, y, -40.0],
+                uv: [0.0, 0.0],
+                colour: [0.0, 0.0, 0.0, 0.0],
+            };
+            let (a, b, c, d) = (
+                corner(-200.0, -200.0),
+                corner(200.0, -200.0),
+                corner(200.0, 200.0),
+                corner(-200.0, 200.0),
+            );
+            let mut linear = Vec::with_capacity_in(6, LinearAllocator);
+            linear.extend_from_slice(&[a, b, c, a, c, d]);
+            let mut info = buffer::Info::new();
+            if info
+                .add(
+                    buffer::Buffer::new_in_linear(linear),
+                    attributes.permutation(),
+                )
+                .is_ok()
+            {
+                self.reset = Some(info);
+            }
+        }
         let mut frame = Vec::new();
         for (tex, vertices) in runs {
             let mut linear = Vec::with_capacity_in(vertices.len(), LinearAllocator);
@@ -224,6 +254,11 @@ impl HandDraw {
         while self.ring.len() > 3 {
             self.ring.pop_front();
         }
+    }
+
+    /// The square that resets the depth behind the hand (made with the first buffers).
+    pub fn reset(&self) -> Option<&buffer::Info> {
+        self.reset.as_ref()
     }
 
     pub fn current(&self) -> &[(HandTex, buffer::Info)] {

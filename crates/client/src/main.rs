@@ -1300,12 +1300,27 @@ fn main() {
                         );
                         frame.set_texenvs(&[textured.clone(), light.clone()]);
                         frame.set_cull_face(CullMode::None);
+                        // First the depth behind the hand set far, nothing drawn.
+                        if let Some(reset) = view.hand_draw.reset() {
+                            // SAFETY: plain state calls within the frame.
+                            unsafe {
+                                citro3d_sys::C3D_DepthTest(
+                                    true,
+                                    ctru_sys::GPU_ALWAYS,
+                                    ctru_sys::GPU_WRITE_DEPTH,
+                                );
+                            }
+                            frame.bind_texture(TextureIndex::Texture0, &blocks.pages[0]);
+                            frame
+                                .draw_arrays(buffer::Primitive::Triangles, reset, None)
+                                .unwrap();
+                        }
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             citro3d_sys::C3D_DepthTest(
-                                false,
-                                ctru_sys::GPU_ALWAYS,
-                                ctru_sys::GPU_WRITE_COLOR,
+                                true,
+                                ctru_sys::GPU_GEQUAL,
+                                ctru_sys::GPU_WRITE_ALL,
                             );
                             citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0);
                             citro3d_sys::C3D_AlphaBlend(
