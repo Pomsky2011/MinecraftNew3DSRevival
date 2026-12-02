@@ -133,9 +133,9 @@ impl CloudDraw {
         }
         self.built = Some(want);
         let faces = self.grid.faces(place.cell_x, place.cell_z, radius, level);
-        // Farthest first, so what is nearer blends over it (the faces come nearest first).
+        // Nearest first: the stencil lets the first face to reach a pixel keep it (see `draw`).
         let mut vertices: Vec<Vertex> = Vec::with_capacity(faces.len() * 6);
-        for face in faces.iter().rev() {
+        for face in &faces {
             self.face(&mut vertices, face, place, cloud_end);
         }
         self.vertices = vertices.len();
@@ -228,6 +228,18 @@ impl CloudDraw {
             );
         }
         frame.set_texenvs(&[self.tint.clone().color(constant)]);
+        // Each pixel takes the nearest cloud face only, as the game's depth test makes it (looking
+        // through several clouds would stack their alpha): the faces come nearest first, and the
+        // first to draw a pixel marks it in the stencil so the rest are refused there.
+        // SAFETY: plain state calls within the frame.
+        unsafe {
+            citro3d_sys::C3D_StencilTest(true, ctru_sys::GPU_EQUAL, 0, 0xFF, 0xFF);
+            citro3d_sys::C3D_StencilOp(
+                ctru_sys::GPU_STENCIL_KEEP,
+                ctru_sys::GPU_STENCIL_KEEP,
+                ctru_sys::GPU_STENCIL_INCR,
+            );
+        }
         let mut m = Matrix4::identity();
         // The layer's place about the camera (the cells are built from their own corner), then the
         // camera's turn.
@@ -239,5 +251,7 @@ impl CloudDraw {
                 .draw_arrays(buffer::Primitive::Triangles, shape, None)
                 .unwrap();
         }
+        // SAFETY: a plain state call within the frame.
+        unsafe { citro3d_sys::C3D_StencilTest(false, ctru_sys::GPU_ALWAYS, 0, 0xFF, 0x00) };
     }
 }
