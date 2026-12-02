@@ -1,0 +1,219 @@
+//! Reads the jar's timelines (`data/minecraft/timeline/*.json`), the tags that say which play in
+//! which dimension, and the dimension types' attributes into the table `core::sky` samples
+//! (DESIGN.md §13, 2026-12-02). What the data holds that isn't modelled yet fails the build, so it
+//! is never silently dropped.
+
+use std::collections::BTreeSet;
+
+use lcer_assets::source::Source;
+use lcer_core::sky::{Dimension, Easing, Lerp, Modifier, SkyData, Timeline, Track, Value};
+use serde_json::Value as Json;
+
+const TIMELINES: &str = "data/minecraft/timeline/";
+const DIMENSIONS: &str = "data/minecraft/dimension_type/";
+const TAGS: &str = "data/minecraft/tags/timeline/";
+
+fn json(source: &dyn Source, path: &str) -> Result<Json, String> {
+    let bytes = source
+        .read(path)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("{path} is missing"))?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))
+}
+
+/// A colour attribute (`…_color`): packed ARGB from `#rrggbb` (opaque), `#aarrggbb` or an integer.
+fn is_colour(attribute: &str) -> bool {
+    attribute.ends_with("_color")
+}
+
+fn colour(text: &str) -> Result<i32, String> {
+    let digits = text.strip_prefix('#').ok_or("a colour without #")?;
+    let value = u32::from_str_radix(digits, 16).map_err(|e| format!("{text}: {e}"))?;
+    match digits.len() {
+        6 => Ok((value | 0xFF00_0000) as i32),
+        8 => Ok(value as i32),
+        _ => Err(format!("{text} isn't a colour")),
+    }
+}
+
+fn value(attribute: &str, json: &Json) -> Result<Option<Value>, String> {
+    Ok(Some(match json {
+        Json::Bool(b) => Value::Bool(*b),
+        Json::Number(n) if is_colour(attribute) => Value::Colour(
+            n.as_i64()
+                .ok_or_else(|| format!("{attribute}: {n} isn't a colour"))? as i32,
+        ),
+        Json::Number(n) => Value::Float(n.as_f64().ok_or("a bad number")? as f32),
+        Json::String(s) if is_colour(attribute) => Value::Colour(colour(s)?),
+        Json::String(s) => Value::Name(s.clone()),
+        // Sounds, particles, bed rules and the like: not the sky's.
+        _ => return Ok(None),
+    }))
+}
+
+fn easing(json: Option<&Json>) -> Result<Easing, String> {
+    match json {
+        None => Ok(Easing::Linear),
+        Some(Json::String(s)) if s == "linear" => Ok(Easing::Linear),
+        Some(Json::String(s)) if s == "constant" => Ok(Easing::Constant),
+        Some(Json::Object(o)) => {
+            let points = o
+                .get("cubic_bezier")
+                .and_then(Json::as_array)
+                .filter(|a| a.len() == 4)
+                .ok_or("a cubic_bezier without four numbers")?;
+            let mut p = [0.0_f32; 4];
+            for (slot, v) in p.iter_mut().zip(points) {
+                *slot = v.as_f64().ok_or("a bad bezier number")? as f32;
+            }
+            Ok(Easing::CubicBezier(p))
+        }
+        Some(other) => Err(format!("easing {other} isn't modelled")),
+    }
+}
+
+fn modifier(json: Option<&Json>) -> Result<Modifier, String> {
+    Ok(match json.and_then(Json::as_str) {
+        None | Some("override") => Modifier::Override,
+        Some("add") => Modifier::Add,
+        Some("subtract") => Modifier::Subtract,
+        // `multiply` is the float's and, on colours, `multiply_rgb`/`multiply_argb` in code.
+        Some("multiply") => Modifier::Multiply,
+        Some("minimum") => Modifier::Minimum,
+        Some("maximum") => Modifier::Maximum,
+        Some("and") => Modifier::And,
+        Some("or") => Modifier::Or,
+        Some(other) => return Err(format!("modifier {other:?} isn't modelled")),
+    })
+}
+
+fn timeline(source: &dyn Source, name: &str) -> Result<Timeline, String> {
+    let path = format!("{TIMELINES}{name}.json");
+    let json = json(source, &path)?;
+    let at = |e: String| format!("{path}: {e}");
+    let period = json
+        .get("period_ticks")
+        .map(|p| p.as_i64().ok_or_else(|| at("a bad period".into())))
+        .transpose()?
+        .map(|p| p as i32);
+    let mut tracks = Vec::new();
+    for (attribute, track) in json
+        .get("tracks")
+        .and_then(Json::as_object)
+        .into_iter()
+        .flatten()
+    {
+        let keyframes = track
+            .get("keyframes")
+            .and_then(Json::as_array)
+            .filter(|k| !k.is_empty())
+            .ok_or_else(|| at(format!("{attribute}: no keyframes")))?;
+        let mut frames = Vec::new();
+        for key in keyframes {
+            let ticks = key
+                .get("ticks")
+                .and_then(Json::as_i64)
+                .ok_or_else(|| at(format!("{attribute}: a keyframe without ticks")))?;
+            let v = value(
+                attribute,
+                key.get("value").ok_or_else(|| at("no value".into()))?,
+            )
+            .map_err(&at)?
+            .ok_or_else(|| at(format!("{attribute}: a value that isn't a plain one")))?;
+            frames.push((ticks as i32, v));
+        }
+        let lerp = match frames[0].1 {
+            Value::Float(_) => Lerp::Float,
+            Value::Colour(_) => Lerp::Colour,
+            // Not interpolated: the next value once the next keyframe is reached.
+            Value::Bool(_) | Value::Name(_) => Lerp::Step(1.0),
+        };
+        tracks.push(Track {
+            attribute: attribute.clone(),
+            modifier: modifier(track.get("modifier")).map_err(&at)?,
+            lerp,
+            easing: easing(track.get("ease")).map_err(&at)?,
+            keyframes: frames,
+        });
+    }
+    Ok(Timeline {
+        name: format!("minecraft:{name}"),
+        period,
+        tracks,
+    })
+}
+
+/// A tag's timelines in its listed order, the tags it names resolved (a tag naming itself, as
+/// `universal` does in this release, adds nothing).
+fn tag(
+    source: &dyn Source,
+    name: &str,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<String>,
+) -> Result<(), String> {
+    if !seen.insert(name.to_string()) {
+        return Ok(());
+    }
+    let json = json(source, &format!("{TAGS}{name}.json"))?;
+    for entry in json
+        .get("values")
+        .and_then(Json::as_array)
+        .ok_or("a tag without values")?
+    {
+        let entry = entry.as_str().ok_or("a tag entry that isn't text")?;
+        match entry.strip_prefix("#minecraft:") {
+            Some(inner) => tag(source, inner, seen, out)?,
+            None => out.push(entry.to_string()),
+        }
+    }
+    Ok(())
+}
+
+pub fn read(source: &dyn Source) -> Result<SkyData, String> {
+    let files = source.files().map_err(|e| e.to_string())?;
+    let mut data = SkyData::default();
+    for path in &files {
+        if let Some(name) = path
+            .strip_prefix(TIMELINES)
+            .and_then(|n| n.strip_suffix(".json"))
+        {
+            data.timelines.push(timeline(source, name)?);
+        }
+    }
+    for path in &files {
+        let Some(name) = path
+            .strip_prefix(DIMENSIONS)
+            .and_then(|n| n.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        let json = json(source, path)?;
+        let mut attributes = Vec::new();
+        for (key, v) in json
+            .get("attributes")
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(v) = value(key, v).map_err(|e| format!("{path}: {key}: {e}"))? {
+                attributes.push((key.clone(), v));
+            }
+        }
+        let mut timelines = Vec::new();
+        match json.get("timelines") {
+            None => {}
+            Some(Json::String(s)) => match s.strip_prefix("#minecraft:") {
+                Some(inner) => tag(source, inner, &mut BTreeSet::new(), &mut timelines)
+                    .map_err(|e| format!("{path}: {e}"))?,
+                None => timelines.push(s.clone()),
+            },
+            Some(other) => return Err(format!("{path}: timelines {other} isn't modelled")),
+        }
+        data.dimensions.push(Dimension {
+            name: format!("minecraft:{name}"),
+            attributes,
+            timelines,
+        });
+    }
+    Ok(data)
+}

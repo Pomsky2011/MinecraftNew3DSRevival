@@ -117,6 +117,16 @@ tasks.register('animationVectors', JavaExec) {
 	args out.path
 }
 
+tasks.register('skyVectors', JavaExec) {
+	group = 'verification'
+	description = "Writes the game's timelines played by its own samplers for crates/core/tests/sky_vanilla.rs."
+	classpath = sourceSets.vectors.runtimeClasspath
+	mainClass = 'io.github.pomsky2011.lcer.vectors.SkyVectors'
+	def out = file("../assets/${project.minecraft_version}/vectors")
+	doFirst { out.mkdirs() }
+	args out.path
+}
+
 tasks.register('skinVectors', JavaExec) {
 	group = 'verification'
 	description = "Writes the game's skin processing of noise skins for crates/assets/tests/skin_vanilla.rs."

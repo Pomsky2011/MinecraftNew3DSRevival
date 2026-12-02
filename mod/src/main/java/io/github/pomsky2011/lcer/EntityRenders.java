@@ -444,7 +444,7 @@ public final class EntityRenders {
 	}
 
 	/** The vanilla data pack's registries, loaded as the game loads a world's (`WorldLoader`). */
-	static RegistryAccess registries() {
+	public static RegistryAccess registries() {
 		ResourceManager data = new MultiPackResourceManager(PackType.SERVER_DATA, List.of(ServerPacksSource.createVanillaPackSource()));
 		LayeredRegistryAccess<RegistryLayer> layers = RegistryLayer.createRegistryAccess();
 		List<Registry.PendingTags<?>> tags = TagLoader.loadTagsForExistingRegistries(data, layers.getLayer(RegistryLayer.STATIC));

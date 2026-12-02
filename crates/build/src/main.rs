@@ -6,6 +6,7 @@ mod block;
 mod icon;
 mod proof;
 mod release;
+mod sky;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -40,6 +41,9 @@ struct Cli {
     /// blockStates` writes in mod/), without the helper, the jar check or any other step.
     #[arg(long, value_name = "BLOCKS_TXT")]
     blocks_txt: Option<PathBuf>,
+    /// Development: only rewrite `romfs/sky.bin` from the jar, without any other step.
+    #[arg(long)]
+    sky_only: bool,
 }
 
 /// The game's own pack stack (DESIGN.md §3.5): the vanilla pack (the client jar, then the asset
@@ -538,6 +542,22 @@ fn biomes(proof: &Proof, out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The timelines and dimensions' base sky, from the jar's data, as `sky.bin`.
+fn sky(proof: &Proof, out: &Path) -> Result<()> {
+    let jar = Zip::open(&proof.client_jar.path)?;
+    let data = sky::read(&jar).map_err(|e| anyhow::anyhow!("sky: {e}"))?;
+    let bytes = postcard::to_stdvec(&data)?;
+    lcer_core::sky::SkyData::from_bytes(&bytes).map_err(|e| anyhow::anyhow!("sky.bin: {e}"))?;
+    fs::write(out.join("romfs/sky.bin"), &bytes)?;
+    println!(
+        "Sky: {} timelines, {} dimensions, {:.1} KB",
+        data.timelines.len(),
+        data.dimensions.len(),
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 /// Every state matched to the models it draws, from the two tables just written (DESIGN.md §3.7),
 /// as `state_models.bin`.
 fn state_models(out: &Path) -> Result<()> {
@@ -763,6 +783,12 @@ fn main() -> Result<()> {
         let out = repository.join("assets").join(&proof.release);
         return write_blocks(&proof, text, &out);
     }
+    if cli.sky_only {
+        let repository = Path::new(REPOSITORY).canonicalize()?;
+        let out = repository.join("assets").join(&proof.release);
+        fs::create_dir_all(out.join("romfs"))?;
+        return sky(&proof, &out);
+    }
 
     println!("Checking the game files against the proof…");
     proof.verify()?;
@@ -797,6 +823,7 @@ fn main() -> Result<()> {
     game_data(&proof, &out)?;
     state_models(&out)?;
     biomes(&proof, &out)?;
+    sky(&proof, &out)?;
     colormaps(&stack, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;

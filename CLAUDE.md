@@ -30,7 +30,7 @@ write the re-saved regions out, to open in the game). `core::light` computes sky
 --test vanilla_light -- --nocapture` compares it with a world's saved light (0.008% of cells differ,
 mostly around thin plants and leaves; cause open). Step 3 is mostly done: `lcer-mesh` meshes sections (biome tints, leaves, overlays, water and lava from the
 game's corner-height rules, waterlogged blocks) and the client's world mode flies through a world from the SD
-(Y cycles to it; X water opacity; `anim.rs` plays the blocks atlas's animated sprites in place). Open: translucent
+(Y cycles to it; X water opacity; `anim.rs` plays the blocks atlas's animated sprites in place). Step 5's sky and time is under way: `core::sky` samples the game's timelines (`romfs/sky.bin`, bit-exact on 134k samples), `core::time` is the clock. Open: translucent
 sorting, the light mismatch (~0.004% of cells), then step 4, movement. The project is named LCE Revival (the
 legacy consoles: 3DS, then Wii U, then Xbox 360; Java parity stays). `lcer-core` has `JavaRandom`
 (`java.util.Random`, bit-exact). `DESIGN.md` is the spec (a draft, RFC 2119 MUST/SHOULD
@@ -53,6 +53,7 @@ cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew itemModelVectors   # 
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew blockStates         # the registry's blocks/states → mod/build/block-states/blocks.txt (build/src/block.rs tests read it)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew gameData            # registries, items, creative tabs, block info, entities, packets... → mod/build/game-data/ (what lcer-build keeps in assets/<release>/game-data/)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew animationVectors   # keyframe animations played (pose/tests/animation_vanilla.rs)
+cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew skyVectors         # timelines played by the game's samplers (core/tests/sky_vanilla.rs)
 cd mod && JAVA_HOME=/usr/lib/jvm/java-25-openjdk ./gradlew poseVectors        # every model's setupAnim on sampled states (pose_vanilla.rs)
 ```
 
