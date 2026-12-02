@@ -127,6 +127,7 @@ fn main() {
     let library = shader::Library::from_bytes(SHADER).expect("bad shader");
     let program = shader::Program::new(library.get(0).expect("no vertex shader")).unwrap();
     let transform = program.get_vertex_uniform("transform").unwrap();
+    let fog_uniform = program.get_vertex_uniform("fogp").unwrap();
     let sky_library = shader::Library::from_bytes(SKY_SHADER).expect("bad sky shader");
     let sky_program =
         shader::Program::new(sky_library.get(0).expect("no sky vertex shader")).unwrap();
@@ -197,6 +198,23 @@ fn main() {
             None,
         )
         .func(texenv::Mode::RGB, texenv::CombineFunc::Modulate)
+        .src(texenv::Mode::ALPHA, texenv::Source::Previous, None, None)
+        .func(texenv::Mode::ALPHA, texenv::CombineFunc::Replace);
+    // Fog, last: what is drawn so far blended toward the fog colour (this stage's constant) by the
+    // fraction the vertex shader chose from the ramp texture on unit 2 (its alpha).
+    let fog_blend = texenv::TexEnv::new()
+        .src(
+            texenv::Mode::RGB,
+            texenv::Source::Constant,
+            Some(texenv::Source::Previous),
+            Some(texenv::Source::Texture2),
+        )
+        .op_rgb(
+            texenv::RGBOp::SrcColor,
+            Some(texenv::RGBOp::SrcColor),
+            Some(texenv::RGBOp::SrcAlpha),
+        )
+        .func(texenv::Mode::RGB, texenv::CombineFunc::Interpolate)
         .src(texenv::Mode::ALPHA, texenv::Source::Previous, None, None)
         .func(texenv::Mode::ALPHA, texenv::CombineFunc::Replace);
     let water_alpha = texenv::TexEnv::new()
@@ -690,15 +708,13 @@ fn main() {
             let (left_sky, right_sky) = sky_eyes(view.fov());
             let (yaw, pitch) = (view.yaw, view.pitch);
             let fog_colour = view.sky.fog.map_or([0.5, 0.7, 1.0], |f| f.colour);
+            let fog = fog_blend.clone().color(view.sky.fog_constant());
+            let [fog_start, fog_slope, fog_render_start, fog_render_slope] =
+                view.sky.fog_params(view.layer == 5);
             gpu.render_frame_with(|mut frame| {
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
                 frame.set_texenvs(&[textured.clone()]);
-                if view.layer == 5 {
-                    skyview::unbind_fog();
-                } else {
-                    view.sky.bind_fog();
-                }
                 // SAFETY: plain state calls within the frame, as the viewer's.
                 unsafe {
                     citro3d_sys::C3D_DepthTest(true, ctru_sys::GPU_GEQUAL, ctru_sys::GPU_WRITE_ALL)
@@ -719,7 +735,6 @@ fn main() {
                                 ctru_sys::GPU_WRITE_COLOR,
                             )
                         };
-                        skyview::unbind_fog();
                         frame.bind_program(&sky_program);
                         frame.set_attr_info(&attributes);
                         view.sky_draw.draw(
@@ -752,11 +767,6 @@ fn main() {
                         // Back to the world's own state.
                         frame.bind_program(&program);
                         frame.set_attr_info(&attributes);
-                        if view.layer == 5 {
-                            skyview::unbind_fog();
-                        } else {
-                            view.sky.bind_fog();
-                        }
                         // SAFETY: plain state calls within the frame.
                         unsafe {
                             citro3d_sys::C3D_DepthTest(
@@ -767,7 +777,17 @@ fn main() {
                         };
                     }
                     frame.bind_texture(TextureIndex::Texture1, view.sky.lightmap());
+                    frame.bind_texture(TextureIndex::Texture2, view.sky.fog_ramp());
                     frame.bind_vertex_uniform(transform, eye * camera);
+                    frame.bind_vertex_uniform(
+                        fog_uniform,
+                        citro3d::math::FVec4::new(
+                            fog_start,
+                            fog_slope,
+                            fog_render_start,
+                            fog_render_slope,
+                        ),
+                    );
                     frame.set_cull_face(CullMode::BackCounterClockwise);
                     // Everything opaque first, then the cutouts, the leaves' veil, and the translucent
                     // last; each kind over the sections in view.
@@ -816,16 +836,22 @@ fn main() {
                                 leaf_fade.clone(),
                                 leaf_tint.clone(),
                                 light.clone(),
+                                fog.clone(),
                             ]);
                         } else if wanted == world::Kind::Water {
                             let alpha = water_alpha.clone().color(
                                 u32::from(WATER_OPACITY[view.water as usize]) << 24 | 0xFF_FFFF,
                             );
-                            frame.set_texenvs(&[textured.clone(), alpha, light.clone()]);
+                            frame.set_texenvs(&[
+                                textured.clone(),
+                                alpha,
+                                light.clone(),
+                                fog.clone(),
+                            ]);
                         } else if wanted == world::Kind::Overlay && view.debug == 1 {
                             frame.set_texenvs(&[overlay_marker.clone()]);
                         } else {
-                            frame.set_texenvs(&[textured.clone(), light.clone()]);
+                            frame.set_texenvs(&[textured.clone(), light.clone(), fog.clone()]);
                         }
                         if wanted == world::Kind::Overlay && view.debug != 0 {
                             // No cut and nothing blended: whatever the overlay draws, in full.
@@ -856,7 +882,6 @@ fn main() {
                     }
                     // The mark on the block aimed at, over everything, tested against the terrain.
                     if let (Some(info), true) = (view.mark.current(), view.layer != 1) {
-                        skyview::unbind_fog();
                         frame.bind_program(&sky_program);
                         frame.set_attr_info(&attributes);
                         frame.set_texenvs(&[mark_stage.clone()]);
@@ -1215,8 +1240,7 @@ fn main() {
             frame.bind_program(&program);
             frame.set_attr_info(&attributes);
             frame.set_texenvs(&[textured]);
-            // The viewers show models as they are: no fog.
-            skyview::unbind_fog();
+            // The viewers show models as they are: no fog stage in their texture chain.
             // Cutout: drop fully transparent texels (translucent ones still blend).
             // SAFETY: a plain state call within the frame.
             unsafe { citro3d_sys::C3D_AlphaTest(true, ctru_sys::GPU_GREATER, 0) };

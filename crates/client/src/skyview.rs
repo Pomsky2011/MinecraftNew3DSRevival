@@ -25,10 +25,6 @@ pub const PRESETS: [i64; 4] = [0, time::NOON, 12500, time::MIDNIGHT];
 /// Day-time ticks that pass in a game tick while the debug dial is held: 60 times as fast.
 const FAST: i64 = 60;
 
-/// The world projection's planes, which the fog table is laid out over (`main.rs`'s `world_eyes`).
-pub const NEAR: f32 = 0.1;
-pub const FAR: f32 = 200.0;
-
 /// What the sky is drawn from this frame (the game's sky render state).
 #[derive(Clone, Debug)]
 pub struct Celestial {
@@ -61,7 +57,8 @@ pub struct SkyView {
     pub fog: Option<Fog>,
     /// The sky the last `prepare` worked out.
     pub celestial: Option<Celestial>,
-    lut: Box<citro3d_sys::C3D_FogLut>,
+    /// The ramp the fog blends by: texel i has alpha i (texture unit 2).
+    fog_ramp: Texture,
     /// The debug dial's step.
     preset: usize,
     /// Don't rewrite the light table (a way to tell if rewriting it is what glitches).
@@ -88,8 +85,28 @@ impl SkyView {
         // Each face reads the middle of one texel: no blending between levels.
         lightmap.set_filter(Filter::Nearest, Filter::Nearest);
         lightmap.set_wrap(Wrap::ClampToEdge, Wrap::ClampToEdge);
-        // SAFETY: a plain value type, which the fog functions fill before it is read.
-        let lut = Box::new(unsafe { std::mem::zeroed::<citro3d_sys::C3D_FogLut>() });
+        let mut fog_ramp = Texture::new(TextureParameters {
+            width: 256,
+            height: 8,
+            max_level: 0,
+            format: ColorFormat::Rgba8,
+            mode: Mode::Tex2D,
+            on_vram: false,
+        })
+        .map_err(|e| format!("fog ramp: {e:?}"))?;
+        let mut ramp = vec![0u8; 256 * 8 * 4];
+        for y in 0..8u32 {
+            for x in 0..256u32 {
+                let at = texel_index(256, x, y) * 4;
+                ramp[at..at + 4].copy_from_slice(&[x as u8, 255, 255, 255]);
+            }
+        }
+        fog_ramp
+            .load_image_at_mipmap_level(&ramp, Face::default(), 0)
+            .map_err(|e| format!("fog ramp: {e:?}"))?;
+        // Each fragment's blend is between two texels' alphas, so it slides smoothly.
+        fog_ramp.set_filter(Filter::Linear, Filter::Linear);
+        fog_ramp.set_wrap(Wrap::ClampToEdge, Wrap::ClampToEdge);
         Ok(SkyView {
             data,
             biome_map,
@@ -101,7 +118,7 @@ impl SkyView {
             last_light: None,
             fog: None,
             celestial: None,
-            lut,
+            fog_ramp,
             preset: 0,
             freeze_light: false,
         })
@@ -225,7 +242,6 @@ impl SkyView {
         }
         self.celestial = Some(celestial);
         self.fog = Some(fog);
-        self.fill_lut(&fog);
     }
 
     fn upload_lightmap(&mut self, inputs: &LightmapInputs) {
@@ -247,45 +263,32 @@ impl SkyView {
         }
     }
 
-    /// The fog's depth table: 129 steps of the depth buffer, each how much of the scene shows
-    /// through (1 minus the fog), over the projection's near and far planes, with the differences
-    /// between steps, as `FogLut_FromArray` takes them.
-    fn fill_lut(&mut self, fog: &Fog) {
-        let mut values = [0.0f32; 129];
-        for (i, v) in values.iter_mut().enumerate() {
-            let depth = i as f32 / 128.0;
-            // `FogLut_CalcZ`: the eye distance a depth-buffer fraction stands for.
-            let distance = FAR * NEAR / (depth * (FAR - NEAR) + NEAR);
-            *v = 1.0 - fog.amount(distance);
-        }
-        let mut table = [0.0f32; 256];
-        for i in 0..128 {
-            table[i] = values[i];
-            table[i + 128] = values[i + 1] - values[i];
-        }
-        // SAFETY: `table` is the 256 floats the function reads, and `lut` is ours.
-        unsafe { citro3d_sys::FogLut_FromArray(&mut *self.lut, table.as_ptr()) };
+    /// The ramp texture the fog blends by.
+    pub fn fog_ramp(&self) -> &Texture {
+        &self.fog_ramp
     }
 
-    /// Turns the fog on for what is drawn next. Within a frame (state calls only).
-    pub fn bind_fog(&self) {
+    /// The fog for the vertex shader: where the haze starts and one over how far it takes to thicken,
+    /// then the same for the render distance's fade. Nothing at all if `off`.
+    pub fn fog_params(&self, off: bool) -> [f32; 4] {
+        let Some(fog) = self.fog.filter(|_| !off) else {
+            return [1.0e9, 0.0, 1.0e9, 0.0];
+        };
+        let inverse = |start: f32, end: f32| 1.0 / (end - start).max(1.0e-3);
+        [
+            fog.environmental_start,
+            inverse(fog.environmental_start, fog.environmental_end),
+            fog.render_start,
+            inverse(fog.render_start, fog.render_end),
+        ]
+    }
+
+    /// The fog colour as a texture stage's constant, 0xAABBGGRR.
+    pub fn fog_constant(&self) -> u32 {
         let [r, g, b] = self.fog.map_or([0.5, 0.7, 1.0], |f| f.colour);
         let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u32;
-        // SAFETY: plain state calls within a frame; `lut` lives as long as the frame (it is ours).
-        unsafe {
-            citro3d_sys::C3D_FogGasMode(ctru_sys::GPU_FOG, ctru_sys::GPU_PLAIN_DENSITY, false);
-            citro3d_sys::C3D_FogColor(byte(b) << 16 | byte(g) << 8 | byte(r));
-            citro3d_sys::C3D_FogLutBind(&*self.lut as *const _ as *mut _);
-        }
+        0xFF00_0000 | byte(b) << 16 | byte(g) << 8 | byte(r)
     }
-}
-
-/// Turns the fog off, for what isn't the world.
-pub fn unbind_fog() {
-    // SAFETY: plain state calls within a frame.
-    unsafe {
-        citro3d_sys::C3D_FogGasMode(ctru_sys::GPU_NO_FOG, ctru_sys::GPU_PLAIN_DENSITY, false)
-    };
 }
 
 /// Where the camera is, for what depends on it.

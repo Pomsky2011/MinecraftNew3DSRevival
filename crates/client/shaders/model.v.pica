@@ -3,15 +3,18 @@
 ; face's light as `block * 16 + sky` (each 0 to 15): turned into the light table's texture
 ; coordinates, which the fragment stage reads (DESIGN.md §13, 2026-12-02).
 
-.fvec transform[4]
+.fvec transform[4], fogp
 
 .constf ones(1.0, 1.0, 1.0, 1.0)
 ; 1/16, 16 and 1/2 (a constant has to be the first operand of an instruction).
 .constf light(0.0625, 16.0, 0.5, 0.0)
+; 0, 1, and how a fog fraction becomes the coordinate of a 256-texel ramp: 255/256, and half a texel.
+.constf zo(0.0, 1.0, 0.99609375, 0.001953125)
 
 .out outpos position
 .out outtc0 texcoord0
 .out outtc1 texcoord1
+.out outtc2 texcoord2
 .out outclr color
 
 .alias inpos v0
@@ -39,6 +42,21 @@
 	add r3.xy, light.zz, r3.xy
 	mul r5.xy, light.xx, r3.xy
 	mov outtc1, r5
+
+	; Fog (DESIGN.md §13, 2026-12-02): how far in front of the eye the vertex is is the clip w.
+	; fogp is (start, 1 / span) of the haze, then of the render distance; each ramps from 0 to 1 over
+	; its span and the thicker of the two counts, as the game's shader has it. The fraction picks
+	; a texel of a ramp texture (texture unit 2) for the last stage to blend by.
+	dp4 r6.w, transform[3], r0
+	add r6.xy, -fogp.xz, r6.ww
+	mul r6.xy, fogp.yw, r6.xy
+	max r6.xy, zo.xx, r6.xy
+	min r6.xy, zo.yy, r6.xy
+	max r6.x, r6.x, r6.y
+	mul r6.x, zo.z, r6.x
+	add r6.x, zo.w, r6.x
+	mov r6.y, light.z
+	mov outtc2, r6
 
 	; The colour's rgb; alpha is 1.
 	mov r1.xyz, inclr
