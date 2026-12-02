@@ -684,6 +684,19 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   day is 24000), with a debug dial: set dawn, noon, dusk, midnight, or run 60x. Weather (rain,
   thunder, their sky darkening) waits for ticking; the Nether has no sky and the End its own, so
   both wait for dimensions, but the data path takes any dimension's attributes.
+- 2026-12-02 (user's screenshots of the New Nintendo 3DS Edition, kept outside the repo): the
+  interface's **default layout** follows what the user's own copy shows, redrawn from the Java
+  jar's textures and fonts, never its assets. **Top screen**: the world with a crosshair, status
+  messages along the bottom (such as the auto-save notice), and, in survival, the experience bar
+  across the top, hearts at the left and hunger at the right under it, the held item at the
+  lower right. **Bottom screen** (320 wide, centred): the hotbar in a strip across the top (nine slots,
+  the selected one outlined, a count under each stack), then a bar with the player's coordinates
+  (`X: 3136, Y: 65, Z: 4`), then a map panel on the left and, down the right, three large buttons:
+  the inventory (a chest), crafting (a crafting table) and pause. The menus are on the bottom screen
+  too, as lists of wide buttons with an icon, a title bar and legends for the face buttons (A
+  select, B back), under the logo and splash text on the top screen. The bottom screen is a
+  touch screen, so those buttons are touch targets as well as button-driven. The Java layout, the
+  other setting, keeps everything on the top screen.
 
 ## 14. Steps
 
