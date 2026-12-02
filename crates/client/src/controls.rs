@@ -31,6 +31,15 @@ pub enum Outline {
     White,
 }
 
+/// How a sign's text is typed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SignEditor {
+    /// The sign screen on the bottom screen, with its own keyboard (stylus or buttons).
+    Own,
+    /// The 3DS's own keyboard.
+    System,
+}
+
 /// The buttons that do each action.
 #[derive(Clone, Copy, Debug)]
 pub struct Controls {
@@ -58,6 +67,7 @@ pub struct Controls {
     /// How far the clouds reach, in chunks (the game's Cloud Distance option; its default is 128, far
     /// more than a 3DS can build).
     pub cloud_range: u32,
+    pub sign_editor: SignEditor,
 }
 
 impl Default for Controls {
@@ -84,6 +94,7 @@ impl Default for Controls {
             auto_jump: false,
             brightness: 0.5,
             cloud_range: 16,
+            sign_editor: SignEditor::Own,
         }
     }
 }
@@ -148,6 +159,17 @@ impl Controls {
                     "white" => controls.outline = Outline::White,
                     _ => problems.push(format!(
                         "controls.txt line {}: outline is dark or white",
+                        n + 1
+                    )),
+                }
+                continue;
+            }
+            if action == "sign_editor" {
+                match name.to_ascii_lowercase().as_str() {
+                    "own" => controls.sign_editor = SignEditor::Own,
+                    "system" => controls.sign_editor = SignEditor::System,
+                    _ => problems.push(format!(
+                        "controls.txt line {}: sign_editor is own or system",
                         n + 1
                     )),
                 }

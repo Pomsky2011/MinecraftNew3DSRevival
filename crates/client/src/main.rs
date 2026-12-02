@@ -16,6 +16,7 @@ mod particledraw;
 mod probe;
 mod selection;
 mod signdraw;
+mod signedit;
 mod skydraw;
 mod skyview;
 mod sound;
@@ -476,6 +477,7 @@ fn main() {
                             hotbar,
                             storage: Default::default(),
                             inventory: None,
+                            sign_edit: None,
                             paused: false,
                             leave: false,
                             toast: None,
@@ -572,7 +574,68 @@ fn main() {
             let lifted = hid.keys_up().contains(KeyPad::TOUCH);
             let (tx, ty) = hid.touch_position();
             let (tx, ty) = (f32::from(tx), f32::from(ty));
-            let (held, down) = if view.paused {
+            let (held, down) = if let (Some(edit), Some(hud)) = (&mut view.sign_edit, hud.as_ref())
+            {
+                // The sign screen: the 3DS's keyboard does it all at once; our own screen takes the
+                // stylus and the buttons.
+                let font = hud.font();
+                let mut done = false;
+                if controls.sign_editor == controls::SignEditor::System {
+                    let mut keyboard = ctru::applets::swkbd::SoftwareKeyboard::new(
+                        ctru::applets::swkbd::Kind::Normal,
+                        ctru::applets::swkbd::ButtonConfig::LeftRight,
+                    );
+                    keyboard.set_features(ctru::applets::swkbd::Features::MULTILINE);
+                    keyboard.set_initial_text(Some(std::borrow::Cow::Owned(edit.joined())));
+                    keyboard.set_max_text_len(4 * 64);
+                    if let Ok((text, ctru::applets::swkbd::Button::Right)) =
+                        keyboard.launch(&apt, &gfx)
+                    {
+                        edit.take_joined(font, &text);
+                    }
+                    done = true;
+                } else {
+                    if down.contains(KeyPad::TOUCH) {
+                        let board = signedit::board(edit.max_width, edit.line_height);
+                        if let Some((r, c)) = signedit::key_at(tx, ty) {
+                            edit.key = (r, c);
+                            done = edit.press(font, edit.highlighted());
+                        } else if let Some(line) =
+                            signedit::line_at(board, edit.line_height, tx, ty)
+                        {
+                            edit.line = line;
+                        }
+                    }
+                    for (button, dx, dy) in [
+                        (KeyPad::DPAD_LEFT, -1, 0),
+                        (KeyPad::DPAD_RIGHT, 1, 0),
+                        (KeyPad::DPAD_UP, 0, -1),
+                        (KeyPad::DPAD_DOWN, 0, 1),
+                    ] {
+                        if down.contains(button) {
+                            edit.move_highlight(dx, dy);
+                        }
+                    }
+                    if down.contains(KeyPad::A) {
+                        done |= edit.press(font, edit.highlighted());
+                    }
+                    if down.contains(KeyPad::B) {
+                        edit.delete();
+                    }
+                    if down.contains(KeyPad::X) {
+                        edit.shift = !edit.shift;
+                    }
+                    if down.contains(KeyPad::Y) {
+                        edit.next_line();
+                    }
+                    done |= down.contains(KeyPad::START);
+                }
+                if done && let Some(edit) = view.sign_edit.take() {
+                    view.blocks.write_sign(edit.pos, &edit.sign, edit.hanging);
+                    view.remesh_block(edit.pos);
+                }
+                (KeyPad::empty(), KeyPad::empty())
+            } else if view.paused {
                 if down.intersects(KeyPad::B | KeyPad::START) {
                     view.paused = false;
                 } else if down.contains(KeyPad::TOUCH) {
@@ -999,6 +1062,10 @@ fn main() {
                         hotbar: view.hotbar.clone(),
                         storage: view.storage.clone(),
                         inventory: view.inventory.clone(),
+                        sign_edit: view.sign_edit.clone().map(|e| {
+                            let colour = sign_colour(world_assets.as_ref(), &e);
+                            (e, colour)
+                        }),
                         paused: view.paused,
                         toast: view
                             .toast
@@ -2028,6 +2095,20 @@ fn item_tints(definition: &str, assets: &world::Assets) -> Vec<[f32; 3]> {
         .collect()
 }
 
+/// The colour a sign's side being edited is shown in (0xRRGGBB): as it is drawn on the sign.
+fn sign_colour(assets: Option<&world::Assets>, edit: &signedit::SignEdit) -> u32 {
+    let side = if edit.front {
+        &edit.sign.front
+    } else {
+        &edit.sign.back
+    };
+    let dye = assets
+        .and_then(world::Assets::block_entities)
+        .and_then(|t| t.dyes.iter().find(|d| d.name == side.colour))
+        .map_or(0xFF00_0000, |d| d.text);
+    lcer_core::sign::text_colours(dye, side.glowing, side.colour == "black").0 & 0xFF_FFFF
+}
+
 /// The eyes for the hand: the game's 70 degrees (narrower in water), near enough for the hand.
 fn hand_eyes(in_fluid: bool) -> (Matrix4, Matrix4) {
     let spread = world_spread();
@@ -2120,6 +2201,8 @@ struct WorldView {
     storage: [Option<String>; 27],
     /// The inventory screen, when it is open.
     inventory: Option<hud::InventoryState>,
+    /// A sign being written; the world takes no keys meanwhile.
+    sign_edit: Option<signedit::SignEdit>,
     /// The pause menu is up (the game waits), and its choice to leave the world.
     paused: bool,
     leave: bool,
@@ -2455,10 +2538,74 @@ impl WorldView {
         }
     }
 
+    /// Queues the section holding a block to be meshed again first.
+    fn remesh_block(&mut self, (x, y, z): (i32, i32, i32)) {
+        let key = (x >> 4, z >> 4, (y >> 4) as i8);
+        self.pending.retain(|k| *k != key);
+        self.pending.push_front(key);
+    }
+
+    /// Uses the sign at the block hit, as the game's sign does: applies the held dye, ink or wax
+    /// if that changes it, else opens the side the player faces to edit (or, waxed, only sounds).
+    /// False if there is no sign there.
+    fn use_sign(&mut self, ctx: &Ctx, hit: &lcer_core::raycast::Hit) -> bool {
+        use lcer_core::physics::Blocks;
+        use lcer_core::sign::{Sign, Use, faces_front, use_sign};
+        let table = ctx.assets.table();
+        let pos = hit.block;
+        let Some(state) = self.blocks.state(pos.0, pos.1, pos.2) else {
+            return false;
+        };
+        let Some(sign_box) = ctx
+            .assets
+            .block_entities()
+            .and_then(|t| t.shape(state.0))
+            .and_then(|s| s.sign_box)
+        else {
+            return false;
+        };
+        let hanging = table.name(table.block_of(state)).contains("hanging_sign");
+        let sign = self
+            .blocks
+            .sign(pos.0, pos.1, pos.2)
+            .unwrap_or_else(Sign::blank);
+        let feet = self.feet();
+        let front = faces_front(table, ctx.assets.shapes(), state, pos, (feet[0], feet[2]));
+        let held = self.hotbar[self.slot].as_deref();
+        let event = match use_sign(&sign, front, held) {
+            Use::Apply(changed, sound) => {
+                self.blocks.write_sign(pos, &changed, hanging);
+                self.remesh_block(pos);
+                sound
+            }
+            Use::Edit { front } => {
+                self.sign_edit = Some(signedit::SignEdit::new(pos, front, sign, sign_box, hanging));
+                self.hand.swing();
+                return true;
+            }
+            Use::Waxed if hanging => "minecraft:block.hanging_sign.waxed_interact_fail",
+            Use::Waxed => "minecraft:block.sign.waxed_interact_fail",
+        };
+        self.hand.swing();
+        self.cue(
+            lcer_core::blocksound::Cue {
+                event,
+                volume: 1.0,
+                pitch: 1.0,
+            },
+            pos,
+        );
+        true
+    }
+
     /// Builds the held block against the face that was hit (or in the block itself if it can be
-    /// built over), unless something stands in the way.
+    /// built over), unless something stands in the way. A sign is used instead, unless sneaking
+    /// with something in hand (the game's secondary use).
     fn place(&mut self, ctx: &Ctx, hit: &lcer_core::raycast::Hit, sneaking: bool) {
         use lcer_core::physics::Blocks;
+        if (!sneaking || self.hotbar[self.slot].is_none()) && self.use_sign(ctx, hit) {
+            return;
+        }
         let (table, shapes) = (ctx.assets.table(), ctx.assets.shapes());
         let (x, y, z) = hit.block;
         let Some(clicked) = self.blocks.state(x, y, z) else {
@@ -2524,6 +2671,18 @@ impl WorldView {
         self.hand.swing();
         let cue = ctx.assets.block_sounds().placed(state);
         self.cue(cue, at);
+        // A sign just placed opens its front to write on.
+        if let Some(sign_box) = ctx
+            .assets
+            .block_entities()
+            .and_then(|t| t.shape(state.0))
+            .and_then(|s| s.sign_box)
+        {
+            let hanging = table.name(table.block_of(state)).contains("hanging_sign");
+            let sign = lcer_core::sign::Sign::blank();
+            self.blocks.write_sign(at, &sign, hanging);
+            self.sign_edit = Some(signedit::SignEdit::new(at, true, sign, sign_box, hanging));
+        }
     }
 
     /// The music and the ambience for a tick: what the place round the player plays.

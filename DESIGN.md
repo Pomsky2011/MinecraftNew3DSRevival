@@ -730,6 +730,13 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   state) rather than silently wrong. Neighbour updates (fences, walls, panes and bars connecting, stairs'
   corners, snowy grass, a torch whose support goes) come after, family by family, by the same
   method, and run on both placing and breaking a block.
+- 2026-12-02 (user): **block entities** (chests, signs, beds, banners, heads...) are drawn from a
+  recording of the game's own block entity renderers (the mod's `BlockEntityRenders`: every state's
+  models, poses, sprites and sign text slots), baked at rest into the section meshes like block
+  models (`block_entities.bin`); moving parts (banner sway, bells, the enchanting book, the conduit)
+  will be drawn each frame. Signs show the world's text in the game's font and are written on the
+  bottom screen's own sign screen (a QWERTY keyboard worked by the stylus or the buttons), or with
+  the 3DS's keyboard: `sign_editor = own | system` in `controls.txt`, own by default.
 
 ## 14. Steps
 

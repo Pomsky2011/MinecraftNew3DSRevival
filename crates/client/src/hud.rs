@@ -37,6 +37,10 @@ const PANEL_EDGE: u32 = 0x21_2121;
 const BUTTON_LIGHT: u32 = 0x6D_6D6D;
 const BUTTON_DARK: u32 = 0x55_5555;
 const WHITE: u32 = 0xFF_FFFF;
+/// The sign screen's board: a planks brown, its edge, and the line being written.
+const BOARD: u32 = 0xB8_945F;
+const BOARD_EDGE: u32 = 0x5E_4426;
+const BOARD_LINE: u32 = 0xCB_A971;
 
 /// Where things are, in pixels: the hotbar's slots (left edge of the first, pitch, size), the band,
 /// the map panel and the buttons.
@@ -137,6 +141,10 @@ impl Hud {
     }
 
     /// The creative tabs and item names.
+    pub fn font(&self) -> &Font {
+        &self.font
+    }
+
     pub fn creative(&self) -> &Creative {
         &self.creative
     }
@@ -400,6 +408,8 @@ pub struct State {
     pub paused: bool,
     /// A message for a moment.
     pub toast: Option<String>,
+    /// A sign being edited, and the colour its text is shown in (0xRRGGBB).
+    pub sign_edit: Option<(crate::signedit::SignEdit, u32)>,
 }
 
 /// The pause menu's buttons: back to the game, back to the viewer.
@@ -578,6 +588,57 @@ fn slot(painter: &mut Painter, x: f32, y: f32) {
 }
 
 /// A raised button (light on the top and left, dark on the bottom and right), or pressed in.
+/// The sign screen: the side being edited on a board, the line being written marked, and the
+/// keyboard, the key the buttons are on outlined.
+fn paint_sign_edit(painter: &mut Painter, edit: &crate::signedit::SignEdit, colour: u32) {
+    use crate::signedit::{SCALE, board, layout, line_top};
+    let [bx, by, bw, bh] = board(edit.max_width, edit.line_height);
+    painter.rect(bx - 2.0, by - 2.0, bw + 4.0, bh + 4.0, BOARD_EDGE);
+    painter.rect(bx, by, bw, bh, BOARD);
+    let top = line_top([bx, by, bw, bh], edit.line_height, edit.line);
+    painter.rect(
+        bx + 2.0,
+        top - 1.0,
+        bw - 4.0,
+        edit.line_height * SCALE,
+        BOARD_LINE,
+    );
+    for (i, line) in edit.lines().iter().enumerate() {
+        let shown = if i == edit.line {
+            format!("{line}_")
+        } else {
+            line.clone()
+        };
+        // Centred as on the sign: the caret hangs off the end.
+        let w = painter.text_width(line, SCALE);
+        let x = (bx + (bw - w) / 2.0).round();
+        let y = line_top([bx, by, bw, bh], edit.line_height, i);
+        painter.text(&shown, x, y, SCALE, colour, false);
+    }
+    let side = if edit.front { "Front" } else { "Back" };
+    painter.text(side, 4.0, by + bh + 2.0, 1.0, WHITE, true);
+    for (r, row) in layout().iter().enumerate() {
+        for (c, (key, rect)) in row.iter().enumerate() {
+            let on = matches!(key, crate::signedit::Key::Shift) && edit.shift;
+            button(painter, *rect, on);
+            let label = key.label(edit.shift);
+            let [kx, ky, kw, kh] = *rect;
+            let w = painter.text_width(&label, 1.0);
+            painter.text(
+                &label,
+                (kx + (kw - w) / 2.0).round(),
+                (ky + (kh - 8.0) / 2.0).round(),
+                1.0,
+                WHITE,
+                true,
+            );
+            if (r, c) == edit.key {
+                painter.frame(kx - 1.0, ky - 1.0, kw + 2.0, kh + 2.0, 2.0, SELECTED);
+            }
+        }
+    }
+}
+
 fn button(painter: &mut Painter, [x, y, w, h]: [f32; 4], pressed: bool) {
     let (top, bottom) = if pressed {
         (BUTTON_DARK, BUTTON_LIGHT)
@@ -619,6 +680,10 @@ fn item_icon(painter: &mut Painter, icons: &Icons, name: &str, x: f32, y: f32, s
 /// Lays the 3DS Edition's bottom screen out: the hotbar, then the HUD or the inventory screen.
 pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     painter.rect(0.0, 0.0, WIDTH, HEIGHT, BACKGROUND);
+    if let Some((edit, colour)) = &state.sign_edit {
+        paint_sign_edit(painter, edit, *colour);
+        return;
+    }
     // The hotbar strip.
     painter.rect(0.0, 0.0, WIDTH, 40.0, STRIP);
     painter.rect(0.0, 40.0, WIDTH, 2.0, STRIP_EDGE);

@@ -194,7 +194,7 @@ pub fn faces_front(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Use {
     /// The held item changes it: the sign as it becomes, and the sound it makes.
-    Apply(Sign, &'static str),
+    Apply(Box<Sign>, &'static str),
     /// Opens the text of the front (or back) to edit.
     Edit { front: bool },
     /// It's waxed: nothing but a sound.
@@ -236,7 +236,7 @@ pub fn use_sign(sign: &Sign, front: bool, held: Option<&str>) -> Use {
         if let Some(sound) = sound
             && changed != *sign
         {
-            return Use::Apply(changed, sound);
+            return Use::Apply(Box::new(changed), sound);
         }
     }
     if sign.waxed {

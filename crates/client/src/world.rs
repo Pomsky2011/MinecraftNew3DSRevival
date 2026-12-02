@@ -141,6 +141,11 @@ impl EntityTextures {
 }
 
 impl Assets {
+    /// Block entities baked at rest, if this build has them.
+    pub fn block_entities(&self) -> Option<&BlockEntityTable> {
+        self.block_entities.as_ref()
+    }
+
     /// The block table, which the physics reads along with the chunks.
     pub fn table(&self) -> &BlockTable {
         &self.blocks
@@ -202,6 +207,45 @@ impl ChunkBlocks {
             .map_or(self.plains, |grid| {
                 grid[quart_index((x & 15) as usize, (y & 15) as usize, (z & 15) as usize)]
             })
+    }
+}
+
+impl ChunkBlocks {
+    /// The sign at a block, as its block entity holds it.
+    pub fn sign(&self, x: i32, y: i32, z: i32) -> Option<lcer_core::sign::Sign> {
+        let chunk = self.chunks.get(&(x >> 4, z >> 4))?;
+        lcer_core::sign::block_entities(&chunk.rest)
+            .find(|(at, _)| *at == (x, y, z))
+            .and_then(|(_, nbt)| lcer_core::sign::Sign::from_nbt(nbt))
+    }
+
+    /// Writes a sign's text into its block entity (made if it has none).
+    pub fn write_sign(
+        &mut self,
+        (x, y, z): (i32, i32, i32),
+        sign: &lcer_core::sign::Sign,
+        hanging: bool,
+    ) {
+        let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) else {
+            return;
+        };
+        let id = if hanging {
+            "minecraft:hanging_sign"
+        } else {
+            "minecraft:sign"
+        };
+        sign.write(lcer_core::sign::block_entity_mut(
+            &mut chunk.rest,
+            (x, y, z),
+            id,
+        ));
+    }
+
+    /// Takes a block's block entity away (the block there became another).
+    pub fn remove_block_entity(&mut self, (x, y, z): (i32, i32, i32)) {
+        if let Some(chunk) = self.chunks.get_mut(&(x >> 4, z >> 4)) {
+            lcer_core::sign::remove_block_entity(&mut chunk.rest, (x, y, z));
+        }
     }
 }
 
@@ -836,7 +880,12 @@ impl Edit {
         (x, y, z): (i32, i32, i32),
         state: StateId,
     ) -> Option<Vec<(i32, i32, i8)>> {
-        blocks.set_block(x, y, z, state)?;
+        let old = blocks.set_block(x, y, z, state)?;
+        // Another block takes the old one's block entity with it (a sign's text); the same block
+        // in another state (waterlogged) keeps it.
+        if assets.blocks.block_of(old) != assets.blocks.block_of(state) {
+            blocks.remove_block_entity((x, y, z));
+        }
         let changed = self.light.update(
             &assets.blocks,
             |cx, cz| blocks.chunks.get(&(cx, cz)),
