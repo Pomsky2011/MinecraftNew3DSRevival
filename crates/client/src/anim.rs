@@ -188,6 +188,9 @@ impl Animator {
                         continue;
                     }
                     vram = in_vram(at);
+                    // Drop any of it the CPU's cache holds from the last check: the animator's DMA
+                    // has written frames behind the cache's back since.
+                    let _ = ctru_sys::GSPGPU_InvalidateDataCache(at as *const _, size);
                     std::slice::from_raw_parts(at, ours.len())
                 };
                 for (i, (a, b)) in ours.iter().zip(gpu).enumerate() {
