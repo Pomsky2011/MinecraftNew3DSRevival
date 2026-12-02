@@ -11,6 +11,7 @@ use citro3d::attrib;
 use citro3d::buffer;
 use citro3d::texture::{ColorFormat, Face, Mode, Texture, TextureParameters};
 use ctru::linear::LinearAllocator;
+use lcer_assets::creative::{Creative, Tab};
 use lcer_assets::font::{Font, Shape};
 use lcer_assets::icon::IconQuad;
 use lcer_assets::modeldata::SpriteRef;
@@ -75,6 +76,7 @@ pub struct Hud {
     font_pages: Vec<Option<(Texture, (u32, u32))>>,
     flat: Texture,
     ring: VecDeque<Vec<(Tex, buffer::Info)>>,
+    creative: Creative,
 }
 
 /// One frame's quads, by texture.
@@ -120,7 +122,11 @@ impl Hud {
         .map_err(|e| format!("flat texture: {e:?}"))?;
         flat.load_image_at_mipmap_level(&[0xFF; 8 * 8 * 4], Face::default(), 0)
             .map_err(|e| format!("flat texture: {e:?}"))?;
+        let path = format!("{}creative.bin", data::root());
+        let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+        let creative = Creative::from_bytes(&bytes).map_err(|e| format!("creative.bin: {e}"))?;
         Ok(Hud {
+            creative,
             gui,
             gui_index,
             font,
@@ -128,6 +134,11 @@ impl Hud {
             flat,
             ring: VecDeque::new(),
         })
+    }
+
+    /// The creative tabs and item names.
+    pub fn creative(&self) -> &Creative {
+        &self.creative
     }
 
     pub fn painter(&self) -> Painter<'_> {
@@ -378,10 +389,126 @@ impl<'a> Painter<'a> {
 #[derive(Clone, PartialEq)]
 pub struct State {
     pub selected: usize,
-    /// The hotbar's items, by name.
-    pub hotbar: [&'static str; 9],
+    /// The hotbar's items and the rest of the inventory, by name.
+    pub hotbar: [Option<String>; 9],
+    pub storage: [Option<String>; 27],
     /// The player's block position.
     pub position: [i32; 3],
+    /// The inventory screen, if open.
+    pub inventory: Option<InventoryState>,
+}
+
+/// The creative inventory screen: the tab shown, how far down it is scrolled (rows), and the item
+/// picked up, drawn where the stylus last was.
+#[derive(Clone, Default, PartialEq)]
+pub struct InventoryState {
+    pub tab: usize,
+    pub scroll: usize,
+    pub held: Option<String>,
+    pub held_at: (f32, f32),
+}
+
+/// The inventory screen's places, in pixels.
+pub const TITLE_Y: f32 = 48.0;
+pub const GRID_Y: f32 = 72.0;
+pub const GRID_ROWS: usize = 3;
+pub const SCROLL_X: f32 = 284.0;
+pub const SCROLL_W: f32 = 30.0;
+pub const TABS_Y: f32 = 176.0;
+pub const TAB_H: f32 = 32.0;
+pub const TAB_COLUMNS: usize = 7;
+
+/// How many columns a tab's grid has: nine for the inventory, eight for the item tabs (the
+/// scrollbar beside them).
+pub fn grid_columns(tab: &Tab) -> usize {
+    if tab.kind == "INVENTORY" { 9 } else { 8 }
+}
+
+/// What a tab lists: its items, or for the search tab (no query yet) every category tab's, once.
+pub fn tab_items(creative: &Creative, tab: usize) -> Vec<&str> {
+    let t = &creative.tabs[tab];
+    if t.kind == "SEARCH" && t.items.is_empty() {
+        let mut seen = std::collections::HashSet::new();
+        return creative
+            .tabs
+            .iter()
+            .filter(|t| t.kind == "CATEGORY")
+            .flat_map(|t| t.items.iter())
+            .filter(|i| seen.insert(i.as_str()))
+            .map(String::as_str)
+            .collect();
+    }
+    t.items.iter().map(String::as_str).collect()
+}
+
+/// How far a tab scrolls, in rows.
+pub fn max_scroll(creative: &Creative, tab: usize) -> usize {
+    let t = &creative.tabs[tab];
+    if t.kind == "INVENTORY" {
+        return 0;
+    }
+    let rows = tab_items(creative, tab).len().div_ceil(grid_columns(t));
+    rows.saturating_sub(GRID_ROWS)
+}
+
+fn tab_rect(tab: &Tab) -> [f32; 4] {
+    let w = WIDTH / TAB_COLUMNS as f32;
+    [
+        (w * f32::from(tab.column)).round() + 1.0,
+        TABS_Y + TAB_H * f32::from(tab.row),
+        w.floor() - 2.0,
+        TAB_H - 1.0,
+    ]
+}
+
+fn grid_slot(column: usize, row: usize) -> [f32; 2] {
+    [slot_x(column), GRID_Y + (SLOT_PITCH * row as f32).round()]
+}
+
+/// What a tap on the inventory screen is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hit {
+    Hotbar(usize),
+    /// A grid slot, counted from the top left of what is shown.
+    Grid(usize),
+    Up,
+    Down,
+    Tab(usize),
+    Nothing,
+}
+
+pub fn inventory_hit(x: f32, y: f32, creative: &Creative, state: &InventoryState) -> Hit {
+    let inside = |[rx, ry, rw, rh]: [f32; 4]| x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+    for i in 0..9 {
+        if inside([slot_x(i), SLOT_Y, SLOT_SIZE, SLOT_SIZE]) {
+            return Hit::Hotbar(i);
+        }
+    }
+    for (i, tab) in creative.tabs.iter().enumerate() {
+        if inside(tab_rect(tab)) {
+            return Hit::Tab(i);
+        }
+    }
+    let tab = &creative.tabs[state.tab];
+    let columns = grid_columns(tab);
+    for row in 0..GRID_ROWS {
+        for column in 0..columns {
+            let [gx, gy] = grid_slot(column, row);
+            if inside([gx, gy, SLOT_SIZE, SLOT_SIZE]) {
+                return Hit::Grid(row * columns + column);
+            }
+        }
+    }
+    if columns == 8 {
+        if inside([SCROLL_X, GRID_Y, SCROLL_W, SLOT_SIZE]) {
+            return Hit::Up;
+        }
+        let [_, last] = grid_slot(0, GRID_ROWS - 1);
+        if inside([SCROLL_X, last, SCROLL_W, SLOT_SIZE]) {
+            return Hit::Down;
+        }
+    }
+    Hit::Nothing
 }
 
 /// The left edge of hotbar slot `i`.
@@ -391,6 +518,7 @@ pub fn slot_x(i: usize) -> f32 {
 
 /// What the HUD draws item icons from.
 pub struct Icons<'a> {
+    pub creative: &'a Creative,
     /// An item's icon at the slot size, by name (none: no model).
     /// The colour of each tint index comes with it.
     pub icon: &'a dyn Fn(&str) -> Option<(Vec<IconQuad>, Vec<[f32; 3]>)>,
@@ -398,41 +526,86 @@ pub struct Icons<'a> {
     pub items: &'a Atlas,
 }
 
-/// Lays the 3DS Edition's bottom screen out.
+/// A slot: its edge and its well.
+fn slot(painter: &mut Painter, x: f32, y: f32) {
+    painter.rect(
+        x - 1.0,
+        y - 1.0,
+        SLOT_SIZE + 2.0,
+        SLOT_SIZE + 2.0,
+        SLOT_LINE,
+    );
+    painter.rect(x, y, SLOT_SIZE, SLOT_SIZE, SLOT);
+}
+
+/// A raised button (light on the top and left, dark on the bottom and right), or pressed in.
+fn button(painter: &mut Painter, [x, y, w, h]: [f32; 4], pressed: bool) {
+    let (top, bottom) = if pressed {
+        (BUTTON_DARK, BUTTON_LIGHT)
+    } else {
+        (BUTTON_LIGHT, BUTTON_DARK)
+    };
+    painter.rect(x, y, w, h, bottom);
+    painter.rect(x, y, w - 2.0, h - 2.0, top);
+    painter.rect(
+        x + 2.0,
+        y + 2.0,
+        w - 4.0,
+        h - 4.0,
+        if pressed {
+            STRIP_EDGE + 0x30_3030
+        } else {
+            BACKGROUND
+        },
+    );
+}
+
+/// An item's icon centred on (`x`, `y`) at `size` (32 in a slot), if it has a model.
+fn item_icon(painter: &mut Painter, icons: &Icons, name: &str, x: f32, y: f32, size: f32) {
+    if let Some((quads, tints)) = (icons.icon)(name) {
+        let scale = size / 32.0;
+        let quads: Vec<IconQuad> = quads
+            .into_iter()
+            .map(|mut q| {
+                for p in &mut q.positions {
+                    *p = p.map(|c| c * scale);
+                }
+                q
+            })
+            .collect();
+        painter.icon(&quads, &tints, (x, y), icons.blocks, icons.items);
+    }
+}
+
+/// Lays the 3DS Edition's bottom screen out: the hotbar, then the HUD or the inventory screen.
 pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     painter.rect(0.0, 0.0, WIDTH, HEIGHT, BACKGROUND);
     // The hotbar strip.
     painter.rect(0.0, 0.0, WIDTH, 40.0, STRIP);
     painter.rect(0.0, 40.0, WIDTH, 2.0, STRIP_EDGE);
     for i in 0..9 {
-        let x = slot_x(i);
-        painter.rect(
-            x - 1.0,
-            SLOT_Y - 1.0,
-            SLOT_SIZE + 2.0,
-            SLOT_SIZE + 2.0,
-            SLOT_LINE,
-        );
-        painter.rect(x, SLOT_Y, SLOT_SIZE, SLOT_SIZE, SLOT);
+        slot(painter, slot_x(i), SLOT_Y);
     }
     let x = slot_x(state.selected);
-    painter.frame(
-        x - 1.0,
-        SLOT_Y - 1.0,
-        SLOT_SIZE + 2.0,
-        SLOT_SIZE + 2.0,
-        2.0,
-        SELECTED_SHADE,
-    );
-    painter.frame(
-        x - 1.0,
-        SLOT_Y - 1.0,
-        SLOT_SIZE + 2.0,
-        SLOT_SIZE + 2.0,
-        1.0,
-        SELECTED,
-    );
+    let edge = [x - 1.0, SLOT_Y - 1.0, SLOT_SIZE + 2.0, SLOT_SIZE + 2.0];
+    painter.frame(edge[0], edge[1], edge[2], edge[3], 2.0, SELECTED_SHADE);
+    painter.frame(edge[0], edge[1], edge[2], edge[3], 1.0, SELECTED);
+    match &state.inventory {
+        Some(inventory) => paint_inventory(painter, state, inventory, icons),
+        None => paint_hud(painter, state, icons),
+    }
+}
 
+fn paint_hotbar_items(painter: &mut Painter, state: &State, icons: &Icons) {
+    for (i, item) in state.hotbar.iter().enumerate() {
+        if let Some(name) = item {
+            let centre = slot_x(i) + SLOT_SIZE / 2.0;
+            item_icon(painter, icons, name, centre, SLOT_Y + SLOT_SIZE / 2.0, 32.0);
+        }
+    }
+}
+
+fn paint_hud(painter: &mut Painter, state: &State, icons: &Icons) {
     // The coordinates.
     painter.rect(0.0, BAND_Y, WIDTH, BAND_H, BAND);
     let [px, py, pz] = state.position;
@@ -453,30 +626,18 @@ pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     painter.rect(mx, my, mw, mh, PANEL_EDGE);
     painter.rect(mx + 3.0, my + 3.0, mw - 6.0, mh - 6.0, PANEL);
 
-    // The buttons: raised, light on the top and left, dark on the bottom and right.
-    for [bx, by, bw, bh] in BUTTONS {
-        painter.rect(bx, by, bw, bh, BUTTON_DARK);
-        painter.rect(bx, by, bw - 2.0, bh - 2.0, BUTTON_LIGHT);
-        painter.rect(bx + 2.0, by + 2.0, bw - 4.0, bh - 4.0, BACKGROUND);
+    for rect in BUTTONS {
+        button(painter, rect, false);
     }
     // The items in the hotbar, and the chest and crafting table on the buttons.
     painter.next_layer();
-    for (i, name) in state.hotbar.iter().enumerate() {
-        if let Some((quads, tints)) = (icons.icon)(name) {
-            let centre = slot_x(i) + SLOT_SIZE / 2.0;
-            let at = (centre, SLOT_Y + SLOT_SIZE / 2.0);
-            painter.icon(&quads, &tints, at, icons.blocks, icons.items);
-        }
-    }
-    for (button, name) in BUTTONS
+    paint_hotbar_items(painter, state, icons);
+    for (rect, name) in BUTTONS
         .iter()
         .zip(["minecraft:chest", "minecraft:crafting_table"])
     {
-        if let Some((quads, tints)) = (icons.icon)(name) {
-            let [bx, by, bw, bh] = *button;
-            let at = (bx + bw / 2.0, by + bh / 2.0);
-            painter.icon(&quads, &tints, at, icons.blocks, icons.items);
-        }
+        let [bx, by, bw, bh] = *rect;
+        item_icon(painter, icons, name, bx + bw / 2.0, by + bh / 2.0, 32.0);
     }
     painter.next_layer();
     // The pause button's bars.
@@ -485,5 +646,79 @@ pub fn paint(painter: &mut Painter, state: &State, icons: &Icons) {
     for dx in [-8.0, 3.0] {
         painter.rect(cx + dx - 1.0, cy - 11.0, 7.0, 22.0, PANEL);
         painter.rect(cx + dx, cy - 10.0, 5.0, 20.0, WHITE);
+    }
+}
+
+fn paint_inventory(painter: &mut Painter, state: &State, inv: &InventoryState, icons: &Icons) {
+    let creative = icons.creative;
+    let tab = &creative.tabs[inv.tab];
+    painter.rect(0.0, 42.0, WIDTH, TABS_Y - 44.0, BAND);
+    painter.text(&tab.name, 8.0, TITLE_Y, 2.0, WHITE, false);
+    let columns = grid_columns(tab);
+    for row in 0..GRID_ROWS {
+        for column in 0..columns {
+            let [gx, gy] = grid_slot(column, row);
+            slot(painter, gx, gy);
+        }
+    }
+    let items = tab_items(creative, inv.tab);
+    if columns == 8 {
+        // The scrollbar: arrows at either end, the track between with where the view is.
+        let [_, last] = grid_slot(0, GRID_ROWS - 1);
+        button(painter, [SCROLL_X, GRID_Y, SCROLL_W, SLOT_SIZE], false);
+        button(painter, [SCROLL_X, last, SCROLL_W, SLOT_SIZE], false);
+        let track_y = GRID_Y + SLOT_SIZE + 2.0;
+        let track_h = last - 2.0 - track_y;
+        painter.rect(SCROLL_X, track_y, SCROLL_W, track_h, PANEL);
+        let max = max_scroll(creative, inv.tab);
+        if max > 0 {
+            let thumb_y = track_y + (track_h - 8.0) * inv.scroll as f32 / max as f32;
+            painter.rect(SCROLL_X + 2.0, thumb_y, SCROLL_W - 4.0, 8.0, BUTTON_LIGHT);
+        }
+        // Arrows as text, in the game's font.
+        let cx = SCROLL_X + SCROLL_W / 2.0 - 3.0;
+        painter.text("^", cx, GRID_Y + 9.0, 2.0, WHITE, false);
+        painter.text("v", cx, last + 6.0, 2.0, WHITE, false);
+    }
+    for (i, t) in creative.tabs.iter().enumerate() {
+        button(painter, tab_rect(t), i == inv.tab);
+    }
+
+    painter.next_layer();
+    paint_hotbar_items(painter, state, icons);
+    for row in 0..GRID_ROWS {
+        for column in 0..columns {
+            let index = row * columns + column;
+            let name = if tab.kind == "INVENTORY" {
+                state.storage.get(index).and_then(|s| s.as_deref())
+            } else {
+                items.get((inv.scroll + row) * columns + column).copied()
+            };
+            if let Some(name) = name {
+                let [gx, gy] = grid_slot(column, row);
+                item_icon(
+                    painter,
+                    icons,
+                    name,
+                    gx + SLOT_SIZE / 2.0,
+                    gy + SLOT_SIZE / 2.0,
+                    32.0,
+                );
+            }
+        }
+    }
+    for t in &creative.tabs {
+        let [tx, ty, tw, th] = tab_rect(t);
+        item_icon(painter, icons, &t.icon, tx + tw / 2.0, ty + th / 2.0, 16.0);
+    }
+
+    // What is held, over everything, and its name.
+    painter.next_layer();
+    if let Some(name) = &inv.held {
+        let (hx, hy) = inv.held_at;
+        item_icon(painter, icons, name, hx, hy, 32.0);
+        let label = creative.name(name);
+        let w = painter.text_width(label, 1.0);
+        painter.text(label, WIDTH - w - 6.0, TITLE_Y + 4.0, 1.0, WHITE, true);
     }
 }

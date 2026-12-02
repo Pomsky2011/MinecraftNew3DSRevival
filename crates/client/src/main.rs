@@ -354,11 +354,12 @@ fn main() {
             selection_changed = true;
         }
         let down = hid.keys_down();
-        if down.contains(KeyPad::START) {
+        // START quits from the viewer; in the world it goes back to the viewer.
+        if down.contains(KeyPad::START) && mode != Mode::World {
             break;
         }
         if mode == Mode::World {
-            if down.contains(KeyPad::Y) || world_assets.is_none() {
+            if down.contains(KeyPad::START) || world_assets.is_none() {
                 if let Some(animator) = &mut animator {
                     // The viewer's frames count on every sprite showing its first.
                     animator.reset(&blocks);
@@ -447,7 +448,8 @@ fn main() {
                             "minecraft:oak_fence",
                             "minecraft:glass_pane",
                             "minecraft:oak_sign",
-                        ];
+                        ]
+                        .map(|name| Some(name.to_string()));
                         world_view = Some(WorldView {
                             sections,
                             edit: built.edit,
@@ -464,6 +466,8 @@ fn main() {
                             music_playing: false,
                             steps: Default::default(),
                             hotbar,
+                            storage: Default::default(),
+                            inventory: None,
                             slot: 0,
                             target: None,
                             attack_delay: 0,
@@ -551,6 +555,76 @@ fn main() {
             }
             // A tap on the coordinates bar turns the bottom screen to the debug readout; there, a tap
             // in the top third turns it back, anywhere else switches off the next layer.
+            // The inventory: Y or the chest button opens it, Y or B closes it; while it is open the
+            // buttons and the stylus work it and the world takes no keys.
+            let (held, down) = match (&mut view.inventory, hud.as_ref()) {
+                (Some(_), _) if down.intersects(KeyPad::Y | KeyPad::B) => {
+                    view.inventory = None;
+                    (KeyPad::empty(), KeyPad::empty())
+                }
+                (Some(inventory), Some(hud)) => {
+                    let creative = hud.creative();
+                    let max = hud::max_scroll(creative, inventory.tab);
+                    if down.contains(KeyPad::DPAD_UP) {
+                        inventory.scroll = inventory.scroll.saturating_sub(1);
+                    }
+                    if down.contains(KeyPad::DPAD_DOWN) {
+                        inventory.scroll = (inventory.scroll + 1).min(max);
+                    }
+                    if down.contains(KeyPad::TOUCH) {
+                        let (tx, ty) = hid.touch_position();
+                        let (tx, ty) = (f32::from(tx), f32::from(ty));
+                        inventory.held_at = (tx, ty);
+                        match hud::inventory_hit(tx, ty, creative, inventory) {
+                            hud::Hit::Hotbar(i) => {
+                                view.slot = i;
+                                std::mem::swap(&mut inventory.held, &mut view.hotbar[i]);
+                            }
+                            hud::Hit::Grid(i) => {
+                                let tab = &creative.tabs[inventory.tab];
+                                if tab.kind == "INVENTORY" {
+                                    if let Some(slot) = view.storage.get_mut(i) {
+                                        std::mem::swap(&mut inventory.held, slot);
+                                    }
+                                } else if inventory.held.is_some() {
+                                    // Put back into the tab: gone, as in the game's creative.
+                                    inventory.held = None;
+                                } else {
+                                    let columns = hud::grid_columns(tab);
+                                    let at = inventory.scroll * columns + i;
+                                    inventory.held = hud::tab_items(creative, inventory.tab)
+                                        .get(at)
+                                        .map(|s| s.to_string());
+                                }
+                            }
+                            hud::Hit::Up => inventory.scroll = inventory.scroll.saturating_sub(1),
+                            hud::Hit::Down => inventory.scroll = (inventory.scroll + 1).min(max),
+                            hud::Hit::Tab(t) => {
+                                inventory.tab = t;
+                                inventory.scroll = 0;
+                            }
+                            hud::Hit::Nothing => {}
+                        }
+                    }
+                    (KeyPad::empty(), KeyPad::empty())
+                }
+                (None, _) => {
+                    let (tx, ty) = hid.touch_position();
+                    let on_chest = {
+                        let [bx, by, bw, bh] = hud::BUTTONS[0];
+                        let (x, y) = (f32::from(tx), f32::from(ty));
+                        x >= bx && x < bx + bw && y >= by && y < by + bh
+                    };
+                    let tapped = down.contains(KeyPad::TOUCH) && on_chest && !view.debug_page;
+                    if (down.contains(KeyPad::Y) || tapped) && hud.is_some() && !view.debug_page {
+                        view.inventory = Some(hud::InventoryState::default());
+                        (KeyPad::empty(), KeyPad::empty())
+                    } else {
+                        (held, down)
+                    }
+                }
+                _ => (held, down),
+            };
             if down.contains(KeyPad::TOUCH) {
                 let (_, ty) = hid.touch_position();
                 let ty = f32::from(ty);
@@ -689,7 +763,10 @@ fn main() {
                     view.sky.fog.map_or(0.0, |f| f.render_start),
                     view.sky.fog.map_or(0.0, |f| f.render_end),
                     view.slot + 1,
-                    view.hotbar[view.slot].to_string(),
+                    view.hotbar[view.slot]
+                        .as_deref()
+                        .unwrap_or("(empty)")
+                        .to_string(),
                     view.target.map_or_else(
                         || "nothing".to_string(),
                         |h| format!("{},{},{} {:?}", h.block.0, h.block.1, h.block.2, h.face)
@@ -831,7 +908,9 @@ fn main() {
                     let feet = view.feet();
                     let state = hud::State {
                         selected: view.slot,
-                        hotbar: view.hotbar,
+                        hotbar: view.hotbar.clone(),
+                        storage: view.storage.clone(),
+                        inventory: view.inventory.clone(),
                         position: feet.map(|c| c.floor() as i32),
                     };
                     // Only when something on it changed: an untouched screen keeps its picture.
@@ -862,6 +941,7 @@ fn main() {
                             Some((lcer_assets::icon::icon(model, 32.0), tints))
                         };
                         let icons = hud::Icons {
+                            creative: hud.creative(),
                             icon: &icon,
                             blocks: &blocks,
                             items: &items,
@@ -1829,7 +1909,11 @@ struct WorldView {
     /// What changing a block needs (the light, where the meshes are built round).
     edit: world::Edit,
     /// The nine blocks that can be placed, and which is held.
-    hotbar: [&'static str; 9],
+    hotbar: [Option<String>; 9],
+    /// The rest of the inventory, three rows of nine.
+    storage: [Option<String>; 27],
+    /// The inventory screen, when it is open.
+    inventory: Option<hud::InventoryState>,
     /// How block items place (the game's rules, found from its own placement).
     rules: lcer_core::placement::Rules,
     /// Sounds made this frame, for the main loop to play: event, volume, pitch, where.
@@ -2185,10 +2269,10 @@ impl WorldView {
             sneaking,
         };
         let surroundings = self.surroundings(ctx, at);
-        let Some(state) = self
-            .rules
-            .place(table, self.hotbar[self.slot], &context, &surroundings)
-        else {
+        let Some(item) = self.hotbar[self.slot].as_deref() else {
+            return;
+        };
+        let Some(state) = self.rules.place(table, item, &context, &surroundings) else {
             return;
         };
         // Not where it couldn't stay (a torch in the air, a sapling on stone).

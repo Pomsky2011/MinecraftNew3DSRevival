@@ -4,6 +4,7 @@
 mod biome;
 mod block;
 mod blocksound;
+mod creative;
 mod font;
 mod icon;
 mod proof;
@@ -646,6 +647,26 @@ fn support(out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The creative tabs and item names, as `creative.bin` (after `game-data/`).
+fn creative_tabs(stack: &Stack, out: &Path) -> Result<()> {
+    let tabs = fs::read_to_string(out.join("game-data/creative_tabs.txt"))
+        .context("game-data/creative_tabs.txt (the game-data helper writes it)")?;
+    let items = fs::read_to_string(out.join("game-data/items.txt"))
+        .context("game-data/items.txt (the game-data helper writes it)")?;
+    let creative =
+        creative::build(&tabs, &items, stack).map_err(|e| anyhow::anyhow!("creative: {e}"))?;
+    let bytes = postcard::to_stdvec(&creative)?;
+    fs::write(out.join("romfs/creative.bin"), &bytes)?;
+    println!(
+        "Creative inventory: {} tabs, {} items listed, {} named, {:.1} KB",
+        creative.tabs.len(),
+        creative.tabs.iter().map(|t| t.items.len()).sum::<usize>(),
+        creative.items.len(),
+        bytes.len() as f64 / 1e3
+    );
+    Ok(())
+}
+
 /// The default font's glyphs from the pack stack, as `font.bin`.
 fn fonts(stack: &Stack, out: &Path) -> Result<()> {
     let (font, notes) = font::build(stack).map_err(|e| anyhow::anyhow!("font: {e}"))?;
@@ -977,6 +998,7 @@ fn main() -> Result<()> {
     sky(&proof, &out)?;
     clouds(&stack, &out)?;
     fonts(&stack, &out)?;
+    creative_tabs(&stack, &out)?;
     colormaps(&stack, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;
