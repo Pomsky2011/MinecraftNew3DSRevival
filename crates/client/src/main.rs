@@ -8,6 +8,7 @@ mod anim;
 mod clouddraw;
 mod controls;
 mod data;
+mod hud;
 mod net;
 mod particledraw;
 mod probe;
@@ -24,7 +25,7 @@ use lcer_server as _;
 
 use citro3d::macros::include_shader;
 use citro3d::math::{AspectRatio, ClipPlanes, Matrix4, Projection, StereoDisplacement};
-use citro3d::render::{ClearFlags, DepthFormat, Target};
+use citro3d::render::{ClearFlags, DepthFormat, ScreenTarget, Target};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -71,7 +72,11 @@ fn main() {
     let gfx = Gfx::new().expect("no graphics");
     let mut hid = Hid::new().expect("no input");
     let mut apt = Apt::new().expect("no applet services");
-    let console = Console::new(gfx.bottom_screen.borrow_mut());
+    // The bottom screen is the text console, or in the world the HUD, drawn by the GPU; one gives
+    // way to the other (the debug readout is the console).
+    let mut console = Some(Console::new(gfx.bottom_screen.borrow_mut()));
+    let mut bottom: Option<ScreenTarget> = None;
+    let mut hud: Option<hud::Hud> = None;
 
     probe::report(&mut apt);
     println!("\nLoading from {}…", data::root());
@@ -362,6 +367,11 @@ fn main() {
                 world_view = None;
                 index = 0;
                 selection_changed = true;
+                // The console back on the bottom screen.
+                if console.is_none() {
+                    bottom = None;
+                    console = Some(Console::new(gfx.bottom_screen.borrow_mut()));
+                }
                 print!("\x1b[2J");
                 continue;
             }
@@ -463,6 +473,7 @@ fn main() {
                             mark: selection::Mark::default(),
                             retired: Vec::new(),
                             layer: 0,
+                            debug_page: false,
                             pending: Default::default(),
                             last_light_ms: 0.0,
                             last_mesh_ms: 0.0,
@@ -522,8 +533,43 @@ fn main() {
             if down.intersects(controls.fly) {
                 view.toggle_walking();
             }
+            // A tap on the coordinates bar turns the bottom screen to the debug readout; there, a tap
+            // in the top third turns it back, anywhere else switches off the next layer.
             if down.contains(KeyPad::TOUCH) {
-                view.layer = (view.layer + 1) % LAYERS.len() as u8;
+                let (_, ty) = hid.touch_position();
+                let ty = f32::from(ty);
+                if !view.debug_page {
+                    if (hud::BAND_Y..hud::BAND_Y + hud::BAND_H).contains(&ty) {
+                        view.debug_page = true;
+                    }
+                } else if ty < hud::HEIGHT / 3.0 {
+                    view.debug_page = false;
+                } else {
+                    view.layer = (view.layer + 1) % LAYERS.len() as u8;
+                }
+            }
+            // The bottom screen as the page wants it, swapped outside any frame.
+            if hud.is_none() && !view.debug_page {
+                match hud::Hud::new() {
+                    Ok(made) => hud = Some(made),
+                    Err(e) => {
+                        println!("No HUD: {e}");
+                        view.debug_page = true;
+                    }
+                }
+            }
+            if !view.debug_page && bottom.is_none() {
+                console = None;
+                let mut screen = gfx.bottom_screen.borrow_mut();
+                ctru::services::gfx::Swap::set_double_buffering(&mut *screen, true);
+                let RawFrameBuffer { width, height, .. } = screen.raw_framebuffer();
+                drop(screen);
+                bottom = gpu
+                    .render_target(width, height, gfx.bottom_screen.borrow_mut(), None)
+                    .ok();
+            } else if view.debug_page && console.is_none() {
+                bottom = None;
+                console = Some(Console::new(gfx.bottom_screen.borrow_mut()));
             }
             view.sky.freeze_light = view.layer == 4;
             let ctx = Ctx {
@@ -752,6 +798,18 @@ fn main() {
                     view.edit.light(),
                 );
                 view.particle_draw.prepare(pages, &attributes);
+                // The HUD's quads, for the bottom screen.
+                if let (Some(hud), false) = (hud.as_mut(), view.debug_page) {
+                    let feet = view.feet();
+                    let state = hud::State {
+                        selected: view.slot,
+                        position: feet.map(|c| c.floor() as i32),
+                    };
+                    let mut painter = hud.painter();
+                    hud::paint(&mut painter, &state);
+                    let quads = painter.finish();
+                    hud.prepare(quads, &attributes);
+                }
             }
             let (left_eye, right_eye) = world_eyes(view.fov());
             let (left_sky, right_sky) = sky_eyes(view.fov());
@@ -998,6 +1056,43 @@ fn main() {
                                 ctru_sys::GPU_WRITE_ALL,
                             )
                         };
+                    }
+                }
+                // The bottom screen's HUD, flat, in its own pixels.
+                if let (Some(target), Some(hud)) = (bottom.as_mut(), hud.as_ref()) {
+                    target.clear(ClearFlags::ALL, 0x8B8B_8BFF, 0);
+                    frame.select_render_target(target).unwrap();
+                    frame.bind_program(&program);
+                    frame.set_attr_info(&attributes);
+                    frame.bind_vertex_uniform(transform, hud_projection());
+                    frame.bind_vertex_uniform(
+                        fog_uniform,
+                        citro3d::math::FVec4::new(1.0e9, 0.0, 1.0e9, 0.0),
+                    );
+                    frame.set_texenvs(&[textured.clone()]);
+                    frame.set_cull_face(CullMode::None);
+                    // SAFETY: plain state calls within the frame.
+                    unsafe {
+                        citro3d_sys::C3D_DepthTest(
+                            false,
+                            ctru_sys::GPU_ALWAYS,
+                            ctru_sys::GPU_WRITE_COLOR,
+                        );
+                        citro3d_sys::C3D_AlphaTest(false, ctru_sys::GPU_GREATER, 0);
+                        citro3d_sys::C3D_AlphaBlend(
+                            ctru_sys::GPU_BLEND_ADD,
+                            ctru_sys::GPU_BLEND_ADD,
+                            ctru_sys::GPU_SRC_ALPHA,
+                            ctru_sys::GPU_ONE_MINUS_SRC_ALPHA,
+                            ctru_sys::GPU_ONE,
+                            ctru_sys::GPU_ZERO,
+                        );
+                    }
+                    for (texture, info) in hud.draws() {
+                        frame.bind_texture(TextureIndex::Texture0, texture);
+                        frame
+                            .draw_arrays(buffer::Primitive::Triangles, info, None)
+                            .unwrap();
                     }
                 }
                 // How much of the command buffer this frame took, for the readout.
@@ -1678,6 +1773,8 @@ struct WorldView {
     /// Which layer is switched off to find what a glitch comes from (a tap of the bottom screen
     /// steps it): see `LAYERS`.
     layer: u8,
+    /// The bottom screen shows the debug readout instead of the HUD.
+    debug_page: bool,
     /// Sections an edit made out of date, to mesh again, and what the last edit cost.
     pending: std::collections::VecDeque<(i32, i32, i8)>,
     last_light_ms: f32,
@@ -1783,6 +1880,20 @@ impl WorldView {
         // Vertical field 70 degrees, the screen 400 x 240: half-width tan is about 1.17 of the
         // distance; a margin on both.
         z > -REACH && x.abs() < z.max(0.0) * 1.5 + REACH && y.abs() < z.max(0.0) * 1.0 + REACH
+    }
+
+    /// Where the player's feet are, in world coordinates.
+    fn feet(&self) -> [f64; 3] {
+        if self.walking {
+            let p = self.player.position;
+            [p.x, p.y, p.z]
+        } else {
+            [
+                f64::from(self.pos[0]) + f64::from(self.origin[0]),
+                f64::from(self.pos[1]) - 1.62,
+                f64::from(self.pos[2]) + f64::from(self.origin[1]),
+            ]
+        }
     }
 
     /// Where the camera is drawn: between the last two ticks.
@@ -2344,6 +2455,19 @@ impl WorldView {
 /// The eye separation the 3D slider asks for: 0 at the bottom, 0.5 blocks at the top.
 fn world_spread() -> f32 {
     ctru::os::current_3d_slider_state() * 0.5
+}
+
+/// The bottom screen's pixels, y down, for the HUD.
+fn hud_projection() -> Matrix4 {
+    Projection::orthographic(
+        0.0..hud::WIDTH,
+        hud::HEIGHT..0.0,
+        ClipPlanes {
+            near: -1.0,
+            far: 1.0,
+        },
+    )
+    .into()
 }
 
 fn world_eyes(fov_degrees: f32) -> (Matrix4, Matrix4) {

@@ -697,6 +697,23 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   select, B back), under the logo and splash text on the top screen. The bottom screen is a
   touch screen, so those buttons are touch targets as well as button-driven. The Java layout, the
   other setting, keeps everything on the top screen.
+- 2026-12-02 (user): the **HUD's first pass**: the bottom screen shows the 3DS Edition layout by
+  default, and a button flips it to the debug readout and back (the layer-toggle tap moves to that
+  page). The map panel becomes a live top-down map of the loaded chunks from each block's map
+  colour, centred on the player (an empty frame first). Slots, buttons and digits are laid out as the
+  3DS Edition has them but drawn with the Java jar's own GUI sprites and font, scaled up; the hotbar
+  shows real item icons (blocks in 3D at the GUI angle, flat items), from the baked item models.
+- 2026-12-02 (user's screenshots of the 3DS Edition's inventories, kept outside the repo): the
+  **inventory screens** are on the bottom screen, under the same hotbar strip. A panel holds the
+  armour slots (four outlined icons in a row) over the 3 by 9 inventory grid; along the bottom, a tab
+  bar of large icon buttons, with the selected tab raised and the inventory tab (a chest) at the
+  right. The creative tabs show a title ("Building Blocks"), a grid of 3 rows by 8 items with the
+  selected one outlined, and a scrollbar with up and down arrows; the survival crafting tabs
+  ("Structures") show the recipe's count and result in a box at the right of the title, the items
+  craftable bright and the rest dimmed. The top screen shows the player's model, the screen's name
+  ("Inventory"), a bar with the selected item's name, and the face-button legends (A Take All,
+  B Exit, X Quick Move, Y Take Half). Tabs here follow the game's own creative tabs and order (as
+  decided), in this layout.
 - 2026-12-02 (user): **step 5 (e), placement and neighbour rules**, decided: no block's rules are hand-
   written one by one. A harness (`PlacementVectors`, the game's own `getStateForPlacement` and
   `canSurvive` called through a real player in a stub level) records, for every block, the state it

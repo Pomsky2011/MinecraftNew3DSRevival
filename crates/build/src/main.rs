@@ -4,6 +4,7 @@
 mod biome;
 mod block;
 mod blocksound;
+mod font;
 mod icon;
 mod proof;
 mod release;
@@ -645,6 +646,24 @@ fn support(out: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The default font's glyphs from the pack stack, as `font.bin`.
+fn fonts(stack: &Stack, out: &Path) -> Result<()> {
+    let (font, notes) = font::build(stack).map_err(|e| anyhow::anyhow!("font: {e}"))?;
+    let bytes = postcard::to_stdvec(&font)?;
+    fs::write(out.join("romfs/font.bin"), &bytes)?;
+    println!(
+        "Font: {} glyphs from {} pictures, {} gaps, {:.1} KB",
+        font.glyphs.len(),
+        font.textures.len(),
+        font.spaces.len(),
+        bytes.len() as f64 / 1e3
+    );
+    for note in notes.iter().collect::<std::collections::BTreeSet<_>>() {
+        println!("  {note}");
+    }
+    Ok(())
+}
+
 /// The cloud grid from the picture's alpha, as `clouds.bin`.
 fn clouds_from(png: &[u8], out: &Path) -> Result<()> {
     let image = lcer_assets::image::Image::decode_png(png)?;
@@ -957,6 +976,7 @@ fn main() -> Result<()> {
     biomes(&proof, &out)?;
     sky(&proof, &out)?;
     clouds(&stack, &out)?;
+    fonts(&stack, &out)?;
     colormaps(&stack, &out)?;
     entity_models(&proof, &out, &sprites)?;
     sounds(&stack, &out)?;
