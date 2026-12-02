@@ -1,0 +1,211 @@
+//! Animated sprites in the world: each tick the frame a sprite shows is copied over its first
+//! frame's place in the atlas page (`lcer_assets::animate` does the page's bytes and says what
+//! changed), and only those tiles go to the GPU. The world's vertices never change.
+//!
+//! citro3d's `Texture` keeps its raw `C3D_Tex` private, so it is found inside the wrapper by what
+//! we know of it (its parameter word and size); if that isn't exactly one place, nothing animates.
+
+use std::ffi::c_void;
+use std::time::Instant;
+
+use citro3d::texture::Texture;
+use citro3d_sys::C3D_Tex;
+use ctru::linear::LinearAllocator;
+use lcer_assets::animate::{PageAnim, Upload};
+
+use crate::data::Atlas;
+
+/// The most bytes one copy to the GPU carries; the scratch buffer in linear memory is this big.
+const SCRATCH: usize = 16 * 1024;
+
+/// What an update did, for the readout.
+#[derive(Clone, Copy, Default)]
+pub struct Stats {
+    pub changed: u32,
+    pub copies: u32,
+    pub bytes: u32,
+    pub micros: u32,
+}
+
+struct Page {
+    anim: PageAnim,
+    tex: *mut C3D_Tex,
+}
+
+struct Sprite {
+    /// Its index in the atlas's sprites.
+    placement: usize,
+    page: usize,
+    slot: usize,
+}
+
+pub struct Animator {
+    pages: Vec<Page>,
+    sprites: Vec<Sprite>,
+    scratch: Vec<u8, LinearAllocator>,
+    pub last: Stats,
+}
+
+/// The `C3D_Tex` inside a wrapper texture, found by its parameter word and size matching the
+/// wrapper's own: none unless exactly one place in it does.
+fn raw_texture(texture: &Texture) -> Option<*mut C3D_Tex> {
+    let tex_size = std::mem::size_of::<C3D_Tex>();
+    let base = texture as *const Texture as *const u8;
+    let mut found = None;
+    let mut at = 0;
+    while at + tex_size <= std::mem::size_of::<Texture>() {
+        // SAFETY: inside the wrapper's own bytes, at a multiple of 4 (the alignment of both): read
+        // as plain integers, and only used if they match what the wrapper says of itself.
+        let candidate = unsafe { &*(base.add(at) as *const C3D_Tex) };
+        let (width, height, data) = unsafe {
+            (
+                candidate.__bindgen_anon_2.__bindgen_anon_1.width,
+                candidate.__bindgen_anon_2.__bindgen_anon_1.height,
+                candidate.__bindgen_anon_1.data,
+            )
+        };
+        if candidate.param == texture.param()
+            && width == texture.width()
+            && height == texture.height()
+            && !data.is_null()
+            && found
+                .replace(candidate as *const C3D_Tex as *mut C3D_Tex)
+                .is_some()
+        {
+            return None;
+        }
+        at += 4;
+    }
+    found
+}
+
+/// Whether an address is in the GPU's own memory, which only a DMA copy can write well.
+fn in_vram(address: *const u8) -> bool {
+    (0x1F00_0000..0x1F60_0000).contains(&(address as usize))
+}
+
+impl Animator {
+    /// Takes the page bytes `load_atlas` kept; none if the atlas has nothing animated or a page
+    /// can't be found in its texture.
+    pub fn new(atlas: &mut Atlas) -> Result<Option<Self>, String> {
+        let mut pages = Vec::new();
+        let mut page_of = vec![usize::MAX; atlas.pages.len()];
+        for (index, body) in atlas.bodies.iter_mut().enumerate() {
+            let Some(body) = body.take() else { continue };
+            let (width, height) = atlas.sizes[index];
+            let tex = raw_texture(&atlas.pages[index])
+                .ok_or_else(|| format!("page {index}: its texture wasn't found"))?;
+            page_of[index] = pages.len();
+            pages.push(Page {
+                anim: PageAnim::new(body, width, height)?,
+                tex,
+            });
+        }
+        let mut sprites = Vec::new();
+        for (placement, sprite) in atlas.sprites.iter().enumerate() {
+            let page = page_of.get(sprite.page).copied().unwrap_or(usize::MAX);
+            if page == usize::MAX || !sprite.is_animated() {
+                continue;
+            }
+            // The world's quads show `frame_at(0)`: that is the slot.
+            let slot = pages[page]
+                .anim
+                .add(sprite.width, sprite.height, sprite.frame_at(0));
+            sprites.push(Sprite {
+                placement,
+                page,
+                slot,
+            });
+        }
+        if sprites.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(Self {
+            pages,
+            sprites,
+            scratch: Vec::with_capacity_in(SCRATCH, LinearAllocator),
+            last: Stats::default(),
+        }))
+    }
+
+    /// How many sprites it plays.
+    pub fn count(&self) -> usize {
+        self.sprites.len()
+    }
+
+    /// Shows every sprite's frame at game tick `tick`, uploading what changed.
+    pub fn update(&mut self, atlas: &Atlas, tick: u32) {
+        self.show_all(atlas, |s| s.frame_at(tick));
+    }
+
+    /// Back to every sprite's first frame, which the viewer's own frames count on.
+    pub fn reset(&mut self, atlas: &Atlas) {
+        self.show_all(atlas, |s| s.frame_at(0));
+    }
+
+    fn show_all(&mut self, atlas: &Atlas, frame: impl Fn(&crate::data::Placement) -> [u32; 2]) {
+        let started = Instant::now();
+        let mut stats = Stats::default();
+        for sprite in &self.sprites {
+            let at = frame(&atlas.sprites[sprite.placement]);
+            if self.pages[sprite.page].anim.show(sprite.slot, at) {
+                stats.changed += 1;
+            }
+        }
+        for page in &mut self.pages {
+            for upload in page.anim.take_uploads(SCRATCH) {
+                let bytes = page.anim.bytes(&upload);
+                // SAFETY: the texture is alive as long as the atlas, which outlives the animator.
+                unsafe { copy_to_gpu(page.tex, &mut self.scratch, &upload, bytes) };
+                stats.copies += 1;
+                stats.bytes += upload.len as u32;
+            }
+        }
+        stats.micros = started.elapsed().as_micros() as u32;
+        self.last = stats;
+    }
+}
+
+/// Copies `bytes` to `upload`'s place in the texture: by DMA for the GPU's memory (from linear
+/// memory, the only kind it reads), by the CPU for main memory.
+///
+/// # Safety
+/// `tex` must be a live 2D texture the upload lies within.
+unsafe fn copy_to_gpu(
+    tex: *mut C3D_Tex,
+    scratch: &mut Vec<u8, LinearAllocator>,
+    upload: &Upload,
+    bytes: &[u8],
+) {
+    let mut size = 0u32;
+    let level = unsafe { citro3d_sys::C3D_Tex2DGetImagePtr(tex, upload.level as i32, &mut size) }
+        as *mut u8;
+    if level.is_null() || upload.offset + upload.len > size as usize {
+        return;
+    }
+    let to = unsafe { level.add(upload.offset) };
+    if in_vram(to) {
+        scratch.clear();
+        scratch.extend_from_slice(bytes);
+        unsafe {
+            let _ = ctru_sys::GSPGPU_FlushDataCache(
+                scratch.as_ptr() as *const c_void,
+                scratch.len() as u32,
+            );
+            // Flat copy (no dimensions), as citro3d's own upload does it.
+            citro3d_sys::C3D_SyncTextureCopy(
+                scratch.as_mut_ptr() as *mut u32,
+                0,
+                to as *mut u32,
+                0,
+                scratch.len() as u32,
+                8,
+            );
+        }
+    } else {
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
+            let _ = ctru_sys::GSPGPU_FlushDataCache(to as *const c_void, bytes.len() as u32);
+        }
+    }
+}

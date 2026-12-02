@@ -3,6 +3,7 @@
 //! it's pure Rust and knows neither.
 
 pub mod adpcm;
+pub mod animate;
 pub mod atlas;
 pub mod bake;
 pub mod entitymodel;

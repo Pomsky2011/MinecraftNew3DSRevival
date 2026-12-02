@@ -4,6 +4,7 @@
 //! its atlas pages from the SD card, and on the bottom screen what's shown and what the hardware
 //! gives an app (`probe`).
 
+mod anim;
 mod data;
 mod net;
 mod probe;
@@ -73,7 +74,7 @@ fn main() {
             data::load_atlas("items")?,
         ))
     })();
-    let (models, blocks, items) = match loaded {
+    let (models, mut blocks, items) = match loaded {
         Ok(loaded) => loaded,
         Err(e) => {
             println!(
@@ -89,6 +90,15 @@ fn main() {
                 gfx.wait_for_vblank();
             }
             return;
+        }
+    };
+
+    // The blocks atlas's animated sprites (water, lava, fire…), played in place in the world mode.
+    let mut animator = match anim::Animator::new(&mut blocks) {
+        Ok(animator) => animator,
+        Err(e) => {
+            println!("Animation off: {e}");
+            None
         }
     };
 
@@ -286,6 +296,10 @@ fn main() {
         }
         if mode == Mode::World {
             if down.contains(KeyPad::Y) || world_assets.is_none() {
+                if let Some(animator) = &mut animator {
+                    // The viewer's frames count on every sprite showing its first.
+                    animator.reset(&blocks);
+                }
                 mode = Mode::Blocks;
                 world_view = None;
                 index = 0;
@@ -385,7 +399,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \noverlay debug {} (SELECT)  water x{:.1} (X)  \nanim {} sprites: {} changed, {} copies, {} B, {} us  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -399,11 +413,20 @@ fn main() {
                     view.clock.tps,
                     view.clock.worst_ms,
                     view.debug,
-                    f32::from(WATER_OPACITY[view.water as usize]) / 64.0
+                    f32::from(WATER_OPACITY[view.water as usize]) / 64.0,
+                    animator.as_ref().map_or(0, anim::Animator::count),
+                    animator.as_ref().map_or(0, |a| a.last.changed),
+                    animator.as_ref().map_or(0, |a| a.last.copies),
+                    animator.as_ref().map_or(0, |a| a.last.bytes),
+                    animator.as_ref().map_or(0, |a| a.last.micros)
                 );
             }
             let (left_eye, right_eye) = world_eyes();
             gpu.render_frame_with(|mut frame| {
+                // The GPU is idle at the start of a frame: the sprites' frames for this tick go in now.
+                if let Some(animator) = &mut animator {
+                    animator.update(&blocks, view.clock.total);
+                }
                 frame.bind_program(&program);
                 frame.set_attr_info(&attributes);
                 frame.set_texenvs(&[textured.clone()]);
@@ -1007,6 +1030,8 @@ struct Clock {
     window: Instant,
     frames: u32,
     ticks: u32,
+    /// Every tick since the clock began, for what plays over time.
+    total: u32,
     worst: f32,
     /// The last whole second's: frames, ticks, and the slowest frame (ms).
     fps: f32,
@@ -1023,6 +1048,7 @@ impl Clock {
             window: now,
             frames: 0,
             ticks: 0,
+            total: 0,
             worst: 0.0,
             fps: 0.0,
             tps: 0.0,
@@ -1055,6 +1081,7 @@ impl Clock {
     fn ticks_due(&mut self) -> u32 {
         let n = self.ticker.take_ticks();
         self.ticks += n;
+        self.total = self.total.wrapping_add(n);
         n
     }
 

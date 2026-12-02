@@ -22,6 +22,9 @@ pub struct Atlas {
     pub pages: Vec<Texture>,
     pub sizes: Vec<(u32, u32)>,
     pub sprites: Vec<Placement>,
+    /// A page's levels as the file has them (no header), kept for a page that has animated sprites
+    /// so they can be played inside it (`anim.rs` takes them).
+    pub bodies: Vec<Option<Vec<u8>>>,
 }
 
 /// The atlas index's per-sprite entry (`lcer_assets::stitch::Placement`).
@@ -48,6 +51,11 @@ struct Index {
 }
 
 impl Placement {
+    /// Whether it has more than one frame to show over time.
+    pub fn is_animated(&self) -> bool {
+        self.frames.len() > 1 && self.animation.as_ref().is_some_and(|a| a.steps.len() > 1)
+    }
+
     /// The frame shown `ticks` game ticks into the animation (the first frame when still).
     pub fn frame_at(&self, ticks: u32) -> [u32; 2] {
         let index = match &self.animation {
@@ -122,6 +130,7 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
     let index: Index = serde_json::from_slice(&index).map_err(|e| format!("{name}.json: {e}"))?;
     let mut pages = Vec::new();
     let mut sizes = Vec::new();
+    let mut bodies = Vec::new();
     for page in 0.. {
         let Ok(bytes) = fs::read(format!("{dir}{name}-{page}.bin")) else {
             break;
@@ -138,6 +147,13 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
         if name == "blocks" {
             println!("blocks-{page}: {} bytes", bytes.len() - 10);
         }
+        // Only the blocks atlas is animated in place so far, and only on the pages that need it.
+        let animated = name == "blocks"
+            && index
+                .sprites
+                .iter()
+                .any(|s| s.page == page && s.is_animated());
+        bodies.push(animated.then(|| bytes[10..].to_vec()));
         pages.push(texture);
         sizes.push(size);
     }
@@ -148,6 +164,7 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
         pages,
         sizes,
         sprites: index.sprites,
+        bodies,
     })
 }
 

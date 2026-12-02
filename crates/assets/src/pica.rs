@@ -86,9 +86,9 @@ pub fn tile(image: &Image, format: Format) -> Vec<u8> {
     let mut out = vec![0; (image.width * image.height * 2) as usize];
     for y in 0..image.height {
         for x in 0..image.width {
-            let at = ((y / 8) * (image.width / 8) + x / 8) * 64 + morton(x % 8, y % 8);
+            let at = texel_index(image.width, x, y) * 2;
             let texel = format.encode(image.texel(x, y));
-            out[at as usize * 2..at as usize * 2 + 2].copy_from_slice(&texel.to_le_bytes());
+            out[at..at + 2].copy_from_slice(&texel.to_le_bytes());
         }
     }
     out
@@ -99,7 +99,7 @@ pub fn untile(data: &[u8], width: u32, height: u32, format: Format) -> Image {
     let mut image = Image::new(width, height);
     for y in 0..height {
         for x in 0..width {
-            let at = (((y / 8) * (width / 8) + x / 8) * 64 + morton(x % 8, y % 8)) as usize * 2;
+            let at = texel_index(width, x, y) * 2;
             image.set(
                 x,
                 y,
@@ -108,6 +108,12 @@ pub fn untile(data: &[u8], width: u32, height: u32, format: Format) -> Image {
         }
     }
     image
+}
+
+/// Which texel of a level `width` wide (a multiple of 8) is the one at (`x`, `y`), counting 16-bit
+/// texels from the level's start: tiles of 8×8 in rows, each tile in Morton order.
+pub fn texel_index(width: u32, x: u32, y: u32) -> usize {
+    (((y / 8) * (width / 8) + x / 8) * 64 + morton(x % 8, y % 8)) as usize
 }
 
 /// A texel's place within its 8×8 tile: the bits of x and y interleaved, x lowest.
