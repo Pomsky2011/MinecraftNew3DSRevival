@@ -14,8 +14,10 @@ import net.minecraft.util.AbortableIterationConsumer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LadderBlock;
 import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.VineBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -64,6 +66,16 @@ final class MovementLevel extends StubLevel {
 		return new Lane(null, cells);
 	}
 
+	/** A tall stone wall at x = 6 with something climbable on its west face at x = 5, 20 blocks high. */
+	private static Lane wall(BlockState climbable) {
+		List<Placement> cells = new ArrayList<>();
+		for (int y = SURFACE; y < SURFACE + 20; y++) {
+			cells.add(at(6, y, Blocks.STONE.defaultBlockState()));
+			cells.add(at(5, y, climbable));
+		}
+		return new Lane(null, cells);
+	}
+
 	/** Water at floor level from x = 4: a source, then each block a level lower, to the seventh. */
 	private static Lane stream() {
 		List<Placement> cells = new ArrayList<>();
@@ -88,6 +100,8 @@ final class MovementLevel extends StubLevel {
 		lanes.put(10, pool(Blocks.WATER.defaultBlockState()));
 		lanes.put(11, pool(Blocks.LAVA.defaultBlockState()));
 		lanes.put(12, stream());
+		lanes.put(13, wall(Blocks.LADDER.defaultBlockState().setValue(LadderBlock.FACING, Direction.WEST)));
+		lanes.put(14, wall(Blocks.VINE.defaultBlockState().setValue(VineBlock.EAST, true)));
 		return lanes;
 	}
 

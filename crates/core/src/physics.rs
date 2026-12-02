@@ -896,8 +896,12 @@ impl Player {
             0.02
         };
         self.move_relative(speed, input);
+        self.velocity = self.handle_on_climbable(env, self.velocity);
         self.move_by(env, self.velocity);
-        let moved = self.velocity;
+        let mut moved = self.velocity;
+        if (self.horizontal_collision || self.jumping) && self.on_climbable(env) {
+            moved = Vec3::new(moved.x, 0.2, moved.z);
+        }
         let mut d = moved.y;
         if Self::state_at(env, below).is_some() {
             d -= GRAVITY;
@@ -911,6 +915,57 @@ impl Player {
             d * f64::from(0.98_f32),
             moved.z * f64::from(g),
         );
+    }
+
+    // ---- climbing ----
+
+    /// Whether the block the player is in can be climbed (`LivingEntity.onClimbable`): a block of the
+    /// `climbable` tag, or an open trapdoor over a ladder that faces the same way.
+    fn on_climbable(&self, env: &Env) -> bool {
+        let at = self.block_position();
+        let Some(state) = env.blocks.state(at.0, at.1, at.2) else {
+            return false;
+        };
+        if env.table.physics(state).climbable {
+            return true;
+        }
+        let name = env.table.name(env.table.block_of(state));
+        if !name.ends_with("_trapdoor") || env.table.property(state, "open") != Some("true") {
+            return false;
+        }
+        let Some(below) = env.blocks.state(at.0, at.1 - 1, at.2) else {
+            return false;
+        };
+        env.table.name(env.table.block_of(below)) == "minecraft:ladder"
+            && env.table.property(below, "facing") == env.table.property(state, "facing")
+    }
+
+    /// `LivingEntity.handleOnClimbable`: climbing slows the sides and the fall, and a sneaking
+    /// player holds on.
+    fn handle_on_climbable(&mut self, env: &Env, v: Vec3) -> Vec3 {
+        if !self.on_climbable(env) {
+            return v;
+        }
+        self.fall_distance = 0.0;
+        let limit = f64::from(0.15_f32);
+        let clamp = |value: f64| {
+            if value < -limit {
+                -limit
+            } else {
+                value.min(limit)
+            }
+        };
+        let (x, z) = (clamp(v.x), clamp(v.z));
+        let mut y = v.y.max(-limit);
+        let at = self.block_position();
+        let on_scaffolding = env
+            .blocks
+            .state(at.0, at.1, at.2)
+            .is_some_and(|s| env.table.name(env.table.block_of(s)) == "minecraft:scaffolding");
+        if y < 0.0 && !on_scaffolding && self.keys.shift {
+            y = 0.0;
+        }
+        Vec3::new(x, y, z)
     }
 
     // ---- fluids ----
@@ -1174,7 +1229,11 @@ impl Player {
         let slow_down = if self.sprinting { 0.9_f32 } else { 0.8_f32 };
         self.move_relative(0.02, input);
         self.move_by(env, self.velocity);
-        let v = self.velocity.multiply(
+        let mut v = self.velocity;
+        if self.horizontal_collision && self.on_climbable(env) {
+            v = Vec3::new(v.x, 0.2, v.z);
+        }
+        let v = v.multiply(
             f64::from(slow_down),
             f64::from(0.8_f32),
             f64::from(slow_down),

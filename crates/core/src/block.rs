@@ -131,6 +131,8 @@ pub struct Physics {
     pub jump_factor: f32,
     /// The block's position shifts its shape (flowers, bamboo), by an offset not stored here.
     pub offset: bool,
+    /// The block is in the game's `climbable` tag (ladders, vines, scaffolding): a body in it climbs.
+    pub climbable: bool,
     /// The collision shape as boxes, `[min x, min y, min z, max x, max y, max z]` in the block.
     pub boxes: Vec<[f64; 6]>,
 }
@@ -143,6 +145,7 @@ impl Default for Physics {
             speed_factor: 1.0,
             jump_factor: 1.0,
             offset: false,
+            climbable: false,
             boxes: Vec::new(),
         }
     }
@@ -455,6 +458,21 @@ impl BlockTable {
 
     pub fn has_flag(&self, state: StateId, flag: u8) -> bool {
         self.data.states[state.0 as usize].flags & flag != 0
+    }
+
+    /// The value of a property of `state` by name, as the game names it (`facing` -> `west`).
+    pub fn property(&self, state: StateId, name: &str) -> Option<&str> {
+        let block = self.block_of(state);
+        let properties = self.properties(block);
+        let mut offset = state.0 as usize - self.first[block.0 as usize] as usize;
+        // The first property is the most significant digit of the offset, the last the least.
+        let mut values = vec![0usize; properties.len()];
+        for (i, property) in properties.iter().enumerate().rev() {
+            values[i] = offset % property.values.len();
+            offset /= property.values.len();
+        }
+        let i = properties.iter().position(|p| p.name == name)?;
+        Some(properties[i].values[values[i]].as_str())
     }
 
     /// What moving through `state` asks of it: friction, speed and jump factors, collision boxes.

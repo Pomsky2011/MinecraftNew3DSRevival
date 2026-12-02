@@ -135,7 +135,7 @@ pub fn parse(text: &str) -> Result<TableData, String> {
                 });
             }
             Some("phys") => {
-                // `phys <friction bits> <speed bits> <jump bits> <offset> <boxes> <hex bits>...`
+                // `phys <friction bits> <speed bits> <jump bits> <offset> <climbable> <boxes> <hex bits>...`
                 let state = table
                     .states
                     .last_mut()
@@ -199,6 +199,7 @@ fn parse_physics(rest: &str) -> Result<Physics, String> {
     let speed_factor = float(words.next())?;
     let jump_factor = float(words.next())?;
     let offset = number(words.next())? != 0;
+    let climbable = number(words.next())? != 0;
     let count = number(words.next())? as usize;
     let mut coordinates = Vec::with_capacity(count * 6);
     for word in words {
@@ -218,6 +219,7 @@ fn parse_physics(rest: &str) -> Result<Physics, String> {
         speed_factor,
         jump_factor,
         offset,
+        climbable,
         boxes,
     })
 }
@@ -279,12 +281,12 @@ mod tests {
     #[test]
     fn reads_a_physics_line_per_state_keeping_each_distinct_one_once() {
         let text = "block minecraft:air 1 0\nstate 0 | 0 0 1 0 0 1 0 0 0 0 SOLID\n\
-            phys 1058642330 1065353216 1065353216 0 0\n\
+            phys 1058642330 1065353216 1065353216 0 0 0\n\
             block minecraft:stone 2 1\nprop a x y\n\
             state 1 0 | 0 1 0 0 0 0 15 0 63 0 SOLID\n\
-            phys 1058642330 1065353216 1065353216 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff0000000000000\n\
+            phys 1058642330 1065353216 1065353216 0 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff0000000000000\n\
             state 2 1 | 0 1 0 0 0 0 15 0 63 0 SOLID\n\
-            phys 1058642330 1065353216 1065353216 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff0000000000000\n";
+            phys 1058642330 1065353216 1065353216 0 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff0000000000000\n";
         let table = parse(text).unwrap();
         // Air's empty shape and stone's full one, the second stone state sharing the first's.
         assert_eq!(table.physics.len(), 2);
@@ -295,11 +297,11 @@ mod tests {
         assert!(table.physics[0].boxes.is_empty());
         assert_eq!(table.physics[1].boxes, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
         assert_eq!(table.physics[1].friction, 0.6);
-        assert!(parse("phys 0 0 0 0 0\n").is_err());
+        assert!(parse("phys 0 0 0 0 0 0\n").is_err());
         assert!(
             parse(&text.replace(
-                "0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff",
-                "0 2 0 0 0 3ff0000000000000 3ff0000000000000 3ff"
+                "0 0 1 0 0 0 3ff0000000000000 3ff0000000000000 3ff",
+                "0 0 2 0 0 0 3ff0000000000000 3ff0000000000000 3ff"
             ))
             .is_err()
         );

@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.tags.BlockTags;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.EmptyBlockGetter;
@@ -34,9 +35,10 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * index>... | <light> <occludes> <air> <fluid> <random tick> <replaceable> <light block> <shape occludes light> <full faces> <skips same> <solid> <render layer name>} for each state, indices
  * into that property's values, in the order of the block's own state list.
  *
- * After each state, one {@code phys <friction> <speed factor> <jump factor> <offset> <boxes> <box>...}
- * line for what moving through it asks (DESIGN.md §14 step 4): the three factors as the bits of the
- * floats, whether the block's position shifts its shape, and its collision shape as the game caches
+ * After each state, one {@code phys <friction> <speed factor> <jump factor> <offset> <climbable>
+ * <boxes> <box>...} line for what moving through it asks (DESIGN.md §14 step 4): the three factors as
+ * the bits of the floats, whether the block's position shifts its shape, whether it is in the
+ * {@code climbable} tag, and its collision shape as the game caches
  * it (an empty block getter at the origin) as boxes of six doubles each (minX minY minZ maxX maxY
  * maxZ, as hex bits), each box a word.
  */
@@ -47,6 +49,8 @@ public final class BlockStates {
 		EntityGeometry.progress("Starting the game's code (registries, its built-in data) on Java " + System.getProperty("java.version"));
 		SharedConstants.tryDetectVersion();
 		Bootstrap.bootStrap();
+		// The tags (which blocks climb) are data the game loads with a world's: load them as it does.
+		EntityRenders.registries();
 		int blocks = 0;
 		int states = 0;
 		try (PrintWriter out = new PrintWriter(Files.newBufferedWriter(Path.of(args[0])))) {
@@ -101,6 +105,7 @@ public final class BlockStates {
 			.append(Float.floatToRawIntBits(block.getSpeedFactor())).append(' ')
 			.append(Float.floatToRawIntBits(block.getJumpFactor())).append(' ')
 			.append(state.hasOffsetFunction() ? 1 : 0).append(' ')
+			.append(state.is(BlockTags.CLIMBABLE) ? 1 : 0).append(' ')
 			.append(boxes.size());
 		for (AABB box : boxes) {
 			for (double c : new double[] {box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ}) {

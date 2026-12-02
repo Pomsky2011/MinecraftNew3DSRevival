@@ -109,7 +109,14 @@ public final class MovementTrace {
 			// A stream, level 0 to 7 from x = 4: standing in it, then walking up it (facing -x).
 			script("stream_stand", 12, 5.5, floor, hold(50, "")),
 			script("stream_walk_against", 12, 10.5, floor, hold(60, "forward")).looking(90.0F, 0.0F),
-			script("stream_walk_with", 12, 4.5, floor, hold(60, "forward"))));
+			script("stream_walk_with", 12, 4.5, floor, hold(60, "forward")),
+			// Ladders and vines against a wall: climbing into them, holding on, sliding down, jumping.
+			script("ladder_climb", 13, 3.5, floor, hold(40, "forward")),
+			script("ladder_hold", 13, 3.5, floor, hold(15, "forward"), hold(25, "forward sneak")),
+			script("ladder_slide", 13, 3.5, floor, hold(15, "forward"), hold(40, "")),
+			script("ladder_jump", 13, 3.5, floor, hold(10, "forward"), hold(30, "forward jump")),
+			script("vine_climb", 14, 3.5, floor, hold(40, "forward")),
+			script("vine_slide", 14, 3.5, floor, hold(15, "forward"), hold(40, ""))));
 		return all;
 	}
 
