@@ -896,9 +896,10 @@ fn main() {
             if let (Some(animator), true) = (&mut animator, view.layer != 6) {
                 animator.update(&blocks, view.clock.total);
             }
-            // Every second, whether the animated pages on the GPU still hold what the
+            // Every second while the debug readout is up, whether the animated pages on the GPU still hold what the
             // animator says they do (hunting what spoils some sprites, 2026-12-02).
             if let Some(animator) = &mut animator
+                && view.debug_page
                 && view.clock.total % 20 == 0
                 && animator.checks() < view.clock.total / 20 + 1
             {
