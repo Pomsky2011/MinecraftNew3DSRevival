@@ -104,6 +104,7 @@ impl SkyView {
         fog_ramp
             .load_image_at_mipmap_level(&ramp, Face::default(), 0)
             .map_err(|e| format!("fog ramp: {e:?}"))?;
+        crate::data::flush_texture(&fog_ramp);
         // Each fragment's blend is between two texels' alphas, so it slides smoothly.
         fog_ramp.set_filter(Filter::Linear, Filter::Linear);
         fog_ramp.set_wrap(Wrap::ClampToEdge, Wrap::ClampToEdge);
@@ -299,6 +300,7 @@ impl SkyView {
         {
             println!("light table: {e:?}");
         }
+        crate::data::flush_texture(&self.lightmap);
     }
 
     /// The ramp texture the fog blends by.

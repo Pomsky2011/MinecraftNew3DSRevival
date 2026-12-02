@@ -168,6 +168,23 @@ pub fn load_atlas(name: &str) -> Result<Atlas, String> {
     })
 }
 
+/// Writes a main-memory texture's data out of the CPU's cache, so the GPU reads what was loaded:
+/// citro3d's `C3D_TexLoadImage` only copies (`C3D_TexFlush` does this in C, but isn't bound). A VRAM
+/// texture needs its source flushed before the copy instead.
+pub fn flush_texture(texture: &Texture) {
+    let Some(raw) = crate::anim::raw_texture(texture) else {
+        return;
+    };
+    let mut size = 0u32;
+    // SAFETY: level -1 asks for the whole chain: its start and total size.
+    unsafe {
+        let data = citro3d_sys::C3D_Tex2DGetImagePtr(raw, -1, &mut size);
+        if !data.is_null() {
+            let _ = ctru_sys::GSPGPU_FlushDataCache(data as *const _, size);
+        }
+    }
+}
+
 /// An `N3TX` page (`lcer_assets::stitch::Page::to_bytes`) as a GPU texture, its levels as built.
 pub fn page_texture(bytes: &[u8]) -> Result<(Texture, (u32, u32)), String> {
     page_texture_in(bytes, false)
@@ -202,6 +219,14 @@ pub fn page_texture_in(bytes: &[u8], on_vram: bool) -> Result<(Texture, (u32, u3
     let data: &[u8] = if on_vram {
         let mut linear = Vec::with_capacity_in(bytes.len() - 10, ctru::linear::LinearAllocator);
         linear.extend_from_slice(&bytes[10..]);
+        // Out of the CPU's cache before the DMA reads it: citro3d's copy doesn't flush, and cache
+        // lines not yet written back reached the texture as whatever the memory held before
+        // (scattered spoiled texels, found on hardware 2026-12-02).
+        // SAFETY: a plain cache operation on our own buffer.
+        unsafe {
+            let _ =
+                ctru_sys::GSPGPU_FlushDataCache(linear.as_ptr() as *const _, linear.len() as u32);
+        }
         staged = linear;
         &staged
     } else {
@@ -217,6 +242,9 @@ pub fn page_texture_in(bytes: &[u8], on_vram: bool) -> Result<(Texture, (u32, u3
             .load_image_at_mipmap_level(&data[offset..], Face::default(), level)
             .map_err(|e| format!("level {level}: {e:?}"))?;
         offset += (width as usize >> level) * (height as usize >> level) * 2;
+    }
+    if !on_vram {
+        flush_texture(&texture);
     }
     // Pixels stay square up close; mip levels blend at a distance.
     texture.set_filter(Filter::Nearest, Filter::Nearest);

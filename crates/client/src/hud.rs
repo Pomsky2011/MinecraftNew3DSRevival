@@ -126,6 +126,7 @@ impl Hud {
         .map_err(|e| format!("flat texture: {e:?}"))?;
         flat.load_image_at_mipmap_level(&[0xFF; 8 * 8 * 4], Face::default(), 0)
             .map_err(|e| format!("flat texture: {e:?}"))?;
+        data::flush_texture(&flat);
         let path = format!("{}creative.bin", data::root());
         let bytes = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
         let creative = Creative::from_bytes(&bytes).map_err(|e| format!("creative.bin: {e}"))?;

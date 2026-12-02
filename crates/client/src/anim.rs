@@ -60,7 +60,7 @@ pub struct Animator {
 
 /// The `C3D_Tex` inside a wrapper texture, found by its parameter word and size matching the
 /// wrapper's own: none unless exactly one place in it does.
-fn raw_texture(texture: &Texture) -> Option<*mut C3D_Tex> {
+pub fn raw_texture(texture: &Texture) -> Option<*mut C3D_Tex> {
     let tex_size = std::mem::size_of::<C3D_Tex>();
     let base = texture as *const Texture as *const u8;
     let mut found = None;
