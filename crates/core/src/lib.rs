@@ -8,5 +8,6 @@ pub mod clock;
 pub mod light;
 pub mod mth;
 pub mod nbt;
+pub mod physics;
 pub mod random;
 pub mod region;

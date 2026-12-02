@@ -10,6 +10,7 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec2;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * A player the reference movement traces drive (DESIGN.md §14 step 4): the game's own {@code Player}
@@ -121,6 +122,27 @@ final class HarnessPlayer extends Player {
 		float ratio = y > x ? x / y : y / x;
 		float toSquare = Mth.sqrt(1.0F + Mth.square(ratio));
 		return unit.scale(Math.min(length * toSquare, 1.0F));
+	}
+
+	/**
+	 * {@code LocalPlayer.isHorizontalCollisionMinor}: a hit that is only a graze, the move being almost
+	 * along the wall, doesn't stop a sprint.
+	 */
+	@Override
+	protected boolean isHorizontalCollisionMinor(Vec3 moved) {
+		float yaw = getYRot() * (float) (Math.PI / 180.0);
+		double sin = Mth.sin(yaw);
+		double cos = Mth.cos(yaw);
+		double wishX = this.xxa * cos - this.zza * sin;
+		double wishZ = this.zza * cos + this.xxa * sin;
+		double wish = Mth.square(wishX) + Mth.square(wishZ);
+		double went = Mth.square(moved.x) + Mth.square(moved.z);
+		if (!(wish < 1.0E-5F) && !(went < 1.0E-5F)) {
+			double dot = wishX * moved.x + wishZ * moved.z;
+			double angle = Math.acos(dot / Math.sqrt(wish * went));
+			return angle < 0.13962634F;
+		}
+		return false;
 	}
 
 	private boolean sprintingPossible(boolean flying) {

@@ -19,10 +19,12 @@ import net.minecraft.world.phys.Vec3;
  * every tick as the exact bits of the doubles, for {@code lcer-core}'s physics to be compared with.
  * Mojang's code makes the numbers, so they go in the gitignored {@code assets/<release>/vectors/}.
  *
- * Output: {@code script <name> <lane> <yaw bits>} then one line a tick: {@code <tick> <x> <y> <z>
- * <dx> <dy> <dz> <flags>}, each double as 16 hex digits and the flags a number (1 on ground, 2
- * horizontal collision, 4 vertical collision, 8 sprinting, 16 crouching, 32 minor horizontal
- * collision).
+ * Output: {@code script <name> <lane> <yaw bits> <start y bits>} then one line a tick: {@code <tick>
+ * <x> <y> <z> <dx> <dy> <dz> <flags> <keys>}, each double as 16 hex digits, the flags a number (1 on
+ * ground, 2 horizontal collision, 4 vertical collision, 8 sprinting, 16 crouching, 32 minor
+ * horizontal collision) and the keys pressed that tick another (1 forward, 2 back, 4 left, 8 right,
+ * 16 jump, 32 sneak, 64 sprint). The player starts at x 0.5, z 8 * lane + 0.5, on the first tick
+ * pressing the first keys.
  */
 public final class MovementTrace {
 	private MovementTrace() {}
@@ -77,7 +79,8 @@ public final class MovementTrace {
 		player.setYRot(script.yaw());
 		player.setXRot(0.0F);
 		player.setOldPosAndRot();
-		out.println("script " + script.name() + ' ' + script.lane() + ' ' + String.format("%08x", Float.floatToRawIntBits(script.yaw())));
+		out.println("script " + script.name() + ' ' + script.lane() + ' ' + String.format("%08x", Float.floatToRawIntBits(script.yaw())) + ' '
+			+ bits(script.startY()));
 		int tick = 0;
 		for (Step step : script.steps()) {
 			for (int i = 0; i < step.ticks(); i++) {
@@ -91,8 +94,11 @@ public final class MovementTrace {
 					| (player.isSprinting() ? 8 : 0)
 					| (player.isCrouching() ? 16 : 0)
 					| (player.minorHorizontalCollision ? 32 : 0);
+				Input k = step.keys();
+				int pressed = (k.forward() ? 1 : 0) | (k.backward() ? 2 : 0) | (k.left() ? 4 : 0) | (k.right() ? 8 : 0)
+					| (k.jump() ? 16 : 0) | (k.shift() ? 32 : 0) | (k.sprint() ? 64 : 0);
 				out.println(tick++ + " " + bits(at.x) + ' ' + bits(at.y) + ' ' + bits(at.z) + ' '
-					+ bits(velocity.x) + ' ' + bits(velocity.y) + ' ' + bits(velocity.z) + ' ' + flags);
+					+ bits(velocity.x) + ' ' + bits(velocity.y) + ' ' + bits(velocity.z) + ' ' + flags + ' ' + pressed);
 			}
 		}
 	}
