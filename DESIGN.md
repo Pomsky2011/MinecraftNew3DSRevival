@@ -737,6 +737,11 @@ emulator, per step. Hardware is the authority: Azahar reported nonsense for a th
   will be drawn each frame. Signs show the world's text in the game's font and are written on the
   bottom screen's own sign screen (a QWERTY keyboard worked by the stylus or the buttons), or with
   the 3DS's keyboard: `sign_editor = own | system` in `controls.txt`, own by default.
+- 2026-12-02 (user): **crashes**: a Rust panic or a CPU exception (any of the app's threads) shows
+  what happened on the bottom screen (the panic and where; or the exception, the address it
+  touched, the registers) and writes it to `crash.txt` beside the game's data, stamped with the
+  build's commit; START goes back to the Homebrew Launcher. Addresses are read against that build's
+  `.elf`.
 
 ## 14. Steps
 

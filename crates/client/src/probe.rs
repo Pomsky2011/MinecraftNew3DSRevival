@@ -82,6 +82,7 @@ fn run_on(core: i32) -> Option<Run> {
 }
 
 unsafe extern "C" fn timed_loop(run: *mut c_void) {
+    crate::crash::install_on_thread();
     let start = unsafe { ctru_sys::svcGetSystemTick() };
     let mut x = 0u32;
     for i in 0..WORK {

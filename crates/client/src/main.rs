@@ -7,6 +7,7 @@
 mod anim;
 mod clouddraw;
 mod controls;
+mod crash;
 mod data;
 mod handdraw;
 mod hud;
@@ -74,6 +75,8 @@ fn main() {
     unsafe { ctru_sys::osSetSpeedupEnable(true) };
 
     let gfx = Gfx::new().expect("no graphics");
+    // A crash shows what happened and writes it to crash.txt (once the screens are up to show it).
+    crash::install();
     let mut hid = Hid::new().expect("no input");
     let mut apt = Apt::new().expect("no applet services");
     // The bottom screen is the text console, or in the world the HUD, drawn by the GPU; one gives

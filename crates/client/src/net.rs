@@ -87,6 +87,7 @@ fn spawn(job: Job) {
 }
 
 unsafe extern "C" fn run(job: *mut c_void) {
+    crate::crash::install_on_thread();
     // SAFETY: `spawn` made it with `Box::into_raw` and hands it over once.
     let job = unsafe { Box::from_raw(job.cast::<Job>()) };
     job();

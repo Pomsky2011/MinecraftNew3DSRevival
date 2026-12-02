@@ -298,6 +298,7 @@ impl Drop for Sound {
 }
 
 unsafe extern "C" fn run(engine: *mut c_void) {
+    crate::crash::install_on_thread();
     // SAFETY: `Sound::start` hands over a box from `Box::into_raw`.
     let mut engine = unsafe { Box::from_raw(engine.cast::<Engine>()) };
     let mut window_start = now();
