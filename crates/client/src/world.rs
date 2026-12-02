@@ -472,10 +472,6 @@ fn section_draws(
         Layer::Translucent,
     ] {
         for quad in mesh.layer(layer) {
-            // Enclosed faces (no light at all) can't be seen lit; leave them out.
-            if quad.sky == 0 && quad.block == 0 {
-                continue;
-            }
             let Some((page, bush, vertices)) = vertices(quad, origin, atlas) else {
                 continue;
             };
@@ -532,18 +528,16 @@ pub struct Remeshed {
 }
 
 impl Edit {
-    /// Sets the block at (`x`, `y`, `z`) to `state`, brings the light up to date and meshes again
-    /// the sections it changed. None if the place isn't in the loaded world; the sections come back
-    /// for the caller to swap in.
+    /// Sets the block at (`x`, `y`, `z`) to `state` and brings the light up to date. Returns the
+    /// sections whose meshes are now out of date (the one the block is in first), for the caller to
+    /// mesh again when it has time: none if the place isn't in the loaded world.
     pub fn set_block(
         &mut self,
         blocks: &mut ChunkBlocks,
-        models: &ModelData,
         assets: &Assets,
-        atlas: &Atlas,
         (x, y, z): (i32, i32, i32),
         state: StateId,
-    ) -> Option<Vec<Remeshed>> {
+    ) -> Option<Vec<(i32, i32, i8)>> {
         blocks.set_block(x, y, z, state)?;
         let changed = self.light.update(
             &assets.blocks,
@@ -582,18 +576,28 @@ impl Edit {
                 }
             }
         }
+        // The block's own section first: it is what the player is looking at.
+        let own = (x >> 4, z >> 4, (y >> 4) as i8);
+        sections.sort_by_key(|k| *k != own);
+        Some(sections)
+    }
+
+    /// Meshes a section again from the world as it is now.
+    pub fn remesh(
+        &self,
+        blocks: &ChunkBlocks,
+        models: &ModelData,
+        assets: &Assets,
+        atlas: &Atlas,
+        (cx, cz, sy): (i32, i32, i8),
+    ) -> Option<Remeshed> {
         let window =
             ChunkWindow::with_biomes(&assets.blocks, &blocks.chunks, &self.light, &blocks.biomes)
                 .ok()?;
         let mesh = mesh_assets(models, assets, atlas);
-        Some(
-            sections
-                .into_iter()
-                .map(|(cx, cz, sy)| Remeshed {
-                    key: (cx, cz, sy),
-                    draws: section_draws(&window, &mesh, atlas, self.centre, (cx, sy, cz)).draws,
-                })
-                .collect(),
-        )
+        Some(Remeshed {
+            key: (cx, cz, sy),
+            draws: section_draws(&window, &mesh, atlas, self.centre, (cx, sy, cz)).draws,
+        })
     }
 }

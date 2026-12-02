@@ -430,6 +430,10 @@ fn main() {
                             outline: controls.outline,
                             mark: selection::Mark::default(),
                             retired: Vec::new(),
+                            pending: Default::default(),
+                            last_light_ms: 0.0,
+                            last_mesh_ms: 0.0,
+                            last_mesh_sections: 0,
                             pos: start,
                             prev_pos: start,
                             yaw,
@@ -497,6 +501,8 @@ fn main() {
                 *age += 1;
                 *age <= 4
             });
+            // Sections an edit made out of date, a few milliseconds' worth a frame.
+            view.mesh_pending(&ctx, 8.0);
             view.update_target(&ctx);
             let eye = view.eye();
             // Each call applies after the one before it (as the viewer's spin then push back
@@ -523,7 +529,7 @@ fn main() {
                     .map(|d| d.2 / 6)
                     .sum();
                 print!(
-                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  ",
+                    "\x1b[12;1Hpos {:7.1} {:7.1} {:7.1}  \nyaw {:5.2} pitch {:5.2}  \n{} quads, {}/{} sections drawn   \n3D {:.2} (slider)  \nfps {:5.1}  tps {:4.1} (of 20)  slowest {:4.0} ms  \nwater x{:.1}  \n{} (SELECT)  ground {} sprint {} crouch {}  \nanim {}/{} sprites: {} changed, {} copies, {} B, {} us  \ntime {:5} (day {})  fog {:.0}-{:.0} blocks  X time (tap) fast (hold)  \nhotbar {}/9 {:<22} aim {}  \nlast edit: light {:.0} ms, mesh {:.0} ms ({}), {} waiting  ",
                     view.pos[0],
                     view.pos[1],
                     view.pos[2],
@@ -561,7 +567,11 @@ fn main() {
                     view.target.map_or_else(
                         || "nothing".to_string(),
                         |h| format!("{},{},{} {:?}", h.block.0, h.block.1, h.block.2, h.face)
-                    )
+                    ),
+                    view.last_light_ms,
+                    view.last_mesh_ms,
+                    view.last_mesh_sections,
+                    view.pending.len()
                 );
             }
             // The sprites' frames for this tick go to the GPU before the frame begins: inside it,
@@ -1443,6 +1453,11 @@ struct WorldView {
     mark: selection::Mark,
     /// Sections replaced by an edit, kept a few frames while the GPU may still be drawing them.
     retired: Vec<(u32, SectionView)>,
+    /// Sections an edit made out of date, to mesh again, and what the last edit cost.
+    pending: std::collections::VecDeque<(i32, i32, i8)>,
+    last_light_ms: f32,
+    last_mesh_ms: f32,
+    last_mesh_sections: usize,
     /// The clouds, if their grid loaded.
     clouds: Option<clouddraw::CloudDraw>,
     /// How far they reach, in chunks.
@@ -1690,20 +1705,33 @@ impl WorldView {
         self.set_block(ctx, at, state);
     }
 
-    /// Sets a block and swaps in the sections that meshed again, keeping the ones they replace a
-    /// few frames.
+    /// Sets a block and relights; the sections it makes out of date are meshed again over the next
+    /// frames (`mesh_pending`), the block's own first.
     fn set_block(&mut self, ctx: &Ctx, at: (i32, i32, i32), state: lcer_core::block::StateId) {
-        let Some(remeshed) = self.edit.set_block(
-            &mut self.blocks,
-            ctx.models,
-            ctx.assets,
-            ctx.atlas,
-            at,
-            state,
-        ) else {
+        let started = Instant::now();
+        let Some(dirty) = self.edit.set_block(&mut self.blocks, ctx.assets, at, state) else {
             return;
         };
-        for r in remeshed {
+        self.last_light_ms = started.elapsed().as_secs_f32() * 1000.0;
+        for key in dirty {
+            if !self.pending.contains(&key) {
+                self.pending.push_back(key);
+            }
+        }
+    }
+
+    /// Meshes sections again from the queue, as many as fit in `budget_ms` (at least one), and
+    /// swaps them in, keeping the ones they replace a few frames.
+    fn mesh_pending(&mut self, ctx: &Ctx, budget_ms: f32) {
+        let started = Instant::now();
+        let mut done = 0;
+        while let Some(key) = self.pending.pop_front() {
+            let Some(r) = self
+                .edit
+                .remesh(&self.blocks, ctx.models, ctx.assets, ctx.atlas, key)
+            else {
+                continue;
+            };
             let old = self.sections.iter().position(|s| s.key == r.key);
             match (old, r.draws) {
                 (Some(i), Some(draws)) => {
@@ -1720,6 +1748,14 @@ impl WorldView {
                 (None, Some(draws)) => self.sections.push(section_view(draws, ctx.attributes)),
                 (None, None) => {}
             }
+            done += 1;
+            if started.elapsed().as_secs_f32() * 1000.0 > budget_ms {
+                break;
+            }
+        }
+        if done > 0 {
+            self.last_mesh_ms = started.elapsed().as_secs_f32() * 1000.0;
+            self.last_mesh_sections = done;
         }
     }
 
