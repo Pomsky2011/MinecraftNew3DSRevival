@@ -1232,6 +1232,8 @@ impl WorldView {
     fn walk(&mut self, held: KeyPad, controls: &controls::Controls, table: &BlockTable) {
         // Minecraft's yaw is 0 facing +z; the view's is 0 facing -z.
         self.player.yaw = 180.0 - self.yaw.to_degrees();
+        // The view's pitch is positive looking up; the game's is positive looking down.
+        self.player.pitch = -self.pitch.to_degrees();
         let env = Env {
             table,
             blocks: &self.blocks,

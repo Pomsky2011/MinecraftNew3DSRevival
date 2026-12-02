@@ -84,7 +84,7 @@ impl Blocks for Level {
 
 /// Scripts of physics not written yet: they are replayed and reported, not asserted. Each prefix
 /// comes off as its physics lands.
-const PENDING: &[&str] = &["water_", "lava_"];
+const PENDING: &[&str] = &[];
 
 struct Tick {
     position: [u64; 3],
@@ -99,6 +99,7 @@ struct Script {
     yaw: f32,
     start_y: f64,
     start_x: f64,
+    x_rot: f32,
     ticks: Vec<Tick>,
 }
 
@@ -120,6 +121,7 @@ fn parse(text: &str) -> Vec<Script> {
                 yaw: f32::from_bits(u32::from_str_radix(w[3], 16).unwrap()),
                 start_y: f64::from_bits(bits(w[4])),
                 start_x: f64::from_bits(bits(w[5])),
+                x_rot: f32::from_bits(u32::from_str_radix(w[6], 16).unwrap()),
                 ticks: Vec::new(),
             });
         } else {
@@ -156,7 +158,9 @@ fn flags(player: &Player) -> u32 {
 }
 
 fn hex3(v: [u64; 3]) -> String {
-    v.map(|b| format!("{:.6}", f64::from_bits(b))).join(" ")
+    let decimals = v.map(|b| format!("{:.6}", f64::from_bits(b))).join(" ");
+    let bits = v.map(|b| format!("{b:016x}")).join(" ");
+    format!("{decimals}  [{bits}]")
 }
 
 #[test]
@@ -182,6 +186,7 @@ fn our_player_moves_as_the_games_does() {
             f64::from(script.lane * 8) + 0.5,
         );
         let mut player = Player::new(start, script.yaw);
+        player.pitch = script.x_rot;
         for (n, tick) in script.ticks.iter().enumerate() {
             player.tick(&env, input(tick.keys));
             let position =

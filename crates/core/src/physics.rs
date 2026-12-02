@@ -4,14 +4,14 @@
 //! bits come out; checked against traces recorded from the game's own player).
 //!
 //! So far: walking, sprinting, sneaking (and not walking off an edge), jumping, falling, stepping up
-//! onto slabs, and the friction, speed and jump factors of the block underfoot. Not yet: fluids,
-//! climbing, ice-less slipperiness beyond friction, elytra, vehicles, and the blocks that act on a
-//! body (cobweb, honey, slime, powder snow).
+//! onto slabs and stairs, the friction, speed and jump factors of the block underfoot, and water and
+//! lava (the current's push, swimming, sinking, jumping out). Not yet: climbing, elytra, vehicles, and
+//! the blocks that act on a body (cobweb, honey, slime, powder snow).
 
 // Java's `!(a < b)` is not `a >= b` when a value is NaN, and the game's tests are written the first way.
 #![allow(clippy::neg_cmp_op_on_partial_ord)]
 
-use crate::block::{BlockTable, StateId};
+use crate::block::{BlockTable, Face, Fluid, FluidKind, StateId};
 use crate::mth;
 
 /// A position or a velocity, in doubles as the game's `Vec3`.
@@ -47,6 +47,10 @@ impl Vec3 {
 
     fn length_sqr(self) -> f64 {
         self.x * self.x + self.y * self.y + self.z * self.z
+    }
+
+    fn length(self) -> f64 {
+        self.length_sqr().sqrt()
     }
 
     fn horizontal_distance_sqr(self) -> f64 {
@@ -377,11 +381,22 @@ pub struct Player {
     pub velocity: Vec3,
     /// Degrees, as the game's `float`.
     pub yaw: f32,
+    /// Degrees, as the game's `xRot`: positive looks down.
+    pub pitch: f32,
     pub on_ground: bool,
     pub horizontal_collision: bool,
     pub vertical_collision: bool,
     pub minor_horizontal_collision: bool,
     pub sprinting: bool,
+    pub swimming: bool,
+    /// In some water, and how far up the water reaches above the feet (then the same for lava).
+    pub in_water: bool,
+    water_height: f64,
+    lava_height: f64,
+    /// Whether the eyes were in water last tick, and are now.
+    was_eye_in_water: bool,
+    eye_in_water: bool,
+    first_tick: bool,
     pose: Pose,
     pub fall_distance: f64,
     keys: Input,
@@ -404,11 +419,19 @@ impl Player {
             position,
             velocity: Vec3::ZERO,
             yaw,
+            pitch: 0.0,
             on_ground: false,
             horizontal_collision: false,
             vertical_collision: false,
             minor_horizontal_collision: false,
             sprinting: false,
+            swimming: false,
+            in_water: false,
+            water_height: 0.0,
+            lava_height: 0.0,
+            was_eye_in_water: false,
+            eye_in_water: false,
+            first_tick: true,
             pose: Pose::Standing,
             fall_distance: 0.0,
             keys: Input::default(),
@@ -890,6 +913,308 @@ impl Player {
         );
     }
 
+    // ---- fluids ----
+
+    fn fluid_at(env: &Env, x: i32, y: i32, z: i32) -> Option<Fluid> {
+        env.blocks.state(x, y, z).and_then(|s| env.table.fluid(s))
+    }
+
+    /// `FluidState.getHeight`: whole under more of itself, else as full as it is.
+    fn fluid_height(env: &Env, at: (i32, i32, i32), fluid: Fluid) -> f32 {
+        let same_above =
+            Self::fluid_at(env, at.0, at.1 + 1, at.2).is_some_and(|f| f.kind == fluid.kind);
+        if same_above { 1.0 } else { fluid.own_height() }
+    }
+
+    /// Whether the block at `at` has a solid face toward a fluid flowing past it (`isSolidFace`).
+    fn solid_face(env: &Env, at: (i32, i32, i32), toward: Face, kind: FluidKind) -> bool {
+        let Some(state) = env.blocks.state(at.0, at.1, at.2) else {
+            return false;
+        };
+        if env.table.fluid(state).is_some_and(|f| f.kind == kind) {
+            return false;
+        }
+        if toward == Face::Up {
+            return true;
+        }
+        let name = env.table.name(env.table.block_of(state));
+        name != "minecraft:ice"
+            && name != "minecraft:frosted_ice"
+            && env.table.face_full(state, toward.opposite())
+    }
+
+    /// Which way a fluid at `at` flows, as a unit vector (`FlowingFluid.getFlow`).
+    fn fluid_flow(env: &Env, at: (i32, i32, i32), fluid: Fluid) -> Vec3 {
+        let affects = |f: Option<Fluid>| f.is_none_or(|f| f.kind == fluid.kind);
+        let own = |f: Option<Fluid>| f.map_or(0.0, Fluid::own_height);
+        const HORIZONTAL: [(Face, i32, i32); 4] = [
+            (Face::North, 0, -1),
+            (Face::East, 1, 0),
+            (Face::South, 0, 1),
+            (Face::West, -1, 0),
+        ];
+        let (mut d, mut e) = (0.0f64, 0.0f64);
+        for (_, dx, dz) in HORIZONTAL {
+            let there = Self::fluid_at(env, at.0 + dx, at.1, at.2 + dz);
+            if !affects(there) {
+                continue;
+            }
+            let mut f = own(there);
+            let mut g = 0.0f32;
+            if f == 0.0 {
+                let state = env.blocks.state(at.0 + dx, at.1, at.2 + dz);
+                let blocks_motion = state.is_some_and(|s| !env.table.physics(s).boxes.is_empty());
+                if !blocks_motion {
+                    let below = Self::fluid_at(env, at.0 + dx, at.1 - 1, at.2 + dz);
+                    if affects(below) {
+                        f = own(below);
+                        if f > 0.0 {
+                            g = fluid.own_height() - (f - 0.888_888_9);
+                        }
+                    }
+                }
+            } else if f > 0.0 {
+                g = fluid.own_height() - f;
+            }
+            if g != 0.0 {
+                d += f64::from(dx) * f64::from(g);
+                e += f64::from(dz) * f64::from(g);
+            }
+        }
+        let mut v = Vec3::new(d, 0.0, e);
+        if fluid.falling {
+            for (face, dx, dz) in HORIZONTAL {
+                let p = (at.0 + dx, at.1, at.2 + dz);
+                if Self::solid_face(env, p, face, fluid.kind)
+                    || Self::solid_face(env, (p.0, p.1 + 1, p.2), face, fluid.kind)
+                {
+                    v = v.normalize().add(Vec3::new(0.0, -6.0, 0.0));
+                    break;
+                }
+            }
+        }
+        v.normalize()
+    }
+
+    fn touching_unloaded_chunk(&self, env: &Env) -> bool {
+        let b = self.bounds;
+        let (i, j) = (
+            (b.min[X] - 1.0).floor() as i32,
+            (b.max[X] + 1.0).ceil() as i32,
+        );
+        let (k, l) = (
+            (b.min[Z] - 1.0).floor() as i32,
+            (b.max[Z] + 1.0).ceil() as i32,
+        );
+        (i >> 4..=j >> 4)
+            .any(|cx| (k >> 4..=l >> 4).any(|cz| env.blocks.state(cx * 16, 0, cz * 16).is_none()))
+    }
+
+    /// `Entity.updateFluidHeightAndDoFluidPushing`: how high a kind of fluid reaches above the feet,
+    /// and the current's push on the velocity; whether any of it touches.
+    fn update_fluid_height_and_push(&mut self, env: &Env, kind: FluidKind, strength: f64) -> bool {
+        if self.touching_unloaded_chunk(env) {
+            return false;
+        }
+        let b = self.bounds.deflate(0.001);
+        let range = |a: usize| (b.min[a].floor() as i32, b.max[a].ceil() as i32);
+        let ((i, j), (k, l), (m, n)) = (range(X), range(Y), range(Z));
+        let mut height = 0.0f64;
+        let mut touching = false;
+        let mut push = Vec3::ZERO;
+        let mut count = 0u32;
+        for x in i..j {
+            for y in k..l {
+                for z in m..n {
+                    let Some(fluid) = Self::fluid_at(env, x, y, z).filter(|f| f.kind == kind)
+                    else {
+                        continue;
+                    };
+                    // Java adds the int to the float height in `float`, then widens.
+                    let top = f64::from(y as f32 + Self::fluid_height(env, (x, y, z), fluid));
+                    if top >= b.min[Y] {
+                        touching = true;
+                        height = (top - b.min[Y]).max(height);
+                        let mut flow = Self::fluid_flow(env, (x, y, z), fluid);
+                        if height < 0.4 {
+                            flow = flow.scale(height);
+                        }
+                        push = push.add(flow);
+                        count += 1;
+                    }
+                }
+            }
+        }
+        if push.length() > 0.0 {
+            if count > 0 {
+                push = push.scale(1.0 / f64::from(count));
+            }
+            let v = self.velocity;
+            push = push.scale(strength);
+            let least = 0.004_500_000_000_000_000_5;
+            if v.x.abs() < 0.003 && v.z.abs() < 0.003 && push.length() < least {
+                push = push.normalize().scale(least);
+            }
+            self.velocity = self.velocity.add(push);
+        }
+        match kind {
+            FluidKind::Water => self.water_height = height,
+            FluidKind::Lava => self.lava_height = height,
+        }
+        touching
+    }
+
+    fn is_in_lava(&self) -> bool {
+        !self.first_tick && self.lava_height > 0.0
+    }
+
+    fn is_under_water(&self) -> bool {
+        self.was_eye_in_water && self.in_water
+    }
+
+    fn is_in_shallow_water(&self) -> bool {
+        self.in_water && !self.is_under_water()
+    }
+
+    /// `Entity.baseTick`'s part that matters here: which fluids the player is in, and in which the
+    /// eyes are, and whether that makes it swim.
+    fn base_tick(&mut self, env: &Env) {
+        self.water_height = 0.0;
+        self.lava_height = 0.0;
+        if self.update_fluid_height_and_push(env, FluidKind::Water, 0.014) {
+            self.fall_distance = 0.0;
+            self.in_water = true;
+        } else {
+            self.in_water = false;
+        }
+        // Lava in the overworld; the Nether's pushes three times as hard.
+        self.update_fluid_height_and_push(env, FluidKind::Lava, 0.002_333_333_333_333_333_5);
+
+        self.was_eye_in_water = self.eye_in_water;
+        self.eye_in_water = false;
+        let eye = self.position.y + f64::from(self.eye_height());
+        let at = (
+            self.position.x.floor() as i32,
+            eye.floor() as i32,
+            self.position.z.floor() as i32,
+        );
+        if let Some(fluid) = Self::fluid_at(env, at.0, at.1, at.2) {
+            let top = f64::from(at.1 as f32 + Self::fluid_height(env, at, fluid));
+            if top > eye && fluid.kind == FluidKind::Water {
+                self.eye_in_water = true;
+            }
+        }
+
+        let here = self.block_position();
+        let in_water_block =
+            Self::fluid_at(env, here.0, here.1, here.2).is_some_and(|f| f.kind == FluidKind::Water);
+        self.swimming = if self.swimming {
+            self.sprinting && self.in_water
+        } else {
+            self.sprinting && self.is_under_water() && in_water_block
+        };
+        self.first_tick = false;
+    }
+
+    fn fluid_jump_threshold(&self) -> f64 {
+        if self.eye_height() < 0.4 { 0.0 } else { 0.4 }
+    }
+
+    /// Whether the box moved by `(dx, dy, dz)` has no block and no fluid in it.
+    fn is_free(&self, env: &Env, dx: f64, dy: f64, dz: f64) -> bool {
+        let b = self.bounds.moved(Vec3::new(dx, dy, dz));
+        if !self.no_collision(env, &b) {
+            return false;
+        }
+        let range = |a: usize| (b.min[a].floor() as i32, b.max[a].ceil() as i32);
+        let ((i, j), (k, l), (m, n)) = (range(X), range(Y), range(Z));
+        !(i..j).any(|x| (k..l).any(|y| (m..n).any(|z| Self::fluid_at(env, x, y, z).is_some())))
+    }
+
+    /// `LivingEntity.getFluidFallingAdjustedMovement`: a slow sink, as the game lets a body drift down.
+    fn fluid_falling_adjusted(&self, gravity: f64, falling: bool, v: Vec3) -> Vec3 {
+        if gravity != 0.0 && !self.sprinting {
+            let y = if falling
+                && (v.y - 0.005).abs() >= 0.003
+                && (v.y - gravity / 16.0).abs() < 0.003
+            {
+                -0.003
+            } else {
+                v.y - gravity / 16.0
+            };
+            Vec3::new(v.x, y, v.z)
+        } else {
+            v
+        }
+    }
+
+    fn jump_out_of_fluid(&mut self, env: &Env, y_before: f64) {
+        let v = self.velocity;
+        if self.horizontal_collision
+            && self.is_free(
+                env,
+                v.x,
+                v.y + f64::from(0.6_f32) - self.position.y + y_before,
+                v.z,
+            )
+        {
+            self.velocity = Vec3::new(v.x, f64::from(0.3_f32), v.z);
+        }
+    }
+
+    fn travel_in_water(
+        &mut self,
+        env: &Env,
+        input: Vec3,
+        gravity: f64,
+        falling: bool,
+        y_before: f64,
+    ) {
+        // No water movement efficiency (depth strider) on the bare player.
+        let slow_down = if self.sprinting { 0.9_f32 } else { 0.8_f32 };
+        self.move_relative(0.02, input);
+        self.move_by(env, self.velocity);
+        let v = self.velocity.multiply(
+            f64::from(slow_down),
+            f64::from(0.8_f32),
+            f64::from(slow_down),
+        );
+        self.velocity = self.fluid_falling_adjusted(gravity, falling, v);
+        self.jump_out_of_fluid(env, y_before);
+    }
+
+    fn travel_in_lava(
+        &mut self,
+        env: &Env,
+        input: Vec3,
+        gravity: f64,
+        falling: bool,
+        y_before: f64,
+    ) {
+        self.move_relative(0.02, input);
+        self.move_by(env, self.velocity);
+        if self.lava_height <= self.fluid_jump_threshold() {
+            self.velocity = self.velocity.multiply(0.5, f64::from(0.8_f32), 0.5);
+            self.velocity = self.fluid_falling_adjusted(gravity, falling, self.velocity);
+        } else {
+            self.velocity = self.velocity.scale(0.5);
+        }
+        if gravity != 0.0 {
+            self.velocity = self.velocity.add(Vec3::new(0.0, -gravity / 4.0, 0.0));
+        }
+        self.jump_out_of_fluid(env, y_before);
+    }
+
+    fn travel_in_fluid(&mut self, env: &Env, input: Vec3) {
+        let falling = self.velocity.y <= 0.0;
+        let y_before = self.position.y;
+        if self.in_water {
+            self.travel_in_water(env, input, GRAVITY, falling, y_before);
+        } else {
+            self.travel_in_lava(env, input, GRAVITY, falling, y_before);
+        }
+    }
+
     // ---- the player's own tick ----
 
     /// The walking speed, read as the player's `getSpeed` does, from the attribute as it is now.
@@ -936,8 +1261,13 @@ impl Player {
         self.no_collision(env, &b.deflate(1.0E-7))
     }
 
+    /// Crawling: in the swimming pose with no water to swim in.
+    fn visually_crawling(&self) -> bool {
+        self.pose == Pose::Swimming && !self.in_water
+    }
+
     fn moving_slowly(&self) -> bool {
-        self.crouching
+        self.crouching || self.visually_crawling()
     }
 
     fn modify_input(&self, v: Vec2) -> Vec2 {
@@ -951,24 +1281,67 @@ impl Player {
         square_movement(scaled)
     }
 
+    /// Food and the like are always enough here; running doesn't go on in shallow water.
+    fn sprinting_possible(&self, flying: bool) -> bool {
+        flying || !self.is_in_shallow_water()
+    }
+
     fn can_start_sprinting(&self) -> bool {
-        !self.sprinting && self.has_forward_impulse() && !self.moving_slowly()
+        !self.sprinting
+            && self.has_forward_impulse()
+            && self.sprinting_possible(false)
+            && (!self.moving_slowly() || self.is_under_water())
     }
 
     fn has_forward_impulse(&self) -> bool {
         self.move_vector.y > 1.0E-5
     }
 
-    /// One game tick (`LocalPlayer.aiStep`, `LivingEntity.aiStep` and `Player.tick`'s end).
+    /// The game's `getLookAngle().y` for the pitch: how far the look points up.
+    fn look_y(&self) -> f64 {
+        let h = self.pitch * (std::f64::consts::PI / 180.0) as f32;
+        f64::from(-mth::sin(f64::from(h)))
+    }
+
+    /// `Player.travel`, then the entity's, for a player in the world: swimming steers by the look.
+    fn travel(&mut self, env: &Env, input: Vec3) {
+        if self.swimming {
+            let d = self.look_y();
+            let e = if d < -0.2 { 0.085 } else { 0.06 };
+            let (x, y, z) = (
+                self.position.x,
+                self.position.y + 1.0 - 0.1,
+                self.position.z,
+            );
+            let fluid_above =
+                Self::fluid_at(env, x.floor() as i32, y.floor() as i32, z.floor() as i32).is_some();
+            if d <= 0.0 || self.jumping || fluid_above {
+                self.velocity = self
+                    .velocity
+                    .add(Vec3::new(0.0, (d - self.velocity.y) * e, 0.0));
+            }
+        }
+        if self.in_water || self.is_in_lava() {
+            self.travel_in_fluid(env, input);
+        } else {
+            self.travel_in_air(env, input);
+        }
+    }
+
+    /// One game tick (`Entity.baseTick`'s fluids, `LocalPlayer.aiStep`, `LivingEntity.aiStep` and
+    /// `Player.tick`'s end).
     pub fn tick(&mut self, env: &Env, keys: Input) {
+        self.base_tick(env);
+
         // ---- the client's part: from the keys to what the entity reads ----
         if self.sprint_trigger_time > 0 {
             self.sprint_trigger_time -= 1;
         }
         let was_shift = self.keys.shift;
         let had_forward = self.has_forward_impulse();
-        self.crouching =
-            self.fits(env, Pose::Crouching) && (self.keys.shift || !self.fits(env, Pose::Standing));
+        self.crouching = !self.swimming
+            && self.fits(env, Pose::Crouching)
+            && (self.keys.shift || !self.fits(env, Pose::Standing));
         self.keys = keys;
         self.move_vector = Vec2 {
             x: impulse(keys.left, keys.right),
@@ -990,11 +1363,23 @@ impl Player {
                 self.sprinting = true;
             }
         }
-        if self.sprinting
-            && (!self.has_forward_impulse()
-                || self.horizontal_collision && !self.minor_horizontal_collision)
-        {
-            self.sprinting = false;
+        if self.sprinting {
+            let stop = if self.swimming {
+                !self.sprinting_possible(true)
+                    || !self.in_water
+                    || !self.has_forward_impulse() && !self.on_ground && !keys.shift
+            } else {
+                !self.sprinting_possible(false)
+                    || !self.has_forward_impulse()
+                    || self.horizontal_collision && !self.minor_horizontal_collision
+            };
+            if stop {
+                self.sprinting = false;
+            }
+        }
+        if self.in_water && keys.shift {
+            // `goDownInWater`.
+            self.velocity = self.velocity.add(Vec3::new(0.0, f64::from(-0.04_f32), 0.0));
         }
 
         // ---- the entity's part ----
@@ -1017,14 +1402,33 @@ impl Player {
         self.zza = shaped.y;
         self.jumping = keys.jump;
         if self.jumping {
-            if self.on_ground && self.no_jump_delay == 0 {
-                self.jump_from_ground(env);
-                self.no_jump_delay = 10;
+            let lava = self.is_in_lava();
+            let height = if lava {
+                self.lava_height
+            } else {
+                self.water_height
+            };
+            let in_water = self.in_water && height > 0.0;
+            let threshold = self.fluid_jump_threshold();
+            let kick = f64::from(0.04_f32);
+            if !in_water || self.on_ground && !(height > threshold) {
+                if !lava || self.on_ground && !(height > threshold) {
+                    if (self.on_ground || in_water && height <= threshold)
+                        && self.no_jump_delay == 0
+                    {
+                        self.jump_from_ground(env);
+                        self.no_jump_delay = 10;
+                    }
+                } else {
+                    self.velocity = self.velocity.add(Vec3::new(0.0, kick, 0.0));
+                }
+            } else {
+                self.velocity = self.velocity.add(Vec3::new(0.0, kick, 0.0));
             }
         } else {
             self.no_jump_delay = 0;
         }
-        self.travel_in_air(
+        self.travel(
             env,
             Vec3::new(f64::from(self.xxa), 0.0, f64::from(self.zza)),
         );
@@ -1034,7 +1438,9 @@ impl Player {
     /// `Player.updatePlayerPose`.
     fn update_pose(&mut self, env: &Env) {
         if self.fits(env, Pose::Swimming) {
-            let desired = if self.keys.shift {
+            let desired = if self.swimming {
+                Pose::Swimming
+            } else if self.keys.shift {
                 Pose::Crouching
             } else {
                 Pose::Standing

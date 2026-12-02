@@ -14,6 +14,7 @@ import net.minecraft.util.AbortableIterationConsumer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.ChunkAccess;
@@ -63,6 +64,15 @@ final class MovementLevel extends StubLevel {
 		return new Lane(null, cells);
 	}
 
+	/** Water at floor level from x = 4: a source, then each block a level lower, to the seventh. */
+	private static Lane stream() {
+		List<Placement> cells = new ArrayList<>();
+		for (int level = 0; level <= 7; level++) {
+			cells.add(at(4 + level, SURFACE, Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, level)));
+		}
+		return new Lane(null, cells);
+	}
+
 	private static Map<Integer, Lane> lanes() {
 		Map<Integer, Lane> lanes = new HashMap<>();
 		BlockState stone = Blocks.STONE.defaultBlockState();
@@ -77,6 +87,7 @@ final class MovementLevel extends StubLevel {
 		lanes.put(9, lane(null, at(4, SURFACE, Blocks.WHITE_CARPET.defaultBlockState())));
 		lanes.put(10, pool(Blocks.WATER.defaultBlockState()));
 		lanes.put(11, pool(Blocks.LAVA.defaultBlockState()));
+		lanes.put(12, stream());
 		return lanes;
 	}
 

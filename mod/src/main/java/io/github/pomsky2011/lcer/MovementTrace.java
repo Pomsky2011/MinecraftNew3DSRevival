@@ -23,7 +23,7 @@ import net.minecraft.world.phys.Vec3;
  * Output: first the level, {@code lane <k> <floor id>} for each lane with a special floor and {@code
  * place <k> <x> <y> <id>} for each block placed across lane k at that x and y (ids are the game's
  * global block state ids); then for each script {@code script <name> <lane> <yaw bits> <start y
- * bits> <start x bits>} and one line a tick: {@code <tick>
+ * bits> <start x bits> <xRot bits>} and one line a tick: {@code <tick>
  * <x> <y> <z> <dx> <dy> <dz> <flags> <keys>}, each double as 16 hex digits, the flags a number (1 on
  * ground, 2 horizontal collision, 4 vertical collision, 8 sprinting, 16 crouching, 32 minor
  * horizontal collision) and the keys pressed that tick another (1 forward, 2 back, 4 left, 8 right,
@@ -36,7 +36,12 @@ public final class MovementTrace {
 	/** Some ticks of one set of keys. */
 	private record Step(int ticks, Input keys) {}
 
-	private record Script(String name, int lane, float yaw, double startY, double startX, List<Step> steps) {}
+	private record Script(String name, int lane, float yaw, float xRot, double startY, double startX, List<Step> steps) {
+		/** The same script looking another way: yaw in degrees (0 faces +z, -90 +x, 90 -x), and pitch (positive looks down). */
+		Script looking(float yaw, float xRot) {
+			return new Script(name, lane, yaw, xRot, startY, startX, steps);
+		}
+	}
 
 	private static Input keys(String names) {
 		return new Input(
@@ -53,12 +58,12 @@ public final class MovementTrace {
 
 	/** A script that starts at the usual x. */
 	private static Script script(String name, int lane, double startY, Step... steps) {
-		return new Script(name, lane, EAST, startY, 0.5, List.of(steps));
+		return new Script(name, lane, EAST, 0.0F, startY, 0.5, List.of(steps));
 	}
 
 	/** One that starts at x, for something part way along a lane (in the pool). */
 	private static Script script(String name, int lane, double startX, double startY, Step... steps) {
-		return new Script(name, lane, EAST, startY, startX, List.of(steps));
+		return new Script(name, lane, EAST, 0.0F, startY, startX, List.of(steps));
 	}
 
 	private static List<Script> scripts() {
@@ -97,7 +102,14 @@ public final class MovementTrace {
 			// Lava likewise.
 			script("lava_walk_in", 11, floor, hold(60, "forward")),
 			script("lava_sink", 11, 8.5, floor + 1, hold(60, "")),
-			script("lava_jump_up", 11, 8.5, floor - 1, hold(50, "jump"))));
+			script("lava_jump_up", 11, 8.5, floor - 1, hold(50, "jump")),
+			// Swimming steers by the look: sprinting down and up through the pool.
+			script("water_swim_down", 10, floor, hold(70, "forward sprint")).looking(EAST, 45.0F),
+			script("water_swim_up", 10, 5.5, floor - 1, hold(70, "forward sprint")).looking(EAST, -45.0F),
+			// A stream, level 0 to 7 from x = 4: standing in it, then walking up it (facing -x).
+			script("stream_stand", 12, 5.5, floor, hold(50, "")),
+			script("stream_walk_against", 12, 10.5, floor, hold(60, "forward")).looking(90.0F, 0.0F),
+			script("stream_walk_with", 12, 4.5, floor, hold(60, "forward"))));
 		return all;
 	}
 
@@ -111,10 +123,10 @@ public final class MovementTrace {
 		HarnessPlayer player = new HarnessPlayer(level);
 		player.setPos(script.startX(), script.startY(), script.lane() * 8 + 0.5);
 		player.setYRot(script.yaw());
-		player.setXRot(0.0F);
+		player.setXRot(script.xRot());
 		player.setOldPosAndRot();
 		out.println("script " + script.name() + ' ' + script.lane() + ' ' + String.format("%08x", Float.floatToRawIntBits(script.yaw())) + ' '
-			+ bits(script.startY()) + ' ' + bits(script.startX()));
+			+ bits(script.startY()) + ' ' + bits(script.startX()) + ' ' + String.format("%08x", Float.floatToRawIntBits(script.xRot())));
 		int tick = 0;
 		for (Step step : script.steps()) {
 			for (int i = 0; i < step.ticks(); i++) {
